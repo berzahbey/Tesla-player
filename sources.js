@@ -56,6 +56,7 @@ module.exports = function setupSources(app, ctx) {
     const o = { id: s.id, type: s.type, name: s.name };
     if (s.type === 'tp') { o.url = s.url; o.cfClientId = s.cfClientId || ''; o.hasCfSecret = !!s.cfClientSecret; }
     if (s.type === 'smb') { o.host = s.host; o.share = s.share; o.username = s.username || ''; o.domain = s.domain || ''; o.hasPassword = !!s.password; }
+    if (s.type === 'zima') { o.url = s.url; o.username = s.username || ''; o.hasPassword = !!s.password; }
     if (s.type === 'gdrive') { o.clientEmail = (s.key && s.key.client_email) || ''; o.folders = s.folders || []; }
     return o;
   }
@@ -295,6 +296,87 @@ module.exports = function setupSources(app, ctx) {
     return m ? m[1] : '';
   }
 
+  // ---------- ZimaOS sunucusu (kendi kullanıcı adı + şifresiyle; internet üzerinden) ----------
+  // ZimaOS'un Dosyalar uygulamasının kullandığı yollar: /v1/users/login, /v2/local_storage/storages,
+  // /v2_1/files/file?path=..., /v3/file?token=..&files=[..]&action=download
+  const zimaTokens = new Map();
+  const zimaStorages = new Map();
+  function zimaBase(src) { return String(src.url || '').replace(/\/+$/, ''); }
+  function findToken(o, depth) {
+    if (!o || typeof o !== 'object' || (depth || 0) > 4) return '';
+    if (typeof o.access_token === 'string') return o.access_token;
+    for (const k of Object.keys(o)) { const t = findToken(o[k], (depth || 0) + 1); if (t) return t; }
+    return '';
+  }
+  async function zimaLogin(src, force) {
+    const t = zimaTokens.get(src.id);
+    if (t && !force && t.at > Date.now() - 30 * 60 * 1000) return t.token;
+    const r = await fetch(zimaBase(src) + '/v1/users/login', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: src.username || '', password: src.password || '' })
+    });
+    const ct = r.headers.get('content-type') || '';
+    if (!ct.includes('json')) throw new Error(`ZimaOS cevap vermedi (${r.status}). Adres doğru mu (ör. https://z.dedplay.nl)?`);
+    const j = await r.json().catch(() => ({}));
+    const token = findToken(j);
+    if (!r.ok || !token) throw new Error('ZimaOS girişi olmadı: ' + (j.message || 'kullanıcı adı veya şifre yanlış'));
+    zimaTokens.set(src.id, { token, at: Date.now() });
+    return token;
+  }
+  async function zimaGet(src, pathQs) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const token = await zimaLogin(src, attempt > 0);
+      const sep = pathQs.includes('?') ? '&' : '?';
+      const r = await fetch(zimaBase(src) + pathQs + sep + 'token=' + encodeURIComponent(token), { headers: { Authorization: token } });
+      if (r.status === 401 && attempt === 0) continue; // oturum düşmüş: yeniden giriş
+      const j = await r.json().catch(() => null);
+      if (!r.ok || j == null) throw new Error('ZimaOS: ' + ((j && j.message) || r.status));
+      return j;
+    }
+  }
+  // Kökte ZimaOS'un depolamaları (ZimaOS-HD, USB diskler): ad -> /media/... yolu
+  async function zimaRoots(src) {
+    const list = await zimaGet(src, '/v2/local_storage/storages');
+    const arr = Array.isArray(list) ? list : (list && Array.isArray(list.data) ? list.data : []);
+    const m = new Map();
+    arr.forEach(x => { if (x && x.path) m.set(safeName(x.name || path.posix.basename(x.path)), x.path); });
+    zimaStorages.set(src.id, m);
+    return m;
+  }
+  async function zimaAbs(src, rel) {
+    let m = zimaStorages.get(src.id);
+    if (!m || !m.has(rel[0])) m = await zimaRoots(src);
+    const base = m.get(rel[0]);
+    if (!base) throw new Error('ZimaOS: depolama bulunamadı: ' + rel[0]);
+    return path.posix.join(base, ...rel.slice(1));
+  }
+  async function zimaList(src, rel) {
+    if (!rel.length) {
+      const m = await zimaRoots(src);
+      return [...m.keys()].map(n => ({ name: n, type: 'folder', rel: [n] }));
+    }
+    const abs = await zimaAbs(src, rel);
+    const j = await zimaGet(src, '/v2_1/files/file?path=' + encodeURIComponent(abs) + '&index=1&size=10000&sort=name&direction=asc');
+    const content = (j && (j.content || (j.data && j.data.content))) || [];
+    return content.filter(f => f && f.name && !String(f.name).startsWith('.')).map(f => ({
+      name: safeName(f.name), type: fileType(f.name, !!f.is_dir), rel: rel.concat(safeName(f.name)),
+      size: f.is_dir ? undefined : Number(f.size) || undefined
+    }));
+  }
+  async function zimaFetchFile(src, rel, range) {
+    const abs = await zimaAbs(src, rel);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const token = await zimaLogin(src, attempt > 0);
+      const u = zimaBase(src) + '/v3/file?token=' + encodeURIComponent(token) + '&files=' + encodeURIComponent(JSON.stringify([abs])) + '&action=download';
+      const headers = { Authorization: token };
+      if (range) headers.Range = range;
+      const r = await fetch(u, { headers });
+      if (r.status === 401 && attempt === 0) { try { await r.body.cancel(); } catch {} continue; }
+      if (!r.ok && r.status !== 206) throw new Error('ZimaOS indirme: ' + r.status);
+      return r;
+    }
+  }
+
   // ---------- Ortak: listeleme ve okuma ----------
   async function listRemote(p) {
     const { src, rel } = splitRemote(p);
@@ -302,6 +384,7 @@ module.exports = function setupSources(app, ctx) {
     if (src.type === 'tp') items = await tpList(src, rel);
     else if (src.type === 'smb') items = await smbList(src, rel);
     else if (src.type === 'gdrive') items = await gdList(src, rel);
+    else if (src.type === 'zima') items = await zimaList(src, rel);
     else throw new Error('Bilinmeyen kaynak');
     return sortItems(items.map(i => ({ name: i.name, type: i.type, path: '@' + src.id + '/' + i.rel.join('/'), size: i.size, remote: true })));
   }
@@ -341,6 +424,17 @@ module.exports = function setupSources(app, ctx) {
       res.on('close', () => stream.destroy());
       return;
     }
+    if (src.type === 'zima') {
+      const up = await zimaFetchFile(src, rel, req.headers.range);
+      const h = { 'Content-Type': ctype, 'Accept-Ranges': up.headers.get('accept-ranges') || 'bytes' };
+      for (const k of ['content-length', 'content-range']) { const v = up.headers.get(k); if (v) h[k] = v; }
+      res.writeHead(up.status, h);
+      if (!up.body) return res.end();
+      const body = Readable.fromWeb(up.body);
+      body.pipe(res);
+      res.on('close', () => body.destroy());
+      return;
+    }
     if (src.type === 'gdrive') {
       const { res: up } = await gdFetchFile(src, rel, req.headers.range);
       const h = { 'Content-Type': ctype, 'Accept-Ranges': 'bytes' };
@@ -367,6 +461,10 @@ module.exports = function setupSources(app, ctx) {
     if (src.type === 'smb') {
       const size = await smbSize(src, rel);
       return { stream: await smbOpen(src, rel), size };
+    }
+    if (src.type === 'zima') {
+      const up = await zimaFetchFile(src, rel, null);
+      return { stream: Readable.fromWeb(up.body), size: Number(up.headers.get('content-length')) || null };
     }
     if (src.type === 'gdrive') {
       const { res: up, size } = await gdFetchFile(src, rel, null);
@@ -473,11 +571,11 @@ module.exports = function setupSources(app, ctx) {
   app.post('/api/sources/save', async (req, res) => {
     const b = req.body || {};
     const type = b.type;
-    if (!['tp', 'smb', 'gdrive'].includes(type)) return res.status(400).json({ error: 'Kaynak türü?' });
+    if (!['tp', 'smb', 'gdrive', 'zima'].includes(type)) return res.status(400).json({ error: 'Kaynak türü?' });
     let s = b.id ? sources.find(x => x.id === b.id) : null;
     const isNew = !s;
-    if (!s) s = { id: newId(type === 'tp' ? 's' : type === 'smb' ? 'n' : 'g'), type };
-    s.name = String(b.name || '').trim() || (type === 'tp' ? 'dedplay' : type === 'smb' ? 'Ağ paylaşımı' : 'Google Drive');
+    if (!s) s = { id: newId(type === 'tp' ? 's' : type === 'smb' ? 'n' : type === 'zima' ? 'z' : 'g'), type };
+    s.name = String(b.name || '').trim() || (type === 'tp' ? 'Tesla Player' : type === 'smb' ? 'Ağ paylaşımı' : type === 'zima' ? 'dedplay' : 'Google Drive');
     if (type === 'tp') {
       let u = String(b.url || '').trim().replace(/\/+$/, '');
       if (u && !/^https?:\/\//i.test(u)) u = 'https://' + u;
@@ -485,6 +583,15 @@ module.exports = function setupSources(app, ctx) {
       s.url = u;
       s.cfClientId = String(b.cfClientId || '').trim();
       if (typeof b.cfClientSecret === 'string' && (b.cfClientSecret.trim() !== '' || isNew || !s.cfClientId)) s.cfClientSecret = b.cfClientSecret.trim();
+    } else if (type === 'zima') {
+      let u = String(b.url || '').trim().replace(/\/+$/, '').replace(/\/#.*$/, '');
+      if (u && !/^https?:\/\//i.test(u)) u = 'https://' + u;
+      if (!u) return res.status(400).json({ error: 'ZimaOS adresi gerekli' });
+      s.url = u;
+      s.username = String(b.username || '').trim();
+      if (typeof b.password === 'string' && (b.password !== '' || isNew)) s.password = b.password;
+      if (!s.username) return res.status(400).json({ error: 'Kullanıcı adı gerekli' });
+      zimaTokens.delete(s.id); zimaStorages.delete(s.id);
     } else if (type === 'smb') {
       s.host = String(b.host || '').trim().replace(/^\\+|^smb:\/\//i, '').replace(/[\\/].*$/, '');
       s.share = String(b.share || '').trim().replace(/^[\\/]+|[\\/]+$/g, '');
@@ -515,14 +622,14 @@ module.exports = function setupSources(app, ctx) {
   app.post('/api/sources/delete', (req, res) => {
     const id = (req.body || {}).id;
     sources = sources.filter(s => s.id !== id);
-    smbClients.delete(id); gdTokens.delete(id);
+    smbClients.delete(id); gdTokens.delete(id); zimaTokens.delete(id); zimaStorages.delete(id);
     saveSources();
     res.json({ ok: true });
   });
 
   // Media Player kökünde kaynaklar
   ctx.rootSources = () => sources.map(s => ({
-    name: (s.type === 'tp' ? '🖥 ' : s.type === 'smb' ? '🌐 ' : '☁ ') + s.name, type: 'folder', path: '@' + s.id, source: s.type
+    name: (s.type === 'zima' ? '🗄 ' : s.type === 'tp' ? '🖥 ' : s.type === 'smb' ? '🌐 ' : '☁ ') + s.name, type: 'folder', path: '@' + s.id, source: s.type
   }));
   ctx.isRemote = isRemote;
   ctx.listRemote = listRemote;
