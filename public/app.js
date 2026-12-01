@@ -1508,8 +1508,12 @@ function fxEditSource(src) {
       }
       f.name = fxField(body, 'Ad', { value: src ? src.name : '', placeholder: type === 'tp' ? 'dedplay' : type === 'smb' ? 'Evdeki NAS' : 'Google Drive' });
       if (type === 'tp') {
-        f.url = fxField(body, 'Sunucu adresi', { value: src ? src.url : 'https://player.dedplay.nl', placeholder: 'https://player.dedplay.nl',
+        f.url = fxField(body, 'Tesla Player adresi', { value: src ? src.url : 'https://tesla.dedplay.nl', placeholder: 'https://tesla.dedplay.nl',
           hint: 'O sunucudaki Tesla Player\'ın Media Player klasörü görünür. İnternet üzerinden arabada da çalışır. Kopyalayabilmek için o sunucudaki Tesla Player da güncel olmalı.' });
+        f.cfId = fxField(body, 'Cloudflare Access – Client ID (adres korumalıysa)', { value: src ? src.cfClientId || '' : '', placeholder: 'xxxxxxxx.access' });
+        f.cfSecret = fxField(body, 'Cloudflare Access – Client Secret', { type: 'password', value: '',
+          placeholder: src && src.hasCfSecret ? '(kayıtlı – değiştirmek için yazın)' : '',
+          hint: 'Adres açılınca e-posta kodu soran Cloudflare giriş ekranı çıkıyorsa gerekli. Cloudflare Zero Trust → Access → Service Auth → Service Tokens → Create; sonra uygulamanın kuralına (Policy) "Service Auth" eylemiyle bu belirteci ekleyin.' });
       } else if (type === 'smb') {
         f.host = fxField(body, 'Sunucu adı veya IP', { value: src ? src.host : '', placeholder: '192.168.1.10' });
         f.share = fxField(body, 'Paylaşım adı', { value: src ? src.share : '', placeholder: 'Media' });
@@ -1540,7 +1544,7 @@ function fxEditSource(src) {
   }, [
     { label: 'Kaydet', primary: true, onClick: async (close, btn) => {
       const b = { id: src ? src.id : undefined, type, name: f.name.value };
-      if (type === 'tp') b.url = f.url.value;
+      if (type === 'tp') { b.url = f.url.value; b.cfClientId = f.cfId.value; b.cfClientSecret = f.cfSecret.value; }
       if (type === 'smb') Object.assign(b, { host: f.host.value, share: f.share.value, username: f.username.value, password: f.password.value, domain: f.domain.value });
       if (type === 'gdrive') { if (f.key.value.trim()) b.key = f.key.value.trim(); b.folders = f.folders.value.split('\n').map(x => x.trim()).filter(Boolean); }
       btn.textContent = 'Deneniyor…';

@@ -54,7 +54,7 @@ module.exports = function setupSources(app, ctx) {
   function saveSources() { fs.writeFileSync(SOURCES_FILE, JSON.stringify(sources, null, 2)); }
   function publicSource(s) {
     const o = { id: s.id, type: s.type, name: s.name };
-    if (s.type === 'tp') o.url = s.url;
+    if (s.type === 'tp') { o.url = s.url; o.cfClientId = s.cfClientId || ''; o.hasCfSecret = !!s.cfClientSecret; }
     if (s.type === 'smb') { o.host = s.host; o.share = s.share; o.username = s.username || ''; o.domain = s.domain || ''; o.hasPassword = !!s.password; }
     if (s.type === 'gdrive') { o.clientEmail = (s.key && s.key.client_email) || ''; o.folders = s.folders || []; }
     return o;
@@ -70,10 +70,38 @@ module.exports = function setupSources(app, ctx) {
 
   // ---------- dedplay / başka bir Tesla Player sunucusu (HTTP) ----------
   function tpBase(src) { return String(src.url || '').replace(/\/+$/, ''); }
+  // Cloudflare Access ile korunan sunucu: hizmet belirteci (Client ID + Secret) başlıkları
+  function tpHeaders(src, extra) {
+    const h = Object.assign({}, extra || {});
+    if (src.cfClientId && src.cfClientSecret) {
+      h['CF-Access-Client-Id'] = src.cfClientId;
+      h['CF-Access-Client-Secret'] = src.cfClientSecret;
+    }
+    return h;
+  }
+  // Yönlendirmeyi kendimiz izleriz: Cloudflare giriş sayfasına gidiyorsa izlemeden "korumalı" deriz
+  async function tpFetch(src, url, extra) {
+    let r = await fetch(url, { headers: tpHeaders(src, extra), redirect: 'manual' });
+    for (let i = 0; i < 3 && r.status >= 300 && r.status < 400; i++) {
+      const loc = r.headers.get('location') || '';
+      if (!loc || /cloudflareaccess\.com/i.test(loc)) break;
+      r = await fetch(new URL(loc, url).toString(), { headers: tpHeaders(src, extra), redirect: 'manual' });
+    }
+    return r;
+  }
+  function tpAccessBlocked(r) {
+    return /cloudflareaccess\.com/i.test(r.url || '') || r.status === 401 || r.status === 403
+      || /cloudflareaccess\.com/i.test(r.headers.get('location') || '');
+  }
   async function tpList(src, rel) {
-    const r = await fetch(tpBase(src) + '/api/files?path=' + encodeURIComponent(rel.join('/')));
+    const r = await tpFetch(src, tpBase(src) + '/api/files?path=' + encodeURIComponent(rel.join('/')));
     const ct = r.headers.get('content-type') || '';
-    if (!ct.includes('json')) throw new Error(`Sunucu beklenmeyen cevap verdi (${r.status}). Adres doğru mu, giriş ekranı mı var?`);
+    if (tpAccessBlocked(r)) {
+      throw new Error(src.cfClientId
+        ? 'Cloudflare Access belirteci kabul etmedi: Client ID/Secret doğru mu, uygulamanın kuralında "Service Auth" var mı?'
+        : 'Bu adres Cloudflare Access ile korunuyor: kaynağa Cloudflare hizmet belirteci (Client ID + Secret) girin');
+    }
+    if (!ct.includes('json')) throw new Error(`Sunucu beklenmeyen cevap verdi (${r.status}). Bu adreste Tesla Player mı çalışıyor?`);
     const j = await r.json();
     if (j.error) throw new Error(j.error);
     return (j.items || []).filter(i => !String(i.path || '').startsWith('@'))
@@ -285,8 +313,19 @@ module.exports = function setupSources(app, ctx) {
     let ctype = mime.lookup(name) || 'application/octet-stream';
     if (path.extname(name).toLowerCase() === '.mkv') ctype = 'video/webm';
     if (src.type === 'tp') {
-      // Doğrudan uzak sunucudan oynat (kutuyu yormasın; uzakta ffmpeg varsa MKV'yi o çevirir)
-      return res.redirect(302, tpPlayUrl(src, rel));
+      // Korumasız sunucu: doğrudan uzak sunucudan oynat (kutuyu yormasın; uzakta ffmpeg varsa MKV'yi o çevirir)
+      if (!(src.cfClientId && src.cfClientSecret)) return res.redirect(302, tpPlayUrl(src, rel));
+      // Cloudflare Access korumalı: tarayıcı giriş ekranına takılmasın, kutu belirteçle aktarır
+      const up = await tpFetch(src, tpPlayUrl(src, rel), req.headers.range ? { Range: req.headers.range } : {});
+      if (tpAccessBlocked(up)) throw new Error('Cloudflare Access belirteci kabul etmedi');
+      const h = {};
+      for (const k of ['content-type', 'content-length', 'content-range', 'accept-ranges']) { const v = up.headers.get(k); if (v) h[k] = v; }
+      res.writeHead(up.status, h);
+      if (!up.body) return res.end();
+      const body = Readable.fromWeb(up.body);
+      body.pipe(res);
+      res.on('close', () => body.destroy());
+      return;
     }
     if (src.type === 'smb') {
       const size = await smbSize(src, rel);
@@ -319,7 +358,8 @@ module.exports = function setupSources(app, ctx) {
   async function openRemoteFile(p) {
     const { src, rel } = splitRemote(p);
     if (src.type === 'tp') {
-      const r = await fetch(tpRawUrl(src, rel));
+      const r = await tpFetch(src, tpRawUrl(src, rel));
+      if (tpAccessBlocked(r)) throw new Error('Cloudflare Access belirteci kabul etmedi');
       if (r.status === 404 && (r.headers.get('content-type') || '').includes('html')) throw new Error('dedplay sunucusundaki Tesla Player güncel değil (kopyalama için güncelleyin)');
       if (!r.ok) throw new Error('Sunucu: ' + r.status);
       return { stream: Readable.fromWeb(r.body), size: Number(r.headers.get('content-length')) || null };
@@ -443,6 +483,8 @@ module.exports = function setupSources(app, ctx) {
       if (u && !/^https?:\/\//i.test(u)) u = 'https://' + u;
       if (!u) return res.status(400).json({ error: 'Sunucu adresi gerekli' });
       s.url = u;
+      s.cfClientId = String(b.cfClientId || '').trim();
+      if (typeof b.cfClientSecret === 'string' && (b.cfClientSecret.trim() !== '' || isNew || !s.cfClientId)) s.cfClientSecret = b.cfClientSecret.trim();
     } else if (type === 'smb') {
       s.host = String(b.host || '').trim().replace(/^\\+|^smb:\/\//i, '').replace(/[\\/].*$/, '');
       s.share = String(b.share || '').trim().replace(/^[\\/]+|[\\/]+$/g, '');
