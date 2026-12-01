@@ -21,6 +21,7 @@
   <button class="tab-btn" data-tab="youtube">YouTube</button>
   <button class="tab-btn" data-tab="jellyfin">Jellyfin</button>
   <button class="tab-btn" data-tab="mediaplayer">Media Player</button>
+  <button class="tab-btn" data-tab="music">🎵 Müzik</button>
 </div>
 
 <div id="iptv" class="tab-content active">
@@ -136,6 +137,60 @@
 
 <div id="jellyfin" class="tab-content">
   <iframe id="jellyfin-frame" src="" allowfullscreen allow="autoplay; fullscreen; picture-in-picture"></iframe>
+</div>
+
+<div id="music" class="tab-content">
+  <div class="mu-layout">
+    <div class="mu-side">
+      <div class="mu-views">
+        <button class="mu-view active" data-view="folders">📁 Klasörler</button>
+        <button class="mu-view" data-view="playlists">📃 Listeler</button>
+        <button class="mu-view" data-view="all">🎵 Tümü</button>
+      </div>
+      <input id="mu-search" type="search" placeholder="Şarkı ara…" autocomplete="off">
+      <div id="mu-crumb"></div>
+      <div id="mu-list"></div>
+      <button id="mu-setup-btn" class="mu-small">⚙ Müzik klasörlerini seç</button>
+    </div>
+    <div class="mu-main">
+      <div class="mu-now">
+        <div id="mu-cover" class="mu-cover">🎵</div>
+        <div class="mu-info">
+          <div id="mu-title">Şarkı seçilmedi</div>
+          <div id="mu-sub"></div>
+        </div>
+      </div>
+      <div class="mu-progress">
+        <span id="mu-cur">0:00</span>
+        <input id="mu-seek" type="range" min="0" max="1000" value="0">
+        <span id="mu-dur">0:00</span>
+      </div>
+      <div class="mu-controls">
+        <button id="mu-shuffle" class="mu-ctl" title="Karıştır">🔀</button>
+        <button id="mu-prev" class="mu-ctl" title="Önceki">⏮</button>
+        <button id="mu-play" class="mu-ctl mu-play" title="Oynat / Durdur">▶</button>
+        <button id="mu-next" class="mu-ctl" title="Sonraki">⏭</button>
+        <button id="mu-repeat" class="mu-ctl" title="Tekrarla">🔁</button>
+      </div>
+      <div class="mu-vol">🔈 <input id="mu-volume" type="range" min="0" max="100" value="100"> 🔊</div>
+      <div class="mu-queue-head">Sıradaki</div>
+      <div id="mu-queue"></div>
+    </div>
+  </div>
+  <div id="mu-dlg" class="mu-dlg hidden">
+    <div class="mu-dlg-box">
+      <h3>Müzik klasörleri</h3>
+      <div class="mu-dlg-hint">Müziklerinin olduğu klasörleri seç (dahili hafıza, SD kart). Alt klasörler de taranır, çalma listeleri (.m3u, .pls) bulunur. Bir kere seçmen yeter.</div>
+      <div id="mu-dlg-selected"></div>
+      <div id="mu-dlg-crumb"></div>
+      <div id="mu-dlg-list"></div>
+      <div class="mu-dlg-actions">
+        <button id="mu-dlg-save" class="mu-primary">Kaydet ve tara</button>
+        <button id="mu-dlg-cancel">Vazgeç</button>
+      </div>
+    </div>
+  </div>
+  <audio id="mu-audio" preload="auto"></audio>
 </div>
 
 <div id="mediaplayer" class="tab-content">

@@ -83,3 +83,42 @@ adb logcat -s TeslaPlayerBox TeslaPlayerNode
 
 Elle derleme (Mac, Android Studio kurulu): `bash box/prepare.sh` → `export TP_ABIS=…` (betik yazar)
 → `cd box/android && gradle assembleDebug`.
+
+## Müzik sekmesi
+
+**🎵 Müzik** → **⚙ Müzik klasörlerini seç** → dahili hafızadan / SD karttan klasörleri **Seç** → **Kaydet ve tara**.
+Alt klasörler ve çalma listeleri (`.m3u`, `.m3u8`, `.pls`; başka bilgisayarda yapılmış listeler de) bulunur,
+klasördeki `cover.jpg` / `folder.jpg` kapak olur. Kutu her açılışta yeniden tarar. İnternetsiz çalışır.
+
+## Dosyalar (Media Player) – kaynaklar, kutuya kopyalama, yükleme
+
+Media Player'ın ana listesinde kutunun depolamalarının altında kaynaklar durur; en altta **＋ Kaynak ekle**.
+
+| Kaynak | Ne zaman çalışır | Not |
+|---|---|---|
+| 🖥 dedplay (Tesla Player sunucusu) | İnternet varken (arabada da) | Adres: `https://player.dedplay.nl`. Kopyalama için dedplay'deki Tesla Player da bu sürüme güncellenmeli |
+| 🌐 Ağ paylaşımı (SMB/Samba) | Yalnızca aynı ağdayken (evde) | ZimaOS / NAS / Windows paylaşımı. NTLMv2 ile giriş |
+| ☁ Google Drive | İnternet varken | Hizmet hesabıyla (aşağıda) |
+
+- Uzak dosyaya dokun → oynatılır. **⬇** → kutuya kopyala (hedef klasörü seçersin; son seçilen hatırlanır).
+  Klasör içinde **⬇ Bu klasörü kutuya kopyala** alt klasörlerle birlikte kopyalar. İlerleme: **📥 İndirmeler**.
+- Kutudaki bir klasörde: **⬆ Dosya yükle** (telefon/Mac tarayıcısından, kutunun hotspot'una ya da ev ağına bağlıyken),
+  **＋ Yeni klasör**, **🗑** sil.
+- Müzik klasörlerine kopyalanan/yüklenen dosyalar Müzik kütüphanesine kendiliğinden eklenir.
+
+### Google Drive kurulumu (bir kere)
+
+Ekransız bir kutunun Drive'a girişi süresi dolmayan bir **hizmet hesabıyla** yapılır:
+
+1. https://console.cloud.google.com → üstten **Yeni proje** (ör. "Tesla Player").
+2. **API'ler ve Hizmetler → Kitaplık** → "Google Drive API" → **Etkinleştir**.
+3. **IAM ve Yönetici → Hizmet hesapları → Hizmet hesabı oluştur** → ad: `tesla-player` → **Bitti** (rol gerekmez).
+4. Oluşan hesaba tıkla → **Anahtarlar → Anahtar ekle → Yeni anahtar oluştur → JSON** → bir `.json` dosyası iner.
+   Bu dosya Drive'ına erişim anahtarıdır: kimseyle paylaşma.
+5. Google Drive'da filmlerin/müziklerin olduğu klasöre sağ tıkla → **Paylaş** → hizmet hesabının e-postasını yaz
+   (`tesla-player@<proje>.iam.gserviceaccount.com`, JSON dosyasında `client_email`) → **Görüntüleyen** → Gönder.
+6. Tesla Player → Media Player → **＋ Kaynak ekle → Google Drive** → JSON dosyasını seç (ya da içeriğini yapıştır) → **Kaydet**.
+   Bunu evde Mac'ten `http://<kutu-ip>:8080` adresinde yapmak en kolayı.
+
+Paylaştığın her klasör Drive kaynağının altında görünür. İstersen kaynak ayarına klasör bağlantılarını
+yazıp yalnızca onları gösterebilirsin. Google Dokümanlar/E-Tablolar gibi dosyalar (indirilemediği için) görünmez.

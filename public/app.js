@@ -1346,43 +1346,351 @@ function playVodOrEpisode(url, label) {
 let currentPath = '';
 
 function loadDir(p) {
+  const list = document.getElementById('mp-list');
   fetch('/api/files?path=' + encodeURIComponent(p)).then(r => r.json()).then(data => {
-    currentPath = data.path;
-    saveStateField('/api/state/mediaplayer-path', { path: currentPath });
+    if (data.error && !(data.items && data.items.length) && p && !data.remote) {
+      // Klasör artık yok (SD kart çıkarılmış olabilir): köke dön
+      if (p) return loadDir('');
+    }
+    currentPath = data.path != null ? data.path : p;
+    if (!String(currentPath).startsWith('@')) saveStateField('/api/state/mediaplayer-path', { path: currentPath });
     renderBreadcrumb(currentPath);
-    renderList(data.items);
-  });
+    renderList(data.items || [], data);
+  }).catch(e => { list.innerHTML = '<div class="hint">Hata: ' + muEsc(e.message) + '</div>'; });
 }
 
 function renderBreadcrumb(p) {
-  document.getElementById('mp-breadcrumb').textContent = '/ ' + p;
+  let label = p;
+  if (String(p).startsWith('@')) {
+    const src = (fx.sources || []).find(s => '@' + s.id === String(p).split('/')[0]);
+    if (src) label = src.name + String(p).slice(String(p).indexOf('/') >= 0 ? String(p).indexOf('/') : String(p).length);
+  }
+  document.getElementById('mp-breadcrumb').textContent = '/ ' + label;
 }
 
-function renderList(items) {
+// ---- Dosyalar: kaynaklar, kutuya kopyalama, yükleme ----
+const fx = { sources: [], jobs: [], jobTimer: null, box: false };
+function fxIsRemote(p) { return String(p || '').startsWith('@'); }
+function fxPost(url, body) {
+  return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) })
+    .then(async r => { const j = await r.json().catch(() => ({})); if (!r.ok && !j.error) j.error = 'Hata ' + r.status; return j; });
+}
+async function fxLoadSources() {
+  try { const j = await fetch('/api/sources').then(r => r.json()); fx.sources = j.sources || []; fx.box = !!j.box; } catch {}
+}
+function fxRow(icon, text, onClick, actions, cls) {
+  const el = document.createElement('div');
+  el.className = 'mp-item' + (cls ? ' ' + cls : '');
+  el.tabIndex = 0;
+  const lab = document.createElement('span');
+  lab.className = 'fx-label';
+  lab.textContent = icon + ' ' + text;
+  el.appendChild(lab);
+  (actions || []).forEach(a => {
+    const b = document.createElement('button');
+    b.className = 'fx-act';
+    b.textContent = a.label;
+    b.title = a.title || '';
+    b.addEventListener('click', e => { e.stopPropagation(); a.onClick(); });
+    el.appendChild(b);
+  });
+  if (onClick) el.onclick = onClick;
+  return el;
+}
+
+function renderList(items, data) {
+  data = data || {};
   const list = document.getElementById('mp-list');
   list.innerHTML = '';
-  if (currentPath) {
-    const up = document.createElement('div');
-    up.className = 'mp-item';
-    up.textContent = '⬅ .. (üst klasör)';
-    up.onclick = () => {
-      const parent = currentPath.split('/').slice(0, -1).join('/');
-      loadDir(parent);
-    };
-    list.appendChild(up);
+  const p = currentPath;
+  const remote = fxIsRemote(p);
+  // İndirmeler (sürüyorsa / bittiyse)
+  const active = fx.jobs.filter(j => j.status === 'running' || j.status === 'queued');
+  if (fx.jobs.length) {
+    const run = active.find(j => j.status === 'running');
+    const txt = run ? `İndiriliyor: ${run.name} ${fxPct(run)}` + (active.length > 1 ? ` (+${active.length - 1})` : '') : `İndirmeler (${fx.jobs.length})`;
+    list.appendChild(fxRow('📥', txt, fxShowJobs, null, 'fx-jobs'));
+  }
+  if (p) {
+    list.appendChild(fxRow('⬅', '.. (üst klasör)', () => loadDir(String(p).split('/').slice(0, -1).join('/'))));
+    if (remote) {
+      list.appendChild(fxRow('⬇', 'Bu klasörü kutuya kopyala', () => fxCopy(p, true), null, 'fx-tool'));
+    } else {
+      list.appendChild(fxRow('⬆', 'Dosya yükle (bu cihazdan)', fxUpload, null, 'fx-tool'));
+      list.appendChild(fxRow('＋', 'Yeni klasör', fxMkdir, null, 'fx-tool'));
+    }
+  }
+  if (data.error) {
+    const h = document.createElement('div'); h.className = 'hint'; h.textContent = data.error; list.appendChild(h);
   }
   items.forEach(item => {
-    const el = document.createElement('div');
-    el.className = 'mp-item';
-    const icon = item.type === 'folder' ? '📁' : item.type === 'video' ? '🎬' : item.type === 'audio' ? '🎵' : '📄';
-    el.textContent = icon + ' ' + item.name;
-    el.onclick = () => {
+    const isSrc = String(item.path).startsWith('@') && !String(item.path).includes('/');
+    const icon = isSrc ? '' : item.type === 'folder' ? '📁' : item.type === 'video' ? '🎬' : item.type === 'audio' ? '🎵' : item.type === 'playlist' ? '📃' : '📄';
+    const acts = [];
+    if (isSrc) {
+      const src = fx.sources.find(s => '@' + s.id === item.path);
+      if (src) acts.push({ label: '⚙', title: 'Kaynağı düzenle', onClick: () => fxEditSource(src) });
+    } else if (item.remote) {
+      acts.push({ label: '⬇', title: 'Kutuya kopyala', onClick: () => fxCopy(item.path, item.type === 'folder', item.name) });
+    } else if (p && !item.local) {
+      acts.push({ label: '🗑', title: 'Sil', onClick: () => fxDelete(item) });
+    }
+    const size = item.size ? ' · ' + fxSize(item.size) : '';
+    list.appendChild(fxRow(icon, item.name + (item.type !== 'folder' ? size : ''), () => {
       if (item.type === 'folder') loadDir(item.path);
       else if (item.type === 'video') playVideo(item.path);
       else if (item.type === 'audio') playAudio(item.path);
-    };
-    list.appendChild(el);
+      else if (item.remote) fxCopy(item.path, false, item.name);
+    }, acts));
   });
+  if (!p) list.appendChild(fxRow('＋', 'Kaynak ekle (dedplay, ağ paylaşımı, Google Drive)', () => fxEditSource(null), null, 'fx-tool'));
+}
+
+function fxSize(n) {
+  if (!n) return '';
+  const u = ['B', 'KB', 'MB', 'GB', 'TB']; let i = 0;
+  while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+  return (i ? n.toFixed(1) : n) + ' ' + u[i];
+}
+function fxPct(j) {
+  if (j.total) return '%' + Math.min(100, Math.floor(j.done / j.total * 100));
+  return fxSize(j.done);
+}
+
+// Ortak pencere (Müzik penceresinin görünümüyle)
+function fxDialog(title, build, buttons) {
+  const wrap = document.createElement('div');
+  wrap.className = 'mu-dlg';
+  const box = document.createElement('div');
+  box.className = 'mu-dlg-box';
+  const h = document.createElement('h3'); h.textContent = title; box.appendChild(h);
+  const body = document.createElement('div'); body.className = 'fx-body'; box.appendChild(body);
+  const acts = document.createElement('div'); acts.className = 'mu-dlg-actions'; box.appendChild(acts);
+  wrap.appendChild(box);
+  const close = () => wrap.remove();
+  (buttons || []).forEach(b => {
+    const el = document.createElement('button');
+    el.textContent = b.label;
+    if (b.primary) el.className = 'mu-primary';
+    el.addEventListener('click', () => b.onClick(close, el));
+    acts.appendChild(el);
+  });
+  build(body, close);
+  (document.querySelector('.tab-content.active') || document.body).appendChild(wrap);
+  setTimeout(() => { const f = box.querySelector('input, textarea, select, button'); if (f) f.focus(); }, 50);
+  return { wrap, body, close };
+}
+function fxField(body, label, opts) {
+  const l = document.createElement('label'); l.className = 'fx-lbl'; l.textContent = label; body.appendChild(l);
+  const el = document.createElement(opts.textarea ? 'textarea' : opts.select ? 'select' : 'input');
+  el.className = 'fx-in';
+  if (opts.select) opts.select.forEach(([v, t]) => { const o = document.createElement('option'); o.value = v; o.textContent = t; el.appendChild(o); });
+  else if (!opts.textarea) el.type = opts.type || 'text';
+  if (opts.placeholder) el.placeholder = opts.placeholder;
+  if (opts.value != null) el.value = opts.value;
+  el.autocomplete = 'off'; el.spellcheck = false;
+  if (opts.rows) el.rows = opts.rows;
+  body.appendChild(el);
+  if (opts.hint) { const h = document.createElement('div'); h.className = 'mu-dlg-hint'; h.innerHTML = opts.hint; body.appendChild(h); }
+  return el;
+}
+
+// ---- Kaynak ekle / düzenle ----
+function fxEditSource(src) {
+  const f = {};
+  let type = src ? src.type : 'tp';
+  fxDialog(src ? 'Kaynağı düzenle' : 'Kaynak ekle', (body) => {
+    const render = () => {
+      body.innerHTML = '';
+      if (!src) {
+        f.type = fxField(body, 'Tür', { select: [['tp', '🖥 dedplay / Tesla Player sunucusu'], ['smb', '🌐 Ağ paylaşımı (SMB / Samba)'], ['gdrive', '☁ Google Drive']], value: type });
+        f.type.addEventListener('change', () => { type = f.type.value; render(); });
+      }
+      f.name = fxField(body, 'Ad', { value: src ? src.name : '', placeholder: type === 'tp' ? 'dedplay' : type === 'smb' ? 'Evdeki NAS' : 'Google Drive' });
+      if (type === 'tp') {
+        f.url = fxField(body, 'Sunucu adresi', { value: src ? src.url : 'https://player.dedplay.nl', placeholder: 'https://player.dedplay.nl',
+          hint: 'O sunucudaki Tesla Player\'ın Media Player klasörü görünür. İnternet üzerinden arabada da çalışır. Kopyalayabilmek için o sunucudaki Tesla Player da güncel olmalı.' });
+      } else if (type === 'smb') {
+        f.host = fxField(body, 'Sunucu adı veya IP', { value: src ? src.host : '', placeholder: '192.168.1.10' });
+        f.share = fxField(body, 'Paylaşım adı', { value: src ? src.share : '', placeholder: 'Media' });
+        f.username = fxField(body, 'Kullanıcı adı', { value: src ? src.username : '', placeholder: 'boş = misafir' });
+        f.password = fxField(body, 'Şifre', { type: 'password', value: '', placeholder: src && src.hasPassword ? '(değiştirmek için yazın)' : '' });
+        f.domain = fxField(body, 'Etki alanı (genelde boş)', { value: src ? src.domain : '', placeholder: 'WORKGROUP',
+          hint: 'Yalnızca aynı ağdayken (evde) çalışır. Kutu hotspot açıkken ev ağına bağlı olmayabilir.' });
+      } else {
+        f.key = fxField(body, 'Hizmet hesabı anahtarı (JSON)', { textarea: true, rows: 4,
+          placeholder: src && src.clientEmail ? 'Kayıtlı: ' + src.clientEmail + ' (değiştirmek için yeni anahtarı yapıştırın)' : '{ "type": "service_account", ... }',
+          hint: 'Google Cloud\'dan indirdiğin .json dosyasının içeriğini yapıştır ya da aşağıdan dosyayı seç.' });
+        const file = document.createElement('input');
+        file.type = 'file'; file.accept = '.json,application/json'; file.className = 'fx-in';
+        file.addEventListener('change', () => { const r = new FileReader(); r.onload = () => { f.key.value = r.result; }; if (file.files[0]) r.readAsText(file.files[0]); });
+        body.appendChild(file);
+        if (src && src.clientEmail) {
+          const h = document.createElement('div'); h.className = 'mu-dlg-hint';
+          h.innerHTML = 'Drive\'da klasörlerini şu adresle paylaş (Görüntüleyen): <b>' + muEsc(src.clientEmail) + '</b>';
+          body.appendChild(h);
+        }
+        f.folders = fxField(body, 'Klasör bağlantıları (isteğe bağlı, her satıra bir tane)', { textarea: true, rows: 3,
+          value: src && src.folders ? src.folders.map(x => x.link).join('\n') : '',
+          hint: 'Boş bırakırsan hizmet hesabıyla paylaştığın her şey görünür.' });
+      }
+      f.msg = document.createElement('div'); f.msg.className = 'mu-dlg-hint fx-msg'; body.appendChild(f.msg);
+    };
+    render();
+  }, [
+    { label: 'Kaydet', primary: true, onClick: async (close, btn) => {
+      const b = { id: src ? src.id : undefined, type, name: f.name.value };
+      if (type === 'tp') b.url = f.url.value;
+      if (type === 'smb') Object.assign(b, { host: f.host.value, share: f.share.value, username: f.username.value, password: f.password.value, domain: f.domain.value });
+      if (type === 'gdrive') { if (f.key.value.trim()) b.key = f.key.value.trim(); b.folders = f.folders.value.split('\n').map(x => x.trim()).filter(Boolean); }
+      btn.textContent = 'Deneniyor…';
+      const j = await fxPost('/api/sources/save', b);
+      btn.textContent = 'Kaydet';
+      if (j.error) { f.msg.textContent = '⚠ ' + j.error; return; }
+      await fxLoadSources();
+      if (j.warning) {
+        f.msg.innerHTML = '✓ Kaydedildi, ama şu an açılamadı: <b>' + muEsc(j.warning) + '</b>' +
+          (type === 'gdrive' && j.source && j.source.clientEmail ? '<br>Drive klasörlerini şu adresle paylaş: <b>' + muEsc(j.source.clientEmail) + '</b>' : '');
+        src = j.source; // sonraki kayıt aynı kaynağı günceller
+        loadDir(currentPath);
+        return;
+      }
+      close();
+      loadDir(currentPath);
+    } },
+    ...(src ? [{ label: 'Sil', onClick: async close => {
+      if (!confirm(src.name + ' kaynağı kaldırılsın mı? (Dosyalara dokunulmaz)')) return;
+      await fxPost('/api/sources/delete', { id: src.id });
+      await fxLoadSources(); close(); loadDir('');
+    } }] : []),
+    { label: 'Vazgeç', onClick: close => close() }
+  ]);
+}
+
+// ---- Kutuya kopyala: hedef klasör seç ----
+function fxCopy(srcPath, isDir, name) {
+  name = name || String(srcPath).split('/').filter(Boolean).pop();
+  let dest = (appState && appState.copyDest) || '';
+  let browse = '';
+  fxDialog('Kutuya kopyala', (body) => {
+    const info = document.createElement('div'); info.className = 'mu-dlg-hint';
+    info.innerHTML = (isDir ? '📁 ' : '📄 ') + '<b>' + muEsc(name) + '</b> şu klasöre kopyalanacak:';
+    body.appendChild(info);
+    const sel = document.createElement('div'); sel.className = 'fx-dest'; body.appendChild(sel);
+    const crumb = document.createElement('div'); crumb.className = 'mu-dlg-hint'; body.appendChild(crumb);
+    const list = document.createElement('div'); list.className = 'fx-dlg-list'; body.appendChild(list);
+    const show = () => { sel.textContent = dest ? '➜ ' + dest : '➜ (bir klasör seçin)'; };
+    const load = q => {
+      browse = q;
+      crumb.textContent = q ? '/ ' + q : 'Kutudaki depolama';
+      list.innerHTML = '';
+      fetch('/api/files?path=' + encodeURIComponent(q)).then(r => r.json()).then(d => {
+        if (q) list.appendChild(fxRow('⬅', '..', () => load(q.split('/').slice(0, -1).join('/'))));
+        if (q) list.appendChild(fxRow('✓', 'Bu klasörü seç: ' + q.split('/').pop(), () => { dest = q; show(); }, null, 'fx-tool'));
+        (d.items || []).filter(i => i.type === 'folder' && !String(i.path).startsWith('@')).forEach(i => {
+          list.appendChild(fxRow('📁', i.name, () => load(i.path), [{ label: 'Seç', onClick: () => { dest = i.path; show(); } }]));
+        });
+      });
+    };
+    show();
+    load(dest ? dest : '');
+  }, [
+    { label: 'Kopyala', primary: true, onClick: async (close, btn) => {
+      if (!dest) { btn.textContent = 'Önce klasör seçin'; setTimeout(() => { btn.textContent = 'Kopyala'; }, 1500); return; }
+      const j = await fxPost('/api/files/copy', { src: srcPath, dest, isDir, name });
+      if (j.error) { showToast(j.error); return; }
+      appState.copyDest = dest;
+      saveStateField('/api/state/copy-dest', { path: dest });
+      close();
+      showToast('Kopyalama başladı: ' + name);
+      fxPollJobs(true);
+    } },
+    { label: 'Vazgeç', onClick: close => close() }
+  ]);
+}
+
+// ---- İndirmeler ----
+async function fxPollJobs(force) {
+  try { fx.jobs = (await fetch('/api/files/jobs').then(r => r.json())).jobs || []; } catch { return; }
+  const running = fx.jobs.some(j => j.status === 'running' || j.status === 'queued');
+  clearTimeout(fx.jobTimer);
+  if (running) fx.jobTimer = setTimeout(fxPollJobs, 2000);
+  // Liste görünüyorsa güncelle (yalnızca indirme satırı değişsin diye basitçe yeniden çiz)
+  const row = document.querySelector('#mp-list .fx-jobs .fx-label');
+  if (row && !force) {
+    const run = fx.jobs.find(j => j.status === 'running');
+    const act = fx.jobs.filter(j => j.status === 'running' || j.status === 'queued');
+    row.textContent = '📥 ' + (run ? `İndiriliyor: ${run.name} ${fxPct(run)}` + (act.length > 1 ? ` (+${act.length - 1})` : '') : `İndirmeler (${fx.jobs.length})`);
+  } else if (force || (!row && fx.jobs.length)) {
+    if (document.getElementById('mediaplayer').classList.contains('active')) loadDir(currentPath);
+  }
+  if (fx.jobsDlg) fx.jobsDlg();
+  if (!running && fx.wasRunning) {
+    const last = fx.jobs[fx.jobs.length - 1];
+    if (last) showToast(last.status === 'done' ? '✓ Kopyalandı: ' + last.name : last.status === 'error' ? '⚠ ' + last.name + ': ' + last.error : last.name + ' iptal edildi');
+    if (!fxIsRemote(currentPath)) loadDir(currentPath);
+  }
+  fx.wasRunning = running;
+}
+function fxShowJobs() {
+  const d = fxDialog('İndirmeler', (body) => {
+    const render = () => {
+      body.innerHTML = '';
+      if (!fx.jobs.length) { body.innerHTML = '<div class="mu-dlg-hint">İndirme yok</div>'; return; }
+      fx.jobs.slice().reverse().forEach(j => {
+        const st = { queued: '⏳ Sırada', running: '⬇ ' + fxPct(j) + (j.speed ? ' · ' + fxSize(j.speed) + '/sn' : ''), done: '✓ Bitti', error: '⚠ ' + j.error, cancelled: '✕ İptal' }[j.status] || j.status;
+        const extra = j.files > 1 ? ` · ${j.filesDone}/${j.files} dosya` : '';
+        const acts = (j.status === 'running' || j.status === 'queued') ? [{ label: '✕', title: 'İptal', onClick: async () => { await fxPost('/api/files/jobs/cancel', { id: j.id }); fxPollJobs(); } }] : [];
+        body.appendChild(fxRow('', `${j.name} → ${j.dest}  ·  ${st}${extra}` + (j.current && j.files > 1 ? ' · ' + j.current : ''), null, acts));
+      });
+    };
+    fx.jobsDlg = render;
+    render();
+  }, [
+    { label: 'Bitenleri temizle', onClick: async () => { await fxPost('/api/files/jobs/clear'); fxPollJobs(true); } },
+    { label: 'Kapat', primary: true, onClick: close => { fx.jobsDlg = null; close(); } }
+  ]);
+  return d;
+}
+
+// ---- Yükleme (telefon/Mac tarayıcısından kutuya) ----
+function fxUpload() {
+  const inp = document.createElement('input');
+  inp.type = 'file'; inp.multiple = true;
+  inp.addEventListener('change', () => {
+    if (!inp.files.length) return;
+    const fd = new FormData();
+    let total = 0;
+    for (const f of inp.files) { fd.append('files', f, f.name); total += f.size; }
+    const dir = currentPath;
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/api/files/upload?path=' + encodeURIComponent(dir));
+    let lastToast = 0;
+    xhr.upload.onprogress = e => {
+      const now = Date.now();
+      if (now - lastToast > 1500 && e.lengthComputable) { lastToast = now; showToast('Yükleniyor… %' + Math.floor(e.loaded / e.total * 100)); }
+    };
+    xhr.onload = () => {
+      let j = {}; try { j = JSON.parse(xhr.responseText); } catch {}
+      showToast(j.error ? '⚠ ' + j.error : '✓ Yüklendi: ' + (j.files || []).length + ' dosya');
+      if (currentPath === dir) loadDir(dir);
+    };
+    xhr.onerror = () => showToast('⚠ Yükleme yarıda kaldı');
+    showToast(`Yükleniyor: ${inp.files.length} dosya (${fxSize(total)})`);
+    xhr.send(fd);
+  });
+  inp.click();
+}
+async function fxMkdir() {
+  const name = prompt('Yeni klasörün adı:');
+  if (!name || !name.trim()) return;
+  const j = await fxPost('/api/files/mkdir', { path: currentPath, name: name.trim() });
+  if (j.error) showToast('⚠ ' + j.error); else loadDir(currentPath);
+}
+async function fxDelete(item) {
+  if (!confirm((item.type === 'folder' ? 'Klasör (içindekilerle birlikte)' : 'Dosya') + ' silinsin mi?\n\n' + item.name)) return;
+  const j = await fxPost('/api/files/delete', { path: item.path });
+  if (j.error) showToast('⚠ ' + j.error); else loadDir(currentPath);
 }
 
 function attachResumeTracking(mediaEl, filePath) {
@@ -1411,7 +1719,8 @@ function playVideo(p) {
   const audio = document.getElementById('mp-audio');
   audio.pause(); audio.style.display = 'none';
   mpVideoEl.style.display = 'block';
-  playMovie('/stream?path=' + encodeURIComponent(p), String(p).split('/').pop(), { ctx: mpCtx, local: p });
+  const remote = String(p).startsWith('@');
+  playMovie('/stream?path=' + encodeURIComponent(p), String(p).split('/').pop(), remote ? { ctx: mpCtx, direct: true } : { ctx: mpCtx, local: p });
 }
 
 function playAudio(p) {
@@ -1710,7 +2019,8 @@ async function playMovie(url, label, opts = {}) {
   }
   if (opts.hlsFirst && typeof Hls !== 'undefined' && Hls.isSupported() && !movie.local) return movieHlsProxy(at);
   // Kutuda ffmpeg yoksa sunucu akışı (dönüştürme) yapılamaz: dosya/adres doğrudan oynatılır
-  if (serverHasFfmpeg && (opts.server || SERVER_EXT.test(movieExt(url)))) await movieSession(at);
+  // opts.direct: uzak kaynaktaki dosya (dedplay/SMB/Drive) -> sunucuda dönüştürme yok, doğrudan oynat
+  if (!opts.direct && serverHasFfmpeg && (opts.server || SERVER_EXT.test(movieExt(url)))) await movieSession(at);
   else movieDirect(at);
 }
 
@@ -2446,7 +2756,7 @@ const isTV = currentPlatform === 'tv';
 // Android, boş videoda büyük bir "oynat" resmi gösteriyor: siyah kalsın
 const BLANK_POSTER = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 ['iptv-video', 'mp-video', 'yt-video'].forEach(id => { const v = document.getElementById(id); if (v) v.setAttribute('poster', BLANK_POSTER); });
-const TV_SEL = 'button, input, select, .channel-item, .xt-item, .yt-item, .mp-item, .player-panel, .mp-player, #jellyfin-frame';
+const TV_SEL = 'button, input, select, .channel-item, .xt-item, .yt-item, .mp-item, .mu-item, .player-panel, .mp-player, #jellyfin-frame';
 let tvWantFs = 0;
 function tvVisible(el) {
   if (el.disabled) return false;
@@ -2724,6 +3034,491 @@ function setupJellyfin(cfg) {
   else if (cfg.jellyfinUrl) frame.src = cfg.jellyfinUrl;
 }
 
+// ===== Müzik: seçilen klasörlerdeki şarkılar, çalma listeleri, çevrimdışı çalma =====
+const mu = {
+  lib: null,            // { dirs, tracks:[[dirIdx, ad]], covers, playlists }
+  view: 'folders',      // folders | playlists | all
+  folder: '',           // Klasörler görünümünde açık klasör ('' = seçilen kökler)
+  playlist: -1,         // Listeler görünümünde açık liste
+  search: '',
+  queue: [],            // çalma sırası (şarkı numaraları)
+  order: [],            // karıştırılmışsa sıra
+  pos: -1,              // order içindeki konum
+  ctx: null,            // { type, key } hangi listeden çalınıyor
+  shuffle: false,
+  repeat: 'all',        // off | all | one
+  lastSave: 0,
+  allLimit: 300,
+  pendingResume: null
+};
+const muAudio = document.getElementById('mu-audio');
+const $mu = id => document.getElementById(id);
+
+function muPath(i) { const t = mu.lib.tracks[i]; return mu.lib.dirs[t[0]] + '/' + t[1]; }
+function muTitle(i) { return mu.lib.tracks[i][1].replace(/\.[^.]+$/, '').replace(/^\d{1,3}[\s._-]+/, ''); }
+function muDir(i) { return mu.lib.dirs[mu.lib.tracks[i][0]]; }
+function muDirLabel(d) { return d.split('/').slice(-2).join(' / '); }
+function muCover(i) {
+  const d = mu.lib.tracks[i][0];
+  const c = mu.lib.covers[d];
+  return c ? '/stream?path=' + encodeURIComponent(mu.lib.dirs[d] + '/' + c) : '';
+}
+function muFmt(s) {
+  if (!isFinite(s) || s < 0) s = 0;
+  const m = Math.floor(s / 60), x = Math.floor(s % 60);
+  return m + ':' + String(x).padStart(2, '0');
+}
+function muEsc(s) { return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]); }
+function muCmp(a, b) { return a.localeCompare(b, 'tr', { numeric: true, sensitivity: 'base' }); }
+
+function muItem(icon, text, meta, onClick, cls) {
+  const b = document.createElement('button');
+  b.className = 'mu-item' + (cls ? ' ' + cls : '');
+  b.innerHTML = `<span class="mu-ic">${icon}</span><span class="mu-tx">${muEsc(text)}</span>` + (meta ? `<span class="mu-meta">${muEsc(meta)}</span>` : '');
+  b.addEventListener('click', onClick);
+  return b;
+}
+
+async function muLoadLibrary() {
+  try {
+    mu.lib = await fetch('/api/music/library').then(r => r.json());
+  } catch { mu.lib = null; }
+  if (mu.lib && mu.lib.scanning) setTimeout(muLoadLibrary, 2500);
+  muRender();
+  if (mu.pendingResume && mu.lib && mu.lib.tracks.length) muApplyResume();
+}
+
+// Klasörde (alt klasörler dahil) olan şarkılar
+function muTracksUnder(folder) {
+  const out = [];
+  const pre = folder + '/';
+  mu.lib.tracks.forEach((t, i) => { const d = mu.lib.dirs[t[0]]; if (d === folder || d.startsWith(pre)) out.push(i); });
+  return out.sort((a, b) => muCmp(muPath(a), muPath(b)));
+}
+
+function muRender() {
+  const list = $mu('mu-list');
+  const crumb = $mu('mu-crumb');
+  list.innerHTML = '';
+  document.querySelectorAll('.mu-view').forEach(b => b.classList.toggle('active', b.dataset.view === mu.view));
+  const L = mu.lib;
+  if (!L || (!L.folders.length)) {
+    crumb.textContent = '';
+    list.innerHTML = '<div class="mu-empty">Henüz müzik klasörü seçilmedi.<br>Aşağıdaki <b>⚙ Müzik klasörlerini seç</b> düğmesiyle dahili hafızadan ve SD karttan klasörleri seç.</div>';
+    return;
+  }
+  if (L.scanning) {
+    const s = document.createElement('div');
+    s.className = 'mu-empty';
+    s.textContent = `Taranıyor… ${L.scanning.found} şarkı bulundu`;
+    list.appendChild(s);
+    if (!L.tracks.length) return;
+  }
+  if (!L.tracks.length) {
+    list.innerHTML = '<div class="mu-empty">Seçilen klasörlerde şarkı bulunamadı (mp3, flac, m4a, ogg, opus, wav).</div>';
+    return;
+  }
+  const q = mu.search.trim().toLocaleLowerCase('tr');
+  if (q) {
+    crumb.textContent = 'Arama: ' + mu.search;
+    const hits = [];
+    L.tracks.forEach((t, i) => { if (muPath(i).toLocaleLowerCase('tr').includes(q)) hits.push(i); });
+    hits.sort((a, b) => muCmp(muTitle(a), muTitle(b)));
+    muTrackList(list, hits, { type: 'search', key: mu.search });
+    return;
+  }
+  if (mu.view === 'folders') return muRenderFolders(list, crumb);
+  if (mu.view === 'playlists') return muRenderPlaylists(list, crumb);
+  crumb.textContent = `Tüm şarkılar (${L.tracks.length})`;
+  const all = L.tracks.map((_, i) => i).sort((a, b) => muCmp(muTitle(a), muTitle(b)));
+  muTrackList(list, all, { type: 'all', key: '' });
+}
+
+function muRenderFolders(list, crumb) {
+  const L = mu.lib;
+  if (!mu.folder) {
+    crumb.textContent = 'Seçilen klasörler';
+    L.folders.forEach(f => {
+      const n = muTracksUnder(f).length;
+      list.appendChild(muItem('📁', f.split('/').pop() || f, n + ' şarkı', () => { mu.folder = f; muRender(); }));
+    });
+    return;
+  }
+  crumb.textContent = '/ ' + mu.folder;
+  const parent = L.folders.includes(mu.folder) ? '' : mu.folder.split('/').slice(0, -1).join('/');
+  list.appendChild(muItem('⬅', '.. (üst klasör)', '', () => { mu.folder = parent; muRender(); }));
+  const under = muTracksUnder(mu.folder);
+  if (under.length) {
+    list.appendChild(muItem('▶', 'Bu klasörü çal', under.length + ' şarkı', () => muPlayList(under, 0, { type: 'folder', key: mu.folder }, false), 'mu-action'));
+    list.appendChild(muItem('🔀', 'Karıştırarak çal', '', () => muPlayList(under, 0, { type: 'folder', key: mu.folder }, true), 'mu-action'));
+  }
+  // Alt klasörler (yalnızca şarkı içerenler)
+  const pre = mu.folder + '/';
+  const subs = new Map();
+  L.dirs.forEach(d => {
+    if (!d.startsWith(pre)) return;
+    const name = d.slice(pre.length).split('/')[0];
+    subs.set(name, (subs.get(name) || 0));
+  });
+  L.tracks.forEach(t => {
+    const d = L.dirs[t[0]];
+    if (d.startsWith(pre)) { const name = d.slice(pre.length).split('/')[0]; subs.set(name, subs.get(name) + 1); }
+  });
+  [...subs.keys()].sort(muCmp).forEach(name => {
+    list.appendChild(muItem('📁', name, subs.get(name) + ' şarkı', () => { mu.folder = pre + name; muRender(); }));
+  });
+  const here = [];
+  L.tracks.forEach((t, i) => { if (L.dirs[t[0]] === mu.folder) here.push(i); });
+  here.sort((a, b) => muCmp(L.tracks[a][1], L.tracks[b][1]));
+  muTrackList(list, here, { type: 'folder', key: mu.folder }, true);
+}
+
+function muRenderPlaylists(list, crumb) {
+  const L = mu.lib;
+  if (mu.playlist < 0 || !L.playlists[mu.playlist]) {
+    mu.playlist = -1;
+    crumb.textContent = `Çalma listeleri (${L.playlists.length})`;
+    if (!L.playlists.length) {
+      list.innerHTML = '<div class="mu-empty">Seçilen klasörlerde çalma listesi (.m3u, .m3u8, .pls) bulunamadı.</div>';
+      return;
+    }
+    L.playlists.forEach((p, k) => list.appendChild(muItem('📃', p.name, p.tracks.length + ' şarkı', () => { mu.playlist = k; muRender(); })));
+    return;
+  }
+  const p = L.playlists[mu.playlist];
+  crumb.textContent = '📃 ' + p.name;
+  list.appendChild(muItem('⬅', 'Listeler', '', () => { mu.playlist = -1; muRender(); }));
+  list.appendChild(muItem('▶', 'Listeyi çal', p.tracks.length + ' şarkı', () => muPlayList(p.tracks, 0, { type: 'playlist', key: p.path }, false), 'mu-action'));
+  list.appendChild(muItem('🔀', 'Karıştırarak çal', '', () => muPlayList(p.tracks, 0, { type: 'playlist', key: p.path }, true), 'mu-action'));
+  muTrackList(list, p.tracks, { type: 'playlist', key: p.path }, true);
+}
+
+// Şarkı listesi; çok uzunsa parça parça (Tesla'da binlerce satır yavaşlatıyor)
+function muTrackList(list, ids, ctx, keepOrder, limit) {
+  limit = limit || mu.allLimit;
+  const cur = mu.order.length ? mu.queue[mu.order[mu.pos]] : -1;
+  ids.slice(0, limit).forEach((id, k) => {
+    const showDir = ctx.type !== 'folder';
+    const b = muItem(id === cur ? '🔊' : '🎵', muTitle(id), showDir ? muDirLabel(muDir(id)) : '', () => muPlayList(ids, k, ctx, mu.shuffle), id === cur ? 'playing' : '');
+    b.dataset.track = id;
+    list.appendChild(b);
+  });
+  if (ids.length > limit) {
+    const more = muItem('⬇', `Daha fazla göster (${ids.length - limit} şarkı daha)`, '', () => {
+      more.remove();
+      const rest = document.createDocumentFragment();
+      const tmp = document.createElement('div');
+      muTrackList(tmp, ids.slice(limit), ctx, keepOrder, limit);
+      // Tıklanınca doğru konumdan çalsın
+      [...tmp.children].forEach(c => {
+        if (c.dataset.track != null) {
+          const id = Number(c.dataset.track);
+          const k = ids.indexOf(id);
+          const nb = c.cloneNode(true);
+          nb.addEventListener('click', () => muPlayList(ids, k, ctx, mu.shuffle));
+          rest.appendChild(nb);
+        } else rest.appendChild(c);
+      });
+      list.appendChild(rest);
+    }, 'mu-more');
+    list.appendChild(more);
+  }
+}
+
+function muShuffleOrder(n, first) {
+  const a = [...Array(n).keys()].filter(i => i !== first);
+  for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+  return first >= 0 ? [first, ...a] : a;
+}
+
+function muPlayList(ids, start, ctx, shuffle) {
+  if (!ids.length) return;
+  mu.queue = ids.slice();
+  mu.ctx = ctx;
+  mu.shuffle = !!shuffle;
+  mu.order = mu.shuffle ? muShuffleOrder(ids.length, start) : [...ids.keys()];
+  mu.pos = mu.shuffle ? 0 : start;
+  muStart(0, true);
+}
+
+function muCurrent() { return mu.order.length && mu.pos >= 0 ? mu.queue[mu.order[mu.pos]] : -1; }
+
+function muStart(at, play) {
+  const id = muCurrent();
+  if (id < 0) return;
+  muAudio.src = '/stream?path=' + encodeURIComponent(muPath(id));
+  if (at > 0) muAudio.addEventListener('loadedmetadata', () => { try { muAudio.currentTime = at; } catch {} }, { once: true });
+  if (play) muAudio.play().catch(() => {});
+  muShowNow();
+  muSave(true);
+}
+
+function muShowNow() {
+  const id = muCurrent();
+  if (id < 0) return;
+  $mu('mu-title').textContent = muTitle(id);
+  $mu('mu-sub').textContent = muDirLabel(muDir(id));
+  const cov = $mu('mu-cover');
+  const url = muCover(id);
+  cov.style.backgroundImage = url ? `url("${url}")` : '';
+  cov.classList.toggle('has-img', !!url);
+  document.querySelectorAll('#mu-list .mu-item[data-track]').forEach(b => {
+    const on = Number(b.dataset.track) === id;
+    b.classList.toggle('playing', on);
+    const ic = b.querySelector('.mu-ic'); if (ic) ic.textContent = on ? '🔊' : '🎵';
+  });
+  muRenderQueue();
+  if ('mediaSession' in navigator) {
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: muTitle(id), artist: muDir(id).split('/').slice(-2, -1)[0] || '', album: muDir(id).split('/').pop(),
+        artwork: url ? [{ src: url }] : []
+      });
+    } catch {}
+  }
+}
+
+function muRenderQueue() {
+  const q = $mu('mu-queue');
+  q.innerHTML = '';
+  if (!mu.order.length) return;
+  const n = mu.order.length;
+  for (let k = 1; k <= Math.min(30, n - 1); k++) {
+    let p = mu.pos + k;
+    if (p >= n) { if (mu.repeat !== 'all') break; p %= n; }
+    const id = mu.queue[mu.order[p]];
+    q.appendChild(muItem(String(k), muTitle(id), muDirLabel(muDir(id)), () => { mu.pos = p; muStart(0, true); }));
+  }
+}
+
+function muNext(auto) {
+  if (!mu.order.length) return;
+  if (auto && mu.repeat === 'one') { muAudio.currentTime = 0; muAudio.play().catch(() => {}); return; }
+  if (mu.pos + 1 < mu.order.length) mu.pos++;
+  else if (mu.repeat === 'all' || !auto) {
+    mu.pos = 0;
+    if (mu.shuffle) mu.order = muShuffleOrder(mu.queue.length, -1);
+  } else { muAudio.pause(); return; }
+  muStart(0, true);
+}
+function muPrev() {
+  if (!mu.order.length) return;
+  if (muAudio.currentTime > 4) { muAudio.currentTime = 0; return; }
+  mu.pos = mu.pos > 0 ? mu.pos - 1 : (mu.repeat === 'all' ? mu.order.length - 1 : 0);
+  muStart(0, true);
+}
+
+function muSave(force) {
+  const id = muCurrent();
+  if (id < 0) return;
+  const now = Date.now();
+  if (!force && now - mu.lastSave < 5000) return;
+  mu.lastSave = now;
+  saveStateField('/api/state/music', {
+    path: muPath(id), position: muAudio.currentTime || 0, ctx: mu.ctx,
+    shuffle: mu.shuffle, repeat: mu.repeat, volume: muAudio.volume
+  });
+}
+
+function muSyncButtons() {
+  $mu('mu-play').textContent = muAudio.paused ? '▶' : '⏸';
+  $mu('mu-shuffle').classList.toggle('on', mu.shuffle);
+  const r = $mu('mu-repeat');
+  r.classList.toggle('on', mu.repeat !== 'off');
+  r.innerHTML = mu.repeat === 'one' ? '🔂' : '🔁';
+  r.title = mu.repeat === 'off' ? 'Tekrarlama kapalı' : mu.repeat === 'one' ? 'Bu şarkıyı tekrarla' : 'Listeyi tekrarla';
+}
+
+// Kaldığı yerden devam: son şarkıyı ve listesini hazırla (sesli otomatik başlatma tarayıcıda engelli)
+function muApplyResume() {
+  const r = mu.pendingResume;
+  mu.pendingResume = null;
+  const L = mu.lib;
+  const idx = L.tracks.findIndex((t, i) => muPath(i) === r.path);
+  if (idx < 0) return;
+  let ids = [idx];
+  const c = r.ctx || {};
+  if (c.type === 'folder' && c.key) ids = muTracksUnder(c.key);
+  else if (c.type === 'playlist') { const p = L.playlists.find(x => x.path === c.key); if (p) ids = p.tracks; }
+  else if (c.type === 'all') ids = L.tracks.map((_, i) => i).sort((a, b) => muCmp(muTitle(a), muTitle(b)));
+  if (c.type === 'folder' && L.dirs.includes(c.key)) {
+    // Klasörün kendi şarkıları sırayla
+    ids = []; L.tracks.forEach((t, i) => { if (L.dirs[t[0]] === c.key) ids.push(i); });
+    ids.sort((a, b) => muCmp(L.tracks[a][1], L.tracks[b][1]));
+    if (!ids.includes(idx)) ids = muTracksUnder(c.key);
+  }
+  let k = ids.indexOf(idx);
+  if (k < 0) { ids = [idx]; k = 0; }
+  mu.queue = ids.slice();
+  mu.ctx = c.type ? c : null;
+  mu.shuffle = !!r.shuffle;
+  mu.repeat = r.repeat || 'all';
+  mu.order = mu.shuffle ? muShuffleOrder(ids.length, k) : [...ids.keys()];
+  mu.pos = mu.shuffle ? 0 : k;
+  muAudio.volume = r.volume == null ? 1 : r.volume;
+  $mu('mu-volume').value = Math.round(muAudio.volume * 100);
+  muStart(r.position || 0, false);
+  muSyncButtons();
+}
+
+// ---- Klasör seçme penceresi ----
+const muDlg = { selected: [], path: '' };
+function muOpenSetup() {
+  muDlg.selected = (mu.lib && mu.lib.folders) ? mu.lib.folders.slice() : [];
+  muDlg.path = '';
+  $mu('mu-dlg').classList.remove('hidden');
+  muDlgLoad('');
+}
+function muDlgRenderSelected() {
+  const box = $mu('mu-dlg-selected');
+  box.innerHTML = '';
+  if (!muDlg.selected.length) { box.innerHTML = '<span class="mu-dlg-hint">Henüz klasör seçilmedi</span>'; return; }
+  muDlg.selected.forEach(f => {
+    const c = document.createElement('button');
+    c.className = 'mu-chip';
+    c.textContent = '✕ ' + f;
+    c.title = 'Seçimi kaldır';
+    c.addEventListener('click', () => { muDlg.selected = muDlg.selected.filter(x => x !== f); muDlgRenderSelected(); muDlgLoad(muDlg.path); });
+    box.appendChild(c);
+  });
+}
+function muDlgLoad(p) {
+  muDlg.path = p;
+  muDlgRenderSelected();
+  $mu('mu-dlg-crumb').textContent = p ? '/ ' + p : 'Depolama';
+  const list = $mu('mu-dlg-list');
+  list.innerHTML = '<div class="mu-empty">Yükleniyor…</div>';
+  fetch('/api/files?path=' + encodeURIComponent(p)).then(r => r.json()).then(data => {
+    list.innerHTML = '';
+    if (data.error && !(data.items && data.items.length)) { list.innerHTML = `<div class="mu-empty">${muEsc(data.error)}</div>`; return; }
+    if (p) list.appendChild(muItem('⬅', '.. (üst klasör)', '', () => muDlgLoad(p.split('/').slice(0, -1).join('/'))));
+    const folders = (data.items || []).filter(i => i.type === 'folder');
+    const audioHere = (data.items || []).filter(i => i.type === 'audio').length;
+    if (p && audioHere) {
+      const s = document.createElement('div'); s.className = 'mu-dlg-hint'; s.textContent = `Bu klasörde ${audioHere} şarkı var`;
+      list.appendChild(s);
+    }
+    if (p) list.appendChild(muDlgRow({ name: '(bu klasörün tamamı)', path: p }, false));
+    folders.forEach(f => list.appendChild(muDlgRow(f, true)));
+    if (!folders.length && !p) list.innerHTML = '<div class="mu-empty">Depolama bulunamadı. Kutudaki uygulamada "Dosya erişimi" iznini verin.</div>';
+  }).catch(e => { list.innerHTML = `<div class="mu-empty">Hata: ${muEsc(e.message)}</div>`; });
+}
+function muDlgRow(f, canOpen) {
+  const row = document.createElement('div');
+  row.className = 'mu-dlg-row';
+  const on = muDlg.selected.includes(f.path);
+  const covered = !on && muDlg.selected.some(s => f.path.startsWith(s + '/'));
+  if (canOpen) row.appendChild(muItem('📁', f.name, '', () => muDlgLoad(f.path)));
+  else row.appendChild(muItem('📂', f.name, '', () => {}));
+  const pick = muItem(on ? '✓' : covered ? '✓' : '＋', on ? 'Seçili' : covered ? 'Üstü seçili' : 'Seç', '', () => {
+    if (covered) return;
+    if (on) muDlg.selected = muDlg.selected.filter(x => x !== f.path);
+    else muDlg.selected = muDlg.selected.filter(x => !x.startsWith(f.path + '/')).concat(f.path);
+    muDlgLoad(muDlg.path);
+  }, 'mu-pick' + (on || covered ? ' on' : ''));
+  row.appendChild(pick);
+  return row;
+}
+async function muDlgSave() {
+  $mu('mu-dlg-save').textContent = 'Kaydediliyor…';
+  try {
+    await fetch('/api/music/folders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ folders: muDlg.selected }) });
+  } catch {}
+  $mu('mu-dlg-save').textContent = 'Kaydet ve tara';
+  $mu('mu-dlg').classList.add('hidden');
+  mu.folder = ''; mu.playlist = -1;
+  setTimeout(muLoadLibrary, 400);
+}
+
+// ---- Olaylar ----
+document.querySelectorAll('.mu-view').forEach(b => b.addEventListener('click', () => {
+  mu.view = b.dataset.view; mu.search = ''; $mu('mu-search').value = '';
+  if (mu.view === 'folders') mu.folder = '';
+  if (mu.view === 'playlists') mu.playlist = -1;
+  muRender();
+}));
+let muSearchTimer = null;
+$mu('mu-search').addEventListener('input', e => {
+  clearTimeout(muSearchTimer);
+  muSearchTimer = setTimeout(() => { mu.search = e.target.value; muRender(); }, 250);
+});
+$mu('mu-setup-btn').addEventListener('click', muOpenSetup);
+$mu('mu-dlg-cancel').addEventListener('click', () => $mu('mu-dlg').classList.add('hidden'));
+$mu('mu-dlg-save').addEventListener('click', muDlgSave);
+$mu('mu-play').addEventListener('click', () => {
+  if (muCurrent() < 0) {
+    // Hiçbir şey seçilmediyse görünen listeyi çal
+    const first = document.querySelector('#mu-list .mu-item[data-track]');
+    if (first) first.click();
+    return;
+  }
+  if (muAudio.paused) muAudio.play().catch(() => {}); else muAudio.pause();
+});
+$mu('mu-next').addEventListener('click', () => muNext(false));
+$mu('mu-prev').addEventListener('click', muPrev);
+$mu('mu-shuffle').addEventListener('click', () => {
+  mu.shuffle = !mu.shuffle;
+  const cur = mu.order.length ? mu.order[mu.pos] : -1;
+  if (mu.queue.length) {
+    mu.order = mu.shuffle ? muShuffleOrder(mu.queue.length, cur) : [...mu.queue.keys()];
+    mu.pos = mu.shuffle ? 0 : Math.max(0, cur);
+  }
+  muSyncButtons(); muRenderQueue(); muSave(true);
+});
+$mu('mu-repeat').addEventListener('click', () => {
+  mu.repeat = mu.repeat === 'all' ? 'one' : mu.repeat === 'one' ? 'off' : 'all';
+  muSyncButtons(); muRenderQueue(); muSave(true);
+});
+$mu('mu-volume').addEventListener('input', e => { muAudio.volume = Number(e.target.value) / 100; muSave(); });
+let muSeeking = false;
+$mu('mu-seek').addEventListener('input', () => { muSeeking = true; });
+$mu('mu-seek').addEventListener('change', e => {
+  if (isFinite(muAudio.duration)) muAudio.currentTime = Number(e.target.value) / 1000 * muAudio.duration;
+  muSeeking = false;
+});
+muAudio.addEventListener('timeupdate', () => {
+  $mu('mu-cur').textContent = muFmt(muAudio.currentTime);
+  $mu('mu-dur').textContent = muFmt(muAudio.duration);
+  if (!muSeeking && isFinite(muAudio.duration) && muAudio.duration > 0) $mu('mu-seek').value = Math.round(muAudio.currentTime / muAudio.duration * 1000);
+  muSave();
+});
+muAudio.addEventListener('play', muSyncButtons);
+muAudio.addEventListener('pause', () => { muSyncButtons(); muSave(true); });
+muAudio.addEventListener('ended', () => muNext(true));
+muAudio.addEventListener('error', () => {
+  // Çalınamayan dosya (bozuk / desteklenmeyen biçim): sıradakine geç
+  if (muCurrent() < 0 || !muAudio.src) return;
+  showToast('Çalınamadı: ' + muTitle(muCurrent()));
+  // Listedeki her şarkı çalınamıyorsa sonsuza kadar atlama
+  mu.errStreak = (mu.errStreak || 0) + 1;
+  if (mu.errStreak >= Math.min(mu.queue.length, 20)) { mu.errStreak = 0; muAudio.pause(); showToast('Bu listedeki şarkılar çalınamıyor'); return; }
+  setTimeout(() => muNext(false), 800);
+});
+muAudio.addEventListener('playing', () => { mu.errStreak = 0; });
+// Müzik çalarken film/kanal açılırsa müzik dursun; müzik başlayınca diğerleri dursun
+document.addEventListener('play', e => {
+  const el = e.target;
+  if (!(el instanceof HTMLMediaElement)) return;
+  if (el === muAudio) {
+    document.querySelectorAll('video, audio').forEach(m => { if (m !== muAudio && !m.paused) m.pause(); });
+  } else if (!muAudio.paused) muAudio.pause();
+}, true);
+if ('mediaSession' in navigator) {
+  try {
+    navigator.mediaSession.setActionHandler('play', () => muAudio.play().catch(() => {}));
+    navigator.mediaSession.setActionHandler('pause', () => muAudio.pause());
+    navigator.mediaSession.setActionHandler('nexttrack', () => muNext(false));
+    navigator.mediaSession.setActionHandler('previoustrack', muPrev);
+  } catch {}
+}
+
+function musicInit() {
+  if (appState && appState.musicNow && appState.musicNow.path) mu.pendingResume = appState.musicNow;
+  if (appState && appState.musicNow) { mu.repeat = appState.musicNow.repeat || 'all'; mu.shuffle = !!appState.musicNow.shuffle; }
+  muSyncButtons();
+  muLoadLibrary();
+}
+
 // Kutu modu (AI box / telefon): YouTube sekmesi yok (yt-dlp yok), kutu ayarlarına düğme,
 // Jellyfin adresi girilmemişse sekme kutu ayarlarına yönlendirir
 let serverHasFfmpeg = true;
@@ -2780,7 +3575,9 @@ async function init() {
     loadActiveM3u(appState.lastChannel ? appState.lastChannel.url : null);
   }
 
-  loadDir(appState.mediaPlayerLastPath || '');
+  fxLoadSources().then(() => loadDir(appState.mediaPlayerLastPath || ''));
+  fxPollJobs();
+  musicInit();
   initYoutube();
 }
 

@@ -567,6 +567,13 @@ app.post('/api/state/xtream-section', (req, res) => {
   res.json({ ok: true });
 });
 
+// Kutuya kopyalarken son seçilen hedef klasör
+app.post('/api/state/copy-dest', (req, res) => {
+  state.copyDest = String((req.body || {}).path || '');
+  saveState(state);
+  res.json({ ok: true });
+});
+
 app.post('/api/state/mediaplayer-path', (req, res) => {
   state.mediaPlayerLastPath = req.body.path || '';
   saveState(state);
@@ -610,22 +617,260 @@ app.post('/api/state/resume-xtream', (req, res) => {
   res.json({ ok: true });
 });
 
+// ---- Müzik kütüphanesi ----
+// Kullanıcının seçtiği klasörler (dahili hafıza / SD kart / sunucu medya klasörü) taranır:
+// şarkılar, klasör kapakları (cover.jpg, folder.jpg…) ve çalma listeleri (.m3u, .m3u8, .pls).
+// Kütüphane DATA_DIR/music-index.json'da saklanır; açılışta arka planda yeniden taranır.
+const MUSIC_AUDIO_EXT = new Set(['.mp3', '.flac', '.m4a', '.aac', '.ogg', '.oga', '.opus', '.wav', '.weba', '.mp4a']);
+const MUSIC_PLAYLIST_EXT = new Set(['.m3u', '.m3u8', '.pls']);
+const MUSIC_COVER_RE = /^(cover|folder|front|album|albumart(small|large)?|albumartsmall)\.(jpe?g|png|webp)$/i;
+const MUSIC_SKIP_DIRS = new Set(['android', 'lost.dir', '$recycle.bin', 'system volume information', '.thumbnails']);
+const MUSIC_INDEX_FILE = path.join(DATA_DIR, 'music-index.json');
+const MUSIC_MAX_DEPTH = 25;
+
+// Eşleştirme anahtarı: büyük/küçük harf ve Unicode biçimi (Mac'te "ü" iki karakter olabiliyor) farkı yok sayılır
+function musicKey(s) { return String(s).normalize('NFC').toLocaleLowerCase('tr'); }
+
+function loadMusicIndex() {
+  try { return JSON.parse(fs.readFileSync(MUSIC_INDEX_FILE, 'utf-8')); } catch { return null; }
+}
+let musicIndex = loadMusicIndex();
+let musicScan = null; // tarama sürüyorsa { found, startedAt }
+let musicScanAgain = false;
+
+function musicFolders() { return Array.isArray(state.musicFolders) ? state.musicFolders : []; }
+
+// Cihazdaki mutlak yol -> kütüphanedeki sanal yol ("SD Kart/Muzik/a.mp3")
+function musicAbsToVirtual(abs) {
+  abs = path.normalize(abs);
+  if (BOX && !process.env.MEDIA_ROOT) {
+    for (const r of boxMediaRoots()) {
+      if (abs === r.dir) return r.name;
+      if (abs.startsWith(r.dir + '/')) return r.name + '/' + abs.slice(r.dir.length + 1);
+    }
+    // Android'in diğer adları: /sdcard, /mnt/sdcard, /storage/self/primary -> dahili hafıza
+    const m = abs.match(/^\/(?:sdcard|mnt\/sdcard|storage\/self\/primary|storage\/emulated\/legacy)(\/.*)?$/);
+    if (m) return musicAbsToVirtual(path.join(process.env.BOX_INTERNAL_STORAGE || '/storage/emulated/0', m[1] || ''));
+    return null;
+  }
+  const root = path.normalize(MEDIA_ROOT);
+  if (abs.startsWith(root + '/')) return abs.slice(root.length + 1);
+  return null;
+}
+
+async function musicWalk(virtDir, absDir, depth, out) {
+  if (depth > MUSIC_MAX_DEPTH) return;
+  let entries;
+  try { entries = await fs.promises.readdir(absDir, { withFileTypes: true }); } catch { return; }
+  const dirIdx = out.dirs.length;
+  let hasTrack = false;
+  let cover = '';
+  const subdirs = [];
+  for (const e of entries) {
+    const name = e.name;
+    if (name.startsWith('.')) continue;
+    let isDir = e.isDirectory();
+    let isFile = e.isFile();
+    if (e.isSymbolicLink()) {
+      try { const st = await fs.promises.stat(path.join(absDir, name)); isDir = st.isDirectory(); isFile = st.isFile(); } catch { continue; }
+    }
+    if (isDir) {
+      if (!MUSIC_SKIP_DIRS.has(name.toLowerCase())) subdirs.push(name);
+      continue;
+    }
+    if (!isFile) continue;
+    const ext = path.extname(name).toLowerCase();
+    if (MUSIC_AUDIO_EXT.has(ext)) {
+      if (!hasTrack) { out.dirs.push(virtDir); hasTrack = true; }
+      out.tracks.push([dirIdx, name]);
+      musicScan.found++;
+    } else if (MUSIC_PLAYLIST_EXT.has(ext)) {
+      out.playlistFiles.push(virtDir + '/' + name);
+    } else if (!cover && MUSIC_COVER_RE.test(name)) {
+      cover = name;
+    }
+  }
+  if (hasTrack && cover) out.covers[dirIdx] = cover;
+  subdirs.sort((a, b) => a.localeCompare(b, 'tr'));
+  for (const d of subdirs) await musicWalk(virtDir + '/' + d, path.join(absDir, d), depth + 1, out);
+}
+
+// Çalma listesi satırını kütüphanedeki şarkıya eşle
+function musicParsePlaylist(virtPath, text, lookup) {
+  const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/);
+  const isPls = virtPath.toLowerCase().endsWith('.pls');
+  const plDir = path.posix.dirname(virtPath);
+  const out = [];
+  let title = '';
+  for (let raw of lines) {
+    let line = raw.trim();
+    if (!line) continue;
+    if (isPls) {
+      const m = line.match(/^File\d+\s*=\s*(.+)$/i);
+      if (!m) continue;
+      line = m[1].trim();
+    } else {
+      if (line.startsWith('#')) {
+        const t = line.match(/^#PLAYLIST:\s*(.+)$/i);
+        if (t) title = t[1].trim();
+        continue;
+      }
+    }
+    if (/^[a-z]+:\/\//i.test(line) && !/^file:\/\//i.test(line)) continue; // internet adresleri: çevrimdışı değil
+    line = line.replace(/^file:\/\//i, '');
+    try { line = decodeURIComponent(line); } catch {}
+    line = line.replace(/\\/g, '/');
+    let cand = null;
+    if (line.startsWith('/')) cand = musicAbsToVirtual(line);
+    else if (!/^[a-z]:\//i.test(line)) cand = path.posix.normalize(path.posix.join(plDir, line));
+    let idx = cand != null ? lookup.byPath.get(musicKey(cand)) : undefined;
+    if (idx === undefined) {
+      // Başka bir bilgisayarda yapılmış liste (C:\Muzik\…): son iki parça, sonra dosya adı
+      const parts = line.split('/').filter(Boolean);
+      if (parts.length >= 2) idx = lookup.byTail2.get(musicKey(parts[parts.length - 2] + '/' + parts[parts.length - 1]));
+      if (idx === undefined && parts.length) {
+        const byName = lookup.byName.get(musicKey(parts[parts.length - 1]));
+        if (byName !== undefined && byName !== -1) idx = byName;
+      }
+    }
+    if (idx !== undefined) out.push(idx);
+  }
+  return { name: title || path.posix.basename(virtPath).replace(/\.(m3u8?|pls)$/i, ''), path: virtPath, tracks: out };
+}
+
+async function musicRunScan() {
+  if (musicScan) { musicScanAgain = true; return; }
+  musicScan = { found: 0, startedAt: Date.now() };
+  try {
+    const out = { dirs: [], tracks: [], covers: {}, playlistFiles: [] };
+    const seen = new Set();
+    for (const f of musicFolders()) {
+      let abs;
+      try { abs = safeResolve(f); } catch { continue; }
+      const norm = String(f).split('/').filter(Boolean).join('/');
+      // İç içe seçilmiş klasörleri iki kere tarama
+      if ([...seen].some(s => norm === s || norm.startsWith(s + '/'))) continue;
+      seen.add(norm);
+      await musicWalk(norm, abs, 0, out);
+    }
+    const byPath = new Map(), byTail2 = new Map(), byName = new Map();
+    out.tracks.forEach(([d, n], i) => {
+      const dir = out.dirs[d];
+      const p = musicKey(dir + '/' + n);
+      byPath.set(p, i);
+      const last = dir.split('/').pop();
+      byTail2.set(musicKey(last + '/' + n), i);
+      const k = musicKey(n);
+      byName.set(k, byName.has(k) ? -1 : i); // aynı adlı birden çok dosya varsa adla eşleme yapma
+    });
+    const playlists = [];
+    for (const pf of out.playlistFiles) {
+      try {
+        const text = await fs.promises.readFile(safeResolve(pf), 'utf-8');
+        const pl = musicParsePlaylist(pf, text, { byPath, byTail2, byName });
+        if (pl.tracks.length) playlists.push(pl);
+      } catch {}
+    }
+    playlists.sort((a, b) => a.name.localeCompare(b.name, 'tr'));
+    musicIndex = {
+      version: 1, folders: musicFolders().slice(), scannedAt: Date.now(),
+      dirs: out.dirs, tracks: out.tracks, covers: out.covers, playlists
+    };
+    try { fs.writeFileSync(MUSIC_INDEX_FILE, JSON.stringify(musicIndex)); } catch (e) { console.error('Müzik kütüphanesi kaydedilemedi:', e.message); }
+    console.log(`Müzik: ${out.tracks.length} şarkı, ${playlists.length} liste (${Math.round((Date.now() - musicScan.startedAt) / 1000)} sn)`);
+  } catch (e) {
+    console.error('Müzik taraması hatası:', e.message);
+  } finally {
+    musicScan = null;
+    if (musicScanAgain) { musicScanAgain = false; setImmediate(musicRunScan); }
+  }
+}
+// Açılışta yeniden tara (SD kart değişmiş, yeni şarkı eklenmiş olabilir)
+if (musicFolders().length) setTimeout(musicRunScan, 4000);
+
+function musicStatus() {
+  return {
+    folders: musicFolders(),
+    scanning: musicScan ? { found: musicScan.found } : null,
+    scannedAt: musicIndex ? musicIndex.scannedAt : 0,
+    count: musicIndex ? musicIndex.tracks.length : 0,
+    playlists: musicIndex ? musicIndex.playlists.length : 0
+  };
+}
+app.get('/api/music/status', (req, res) => res.json(musicStatus()));
+app.get('/api/music/library', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const idx = musicIndex && JSON.stringify(musicIndex.folders) === JSON.stringify(musicFolders()) ? musicIndex : null;
+  res.json({
+    ...musicStatus(),
+    dirs: idx ? idx.dirs : [], tracks: idx ? idx.tracks : [], covers: idx ? idx.covers : {},
+    playlists: idx ? idx.playlists : []
+  });
+});
+app.post('/api/music/folders', (req, res) => {
+  const list = Array.isArray(req.body && req.body.folders) ? req.body.folders : [];
+  const clean = [];
+  for (const f of list) {
+    const norm = String(f || '').split('/').filter(Boolean).join('/');
+    if (!norm || clean.includes(norm)) continue;
+    try { if (fs.statSync(safeResolve(norm)).isDirectory()) clean.push(norm); } catch {}
+  }
+  state.musicFolders = clean;
+  saveState(state);
+  if (!clean.length) {
+    musicIndex = null;
+    try { fs.unlinkSync(MUSIC_INDEX_FILE); } catch {}
+  } else musicRunScan();
+  res.json({ ok: true, ...musicStatus() });
+});
+app.post('/api/music/rescan', (req, res) => { musicRunScan(); res.json({ ok: true, ...musicStatus() }); });
+// Çalan şarkı, konum, karıştır/tekrarla, hangi listeden çalındığı (kaldığı yerden devam)
+app.post('/api/state/music', (req, res) => {
+  const b = req.body || {};
+  state.musicNow = {
+    path: String(b.path || ''),
+    position: Math.max(0, Number(b.position) || 0),
+    ctx: b.ctx && typeof b.ctx === 'object' ? { type: String(b.ctx.type || ''), key: String(b.ctx.key || '') } : null,
+    shuffle: !!b.shuffle,
+    repeat: ['off', 'all', 'one'].includes(b.repeat) ? b.repeat : 'all',
+    volume: Math.min(1, Math.max(0, Number(b.volume == null ? 1 : b.volume)))
+  };
+  saveState(state);
+  res.json({ ok: true });
+});
+
+// ---- Dosyalar: uzak kaynaklar (dedplay, SMB, Google Drive), kopyalama, yükleme ----
+const srcCtx = { DATA_DIR, safeResolve, mime, isBox: BOX, mediaRoots: boxMediaRoots };
+let musicRescanTimer = null;
+// Kopyalama/yükleme/silmeden sonra: müzik klasörlerinden birini etkilediyse kütüphaneyi yenile
+srcCtx.onCopied = dest => {
+  const d = String(dest || '').split('/').filter(Boolean).join('/');
+  if (!musicFolders().some(f => d === f || d.startsWith(f + '/') || f.startsWith(d + '/'))) return;
+  clearTimeout(musicRescanTimer);
+  musicRescanTimer = setTimeout(musicRunScan, 3000);
+};
+require(path.join(__dirname, 'sources.js'))(app, srcCtx);
+
 // ---- Media Player: dosya listeleme ----
-app.get('/api/files', (req, res) => {
+app.get('/api/files', async (req, res) => {
   try {
     const relPath = req.query.path || '';
+    if (srcCtx.isRemote(relPath)) {
+      try { return res.json({ path: relPath, remote: true, items: await srcCtx.listRemote(relPath) }); }
+      catch (e) { return res.status(400).json({ path: relPath, remote: true, items: [], error: e.message }); }
+    }
     if (BOX && !process.env.MEDIA_ROOT && !String(relPath).split('/').filter(Boolean).length) {
       const roots = boxMediaRoots();
       return res.json({
         path: '',
-        items: roots.map(r => ({ name: r.name, type: 'folder', path: r.name })),
+        items: roots.map(r => ({ name: r.name, type: 'folder', path: r.name, local: true })).concat(srcCtx.rootSources()),
         ...(roots.length ? {} : { error: 'Depolama izni yok: kutudaki Tesla Player uygulamasında "Dosya erişimi" iznini verin.' })
       });
     }
     const dirPath = safeResolve(relPath);
     const entries = fs.readdirSync(dirPath, { withFileTypes: true });
     const videoExt = ['.mp4', '.mkv', '.avi', '.mov', '.webm', '.m4v', '.ts'];
-    const audioExt = ['.mp3', '.flac', '.wav', '.aac', '.m4a', '.ogg'];
+    const audioExt = ['.mp3', '.flac', '.wav', '.aac', '.m4a', '.ogg', '.oga', '.opus'];
 
     const items = entries
       .filter(e => !e.name.startsWith('.'))
@@ -643,13 +888,17 @@ app.get('/api/files', (req, res) => {
         return a.name.localeCompare(b.name, 'tr');
       });
 
-    res.json({ path: relPath, items });
+    res.json({ path: relPath, items: String(relPath).split('/').filter(Boolean).length ? items : srcCtx.rootSources().concat(items) });
   } catch (err) {
     res.status(400).json({ error: err.message });
   }
 });
 
-app.get('/stream', (req, res) => {
+app.get('/stream', async (req, res) => {
+  if (srcCtx.isRemote(req.query.path)) {
+    try { return await srcCtx.streamRemote(String(req.query.path), req, res); }
+    catch (e) { if (!res.headersSent) return res.status(502).send(e.message); return res.end(); }
+  }
   try {
     const relPath = req.query.path || '';
     const filePath = safeResolve(relPath);

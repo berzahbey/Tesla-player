@@ -9,6 +9,8 @@ on:
     paths:
       - 'box/**'
       - 'server.js'
+      - 'sources.js'
+      - 'smb-ntlmv2.js'
       - 'public/**'
       - 'package.json'
       - 'package-lock.json'
