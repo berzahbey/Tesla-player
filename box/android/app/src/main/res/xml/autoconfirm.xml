@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Otomatik onay: yalnızca Android'in ayarlar, Bluetooth ve kurulum pencereleri -->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagReportViewIds|flagIncludeNotImportantViews"
+    android:canRetrieveWindowContent="true"
+    android:notificationTimeout="150"
+    android:packageNames="com.android.settings,com.android.bluetooth,com.google.android.bluetooth,com.android.packageinstaller,com.google.android.packageinstaller,com.android.permissioncontroller,com.google.android.permissioncontroller,com.android.systemui"
+    android:description="@string/autoconfirm_desc" />

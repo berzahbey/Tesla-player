@@ -29,6 +29,30 @@ nodejs-mobile'ı indirir, sunucuyu paketler (`box/prepare.sh`), APK'yı derler v
 İmza için TV uygulamasıyla aynı GitHub Secrets kullanılır (`TV_KEYSTORE_B64`, `TV_KEYSTORE_PASSWORD`,
 `TV_KEY_ALIAS`, `TV_KEY_PASSWORD`). `server.js` veya `public/` değişince kutu APK'sı da yeniden derlenir.
 
+## Kutu ayarları (Tesla ekranından)
+
+Player'daki **⚙** düğmesi → `http://<kutu-adresi>:8080/box`. Buradan:
+durum ve izinler, **hotspot** (şimdi aç, kapanınca otomatik aç), **Bluetooth** (aç/kapat, cihaz ara, eşleştir,
+eşleşmeyi kaldır, kutuyu görünür yap), **güncelleme** (denetle, şimdi kur), **sunucuyu yeniden başlat**, Jellyfin.
+
+Kutunun ekranı olmadığı için Android'in "İzin ver / Eşle / Yükle" pencerelerine **Otomatik onay**
+(erişilebilirlik hizmeti) basar: yalnızca bu sayfadan bir işlem başlattıktan sonraki kısa süre içinde ve yalnızca
+Android'in ayarlar, Bluetooth ve kurulum pencerelerinde.
+
+## Tek seferlik izinler – Mac'ten tek komutla
+
+Android bazı izinleri yalnızca cihazın kendi ekranında verir. Kutuda bir kere **USB hata ayıklama** (ya da kablosuz
+hata ayıklama) açıldıktan sonra hepsini Mac'ten tek komutla verebilirsin:
+
+```bash
+bash box/box-kurulum.sh                                  # USB ile bağlı kutu
+bash box/box-kurulum.sh 192.168.43.1                     # Wi-Fi ile (kutunun adresi)
+bash box/box-kurulum.sh --apk ~/Downloads/TeslaPlayerBox.apk   # APK'yı da kurar
+bash box/box-kurulum.sh 192.168.1.128 --tv               # TV'de deneme (ana ekran yapılmaz)
+```
+Verilenler: dosya erişimi, sistem ayarları (hotspot), pil optimizasyonu, bildirim, diğer uygulamaların üzerinde
+gösterme, Bluetooth izinleri, Otomatik onay, ana ekran.
+
 ## İlk kurulum (evde, kutu monitöre bağlı)
 
 1. Kutuyu monitöre bağla, SIM takılı olsun. Mobil veri açık olsun (yurt dışında **dolaşım/roaming**

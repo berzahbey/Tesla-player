@@ -29,7 +29,7 @@ final class Hotspot {
 
     private Hotspot() {}
 
-    private static void bypass() {
+    static void bypass() {
         if (bypassDone) return;
         bypassDone = true;
         if (Build.VERSION.SDK_INT >= 28) {

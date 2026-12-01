@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="autoconfirm_label">Tesla Player Box – Otomatik onay</string>
+    <string name="autoconfirm_desc">Kutunun ekranı olmadığı için, Kutu ayarları sayfasından başlattığınız Bluetooth açma/kapama, eşleştirme ve güncelleme işlemlerinde Android\'in onay penceresindeki düğmeye sizin yerinize basar. Yalnızca bu işlemlerden hemen sonra ve yalnızca Android\'in ayarlar, Bluetooth ve uygulama kurulum pencerelerinde çalışır; başka hiçbir şeyi okumaz veya değiştirmez.</string>
+</resources>

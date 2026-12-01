@@ -87,6 +87,8 @@ public class KeeperService extends Service {
         handler = new Handler(thread.getLooper());
         startedAt = System.currentTimeMillis();
         bindNode();
+        // Kutu ayarları sayfasının kullandığı yerel kontrol kapısı (127.0.0.1:8081)
+        LocalApi.start(this);
         handler.post(tick);
     }
 

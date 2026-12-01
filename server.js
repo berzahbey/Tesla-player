@@ -262,6 +262,24 @@ if (BOX) {
     for (const k of BOX_CONFIG_KEYS) out[k] = cfg[k] != null ? String(cfg[k]) : '';
     res.json({ config: out, roots: boxMediaRoots().map(r => r.name), ffmpeg: HAS_FFMPEG, node: process.version });
   });
+  // Kutu uygulamasının kontrol kapısı (127.0.0.1:8081): durum, hotspot, Bluetooth, güncelleme
+  const DEVICE_PORT = parseInt(process.env.BOX_DEVICE_PORT || '8081', 10);
+  app.all('/api/device/*', (req, res) => {
+    const body = req.method === 'POST' ? Buffer.from(JSON.stringify(req.body || {})) : null;
+    const up = require('http').request({
+      host: '127.0.0.1', port: DEVICE_PORT, path: req.originalUrl.replace(/^\/api\/device/, ''), method: req.method,
+      headers: body ? { 'Content-Type': 'application/json', 'Content-Length': body.length } : {}, timeout: 20000
+    }, r => {
+      res.status(r.statusCode);
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store');
+      r.pipe(res);
+    });
+    up.on('timeout', () => up.destroy(new Error('zaman aşımı')));
+    up.on('error', e => { if (!res.headersSent) res.status(502).json({ error: 'Kutu uygulamasına ulaşılamadı (' + e.message + '). Uygulama güncel mi?' }); });
+    if (body) up.write(body);
+    up.end();
+  });
   app.post('/api/box/config', (req, res) => {
     const b = req.body || {};
     const cfg = readBoxConfig();

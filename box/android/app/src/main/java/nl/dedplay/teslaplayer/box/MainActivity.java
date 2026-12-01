@@ -207,7 +207,8 @@ public class MainActivity extends Activity {
         // Adım düğmelerini yalnızca durumları değişince yeniden çiz (yoksa kumandanın seçimi kaybolur)
         boolean notif = Build.VERSION.SDK_INT < 33
                 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;
-        String sig = "" + hasStorage() + Hotspot.canWriteSettings(this) + ignoresBattery() + notif + isHome();
+        String sig = "" + hasStorage() + Hotspot.canWriteSettings(this) + ignoresBattery() + notif + isHome()
+                + Status.canOverlay(this) + Status.accessibilityOn(this) + Status.hasBluetoothPerm(this);
         if (sig.equals(stepsSig)) return;
         stepsSig = sig;
         int focused = -1;
@@ -221,6 +222,14 @@ public class MainActivity extends Activity {
                     "4. Bildirim izni (durum bildirimi)", () -> requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 3));
         }
         step(isHome(), "5. Ana ekran olarak ayarla (kutu açılınca ilk bu uygulama çalışsın)", this::askHome);
+        step(Status.canOverlay(this), "6. Diğer uygulamaların üzerinde göster (ekransız onay pencereleri için)", () -> openFirst(
+                new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName()))));
+        step(Status.accessibilityOn(this), "7. Otomatik onay (Erişilebilirlik → Tesla Player Box → Aç)", () -> openFirst(
+                new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
+        if (Build.VERSION.SDK_INT >= 31) {
+            step(Status.hasBluetoothPerm(this), "8. Bluetooth izni (Kutu ayarlarından Bluetooth yönetimi)", () -> requestPermissions(
+                    new String[]{Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_SCAN}, 4));
+        }
         if (focused >= 0 && focused < steps.getChildCount()) steps.getChildAt(focused).requestFocus();
     }
 
@@ -233,8 +242,7 @@ public class MainActivity extends Activity {
 
     // ---------- İzinler ----------
     private boolean hasStorage() {
-        if (Build.VERSION.SDK_INT >= 30) return Environment.isExternalStorageManager();
-        return checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
+        return Status.hasStorage(this);
     }
 
     private void askStorage() {

@@ -6,80 +6,275 @@
 <title>Tesla Player – Kutu ayarları</title>
 <style>
   body { margin: 0; font-family: -apple-system, system-ui, sans-serif; background: #111; color: #eee; font-size: 20px; }
-  main { max-width: 820px; margin: 0 auto; padding: 32px 24px 60px; }
-  h1 { font-size: 30px; margin: 0 0 6px; }
-  .sub { color: #999; margin-bottom: 28px; }
-  section { background: #1c1c1c; border-radius: 14px; padding: 22px; margin-bottom: 20px; }
-  h2 { font-size: 22px; margin: 0 0 14px; }
-  label { display: block; color: #bbb; margin: 14px 0 6px; font-size: 17px; }
-  input[type=text] { width: 100%; box-sizing: border-box; font-size: 20px; padding: 14px; border-radius: 10px;
-    border: 1px solid #333; background: #0b0b0b; color: #fff; }
-  .hint { color: #888; font-size: 15px; margin-top: 6px; line-height: 1.4; }
-  .row { display: flex; gap: 14px; align-items: center; margin-top: 14px; }
-  button, a.btn { font-size: 20px; padding: 16px 26px; border-radius: 12px; border: 0; background: #2d6cdf; color: #fff;
-    text-decoration: none; display: inline-block; cursor: pointer; }
-  a.btn.secondary { background: #333; }
-  ul { margin: 0; padding-left: 22px; line-height: 1.7; }
-  #msg { margin-top: 14px; min-height: 26px; color: #8fd18f; }
-  #msg.err { color: #ff8a8a; }
-  input[type=checkbox] { width: 26px; height: 26px; vertical-align: middle; }
+  main { max-width: 900px; margin: 0 auto; padding: 24px 20px 80px; }
+  .top { display: flex; align-items: center; gap: 16px; margin-bottom: 18px; }
+  h1 { font-size: 30px; margin: 0; flex: 1; }
+  .sub { color: #999; font-size: 16px; margin-top: 4px; }
+  section { background: #1c1c1c; border-radius: 14px; padding: 20px 22px; margin-bottom: 18px; }
+  h2 { font-size: 22px; margin: 0 0 12px; display: flex; align-items: center; gap: 10px; }
+  h2 .pill { font-size: 15px; font-weight: 600; padding: 4px 10px; border-radius: 20px; background: #333; color: #ccc; }
+  .pill.on { background: #1d5c2b; color: #bff5c9; } .pill.off { background: #5c1d1d; color: #ffc2c2; }
+  label.l { display: block; color: #bbb; margin: 12px 0 6px; font-size: 17px; }
+  input[type=text] { width: 100%; box-sizing: border-box; font-size: 20px; padding: 14px; border-radius: 10px; border: 1px solid #333; background: #0b0b0b; color: #fff; }
+  .hint { color: #8a8a8a; font-size: 15px; margin-top: 8px; line-height: 1.45; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; align-items: center; }
+  button, a.btn { font-size: 19px; padding: 15px 22px; border-radius: 12px; border: 0; background: #2d6cdf; color: #fff;
+    text-decoration: none; display: inline-block; cursor: pointer; min-height: 56px; }
+  button.sec, a.btn.sec { background: #333; }
+  button.warn { background: #7a2b2b; }
+  button:disabled { opacity: .5; }
+  button:focus, a.btn:focus { outline: 3px solid #fff; background: #ffcc00; color: #000; }
+  .perm { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid #2a2a2a; font-size: 18px; }
+  .perm:last-child { border-bottom: 0; }
+  .perm .st { width: 30px; text-align: center; font-size: 22px; }
+  .ok { color: #7bd88f; } .bad { color: #ff8a8a; }
+  .dev { display: flex; align-items: center; gap: 12px; padding: 10px 12px; margin-top: 8px; background: #242424; border-radius: 10px; }
+  .dev .n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dev .k { color: #888; font-size: 15px; }
+  .dev button { padding: 10px 16px; min-height: 46px; font-size: 17px; }
+  .msg { margin-top: 12px; min-height: 24px; color: #8fd18f; font-size: 17px; }
+  .msg.err { color: #ff8a8a; }
+  .kv { display: grid; grid-template-columns: max-content 1fr; gap: 6px 18px; font-size: 17px; color: #ccc; }
+  .kv b { color: #fff; font-weight: 600; }
+  #offline { display: none; background: #4a3a10; color: #ffe08a; padding: 14px 18px; border-radius: 12px; margin-bottom: 18px; font-size: 17px; }
 </style>
 </head>
 <body>
 <main>
-  <h1>Kutu ayarları</h1>
-  <div class="sub" id="sub">Yükleniyor…</div>
+  <div class="top">
+    <h1>Kutu ayarları</h1>
+    <a class="btn sec" href="/">← Player</a>
+  </div>
+  <div id="offline"></div>
 
-  <section>
-    <h2>Depolama</h2>
-    <ul id="roots"></ul>
-    <div class="hint">Medya Player bu klasörleri gösterir. SD kart görünmüyorsa kutudaki Tesla Player uygulamasında
-      "Dosya erişimi" iznini verin.</div>
+  <section id="sec-status">
+    <h2>Durum</h2>
+    <div class="kv" id="kv"></div>
+  </section>
+
+  <section id="sec-hotspot">
+    <h2>Wi-Fi hotspot <span class="pill" id="hs-pill">…</span></h2>
+    <div class="kv" id="hs-kv"></div>
+    <div class="row">
+      <button id="hs-enable">Hotspot'u şimdi aç</button>
+      <button id="hs-auto" class="sec">Otomatik aç: …</button>
+    </div>
+    <div class="hint">Hotspot'un adı ve şifresi kutunun Android ayarlarında bir kere belirlenir (Tesla onu hatırlar).</div>
+    <div class="msg" id="hs-msg"></div>
+  </section>
+
+  <section id="sec-bt">
+    <h2>Bluetooth <span class="pill" id="bt-pill">…</span></h2>
+    <div class="row">
+      <button id="bt-on">Aç</button>
+      <button id="bt-off" class="sec">Kapat</button>
+      <button id="bt-scan" class="sec">Cihaz ara</button>
+      <button id="bt-vis" class="sec">Kutuyu görünür yap (2 dk)</button>
+    </div>
+    <div class="hint" id="bt-hint"></div>
+    <label class="l">Eşli cihazlar</label>
+    <div id="bt-bonded"></div>
+    <label class="l" id="bt-found-l" style="display:none">Bulunan cihazlar</label>
+    <div id="bt-found"></div>
+    <div class="msg" id="bt-msg"></div>
+  </section>
+
+  <section id="sec-update">
+    <h2>Güncelleme</h2>
+    <div class="kv" id="up-kv"></div>
+    <div class="row">
+      <button id="up-check" class="sec">Güncellemeleri denetle</button>
+      <button id="up-install" style="display:none">Şimdi kur</button>
+      <button id="srv-restart" class="sec">Sunucuyu yeniden başlat</button>
+    </div>
+    <div class="msg" id="up-msg"></div>
   </section>
 
   <section>
     <h2>Jellyfin</h2>
-    <label for="JELLYFIN_URL">Jellyfin adresi (internetten erişilebilen)</label>
+    <label class="l" for="JELLYFIN_URL">Jellyfin adresi (internetten erişilebilen)</label>
     <input type="text" id="JELLYFIN_URL" placeholder="https://jellyfin.ornek.nl" autocomplete="off" autocapitalize="off" spellcheck="false">
-    <div class="hint">Kutu bu adrese SIM internetiyle bağlanır ve Jellyfin'i aynı adresten (bu kutudan) açar;
-      böylece Jellyfin girişi hatırlanır.</div>
-    <label><input type="checkbox" id="JELLYFIN_PROXY_OFF"> Kutu üzerinden aktarma (doğrudan Jellyfin adresini aç)</label>
-    <div class="row">
-      <button id="save">Kaydet</button>
-      <a class="btn secondary" href="/">← Player'a dön</a>
-    </div>
-    <div id="msg"></div>
+    <div class="hint">Kutu bu adrese SIM internetiyle bağlanır ve Jellyfin'i bu kutudan açar; böylece Jellyfin girişi hatırlanır.</div>
+    <label class="l"><input type="checkbox" id="JELLYFIN_PROXY_OFF" style="width:24px;height:24px;vertical-align:middle"> Kutu üzerinden aktarma (doğrudan Jellyfin adresini aç)</label>
+    <div class="row"><button id="save">Kaydet</button></div>
+    <div class="msg" id="jf-msg"></div>
+  </section>
+
+  <section id="sec-perms">
+    <h2>Tek seferlik izinler</h2>
+    <div id="perms"></div>
+    <div class="hint">Bunları Android yalnızca kutunun kendi ekranında verir: bir kere monitörle (ya da AiControl ile) kutudaki
+      Tesla Player Box ekranından, veya Mac'ten <b>box/box-kurulum.sh</b> betiğiyle. Sonra her şey bu sayfadan yönetilir.</div>
+  </section>
+
+  <section>
+    <h2>Depolama</h2>
+    <div id="roots" class="kv"></div>
   </section>
 </main>
 <script>
 const $ = id => document.getElementById(id);
-function msg(t, err) { $('msg').textContent = t; $('msg').className = err ? 'err' : ''; }
-async function load() {
+const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+function msg(id, t, err) { const el = $(id); el.textContent = t || ''; el.className = 'msg' + (err ? ' err' : ''); }
+async function post(url, body) {
+  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok && !j.error) j.error = 'Hata ' + r.status;
+  return j;
+}
+let st = null;
+function kv(el, rows) { el.innerHTML = rows.filter(Boolean).map(([k, v]) => `<span>${esc(k)}</span><b>${v}</b>`).join(''); }
+function fmtTime(t) { return t ? new Date(t).toLocaleString('tr-TR') : '—'; }
+
+async function loadStatus() {
+  try {
+    const r = await fetch('/api/device/status', { cache: 'no-store' });
+    const j = await r.json();
+    if (!r.ok || j.error) throw new Error(j.error || r.status);
+    st = j;
+    $('offline').style.display = 'none';
+    render();
+  } catch (e) {
+    $('offline').style.display = 'block';
+    $('offline').textContent = 'Kutu uygulamasına ulaşılamadı: ' + e.message + ' — Hotspot/Bluetooth/güncelleme bölümleri çalışmaz; Jellyfin ve depolama ayarları çalışır.';
+  }
+}
+
+function render() {
+  kv($('kv'), [
+    ['Uygulama', esc(st.version)], ['Cihaz', esc(st.model) + ' · Android ' + esc(st.android)],
+    ['Adresler', st.addresses.map(a => esc(a.iface + ' ' + a.ip)).join('<br>') || '—']
+  ]);
+  // Hotspot
+  const hs = st.hotspot;
+  const on = hs.enabled === true;
+  $('hs-pill').textContent = hs.enabled == null ? 'bilinmiyor' : on ? 'açık' : 'kapalı';
+  $('hs-pill').className = 'pill ' + (on ? 'on' : hs.enabled === false ? 'off' : '');
+  kv($('hs-kv'), [
+    ['Tesla adresi', hs.address ? esc('http://' + hs.address + ':' + location.port) : '—'],
+    ['Son deneme', esc(hs.lastResult || '—')]
+  ]);
+  $('hs-auto').textContent = 'Kapanınca otomatik aç: ' + (hs.auto ? 'AÇIK' : 'KAPALI');
+  // Bluetooth
+  const bt = st.bluetooth || {};
+  const auto = (st.permissions.find(p => p.id === 'accessibility') || {}).ok;
+  if (!bt.supported) { $('bt-pill').textContent = 'yok'; $('sec-bt').style.opacity = .6; }
+  else if (!bt.permission) { $('bt-pill').textContent = 'izin yok'; $('bt-pill').className = 'pill off'; }
+  else { $('bt-pill').textContent = bt.enabled ? 'açık' + (bt.discoverable ? ' · görünür' : '') : 'kapalı'; $('bt-pill').className = 'pill ' + (bt.enabled ? 'on' : 'off'); }
+  $('bt-on').disabled = !bt.permission || bt.enabled;
+  $('bt-off').disabled = !bt.permission || !bt.enabled;
+  $('bt-scan').disabled = !bt.permission || !bt.enabled || bt.scanning;
+  $('bt-scan').textContent = bt.scanning ? 'Aranıyor…' : 'Cihaz ara';
+  $('bt-vis').disabled = !bt.permission || !bt.enabled;
+  $('bt-hint').innerHTML = (bt.name ? 'Kutunun Bluetooth adı: <b>' + esc(bt.name) + '</b>. ' : '') +
+    (auto ? '' : '<span class="bad">Otomatik onay kapalı: açma/kapama ve eşleştirmede onay kutunun ekranında beklenir.</span>');
+  const bonded = bt.bonded || [];
+  $('bt-bonded').innerHTML = bonded.length ? '' : '<div class="hint">' + (bt.enabled ? 'Eşli cihaz yok' : 'Bluetooth kapalı') + '</div>';
+  bonded.forEach(d => $('bt-bonded').appendChild(devRow(d, 'Kaldır', 'warn', () => btAct('/api/device/bt/unpair', { address: d.address }))));
+  const bondedSet = new Set(bonded.map(d => d.address));
+  const found = (bt.found || []).filter(d => !bondedSet.has(d.address));
+  $('bt-found-l').style.display = found.length || bt.scanning ? 'block' : 'none';
+  $('bt-found').innerHTML = '';
+  found.forEach(d => $('bt-found').appendChild(devRow(d, d.bonding ? 'Eşleşiyor…' : 'Eşleştir', '', () => btAct('/api/device/bt/pair', { address: d.address }))));
+  if (bt.lastResult && !$('bt-msg').dataset.sticky) msg('bt-msg', bt.lastResult);
+  // Güncelleme
+  const up = st.update;
+  kv($('up-kv'), [
+    ['Kurulu', esc(st.version)],
+    ['Yeni sürüm', up.pending > st.versionCode ? '<span class="ok">1.0.' + up.pending + '</span>' : 'yok'],
+    ['Son denetim', esc(fmtTime(up.lastCheck))]
+  ]);
+  $('up-install').style.display = up.pending > st.versionCode ? 'inline-block' : 'none';
+  $('up-install').textContent = 'Şimdi kur (1.0.' + up.pending + ')';
+  // İzinler
+  $('perms').innerHTML = st.permissions.map(p =>
+    `<div class="perm"><span class="st ${p.ok ? 'ok' : 'bad'}">${p.ok ? '✓' : '✗'}</span><span>${esc(p.label)}</span></div>`).join('');
+}
+function devRow(d, label, cls, fn) {
+  const el = document.createElement('div');
+  el.className = 'dev';
+  el.innerHTML = `<span class="n">${esc(d.name)}</span><span class="k">${esc(d.kind || '')}</span>`;
+  const b = document.createElement('button');
+  b.textContent = label; if (cls) b.className = cls;
+  b.disabled = !!d.bonding;
+  b.addEventListener('click', fn);
+  el.appendChild(b);
+  return el;
+}
+async function btAct(url, body) {
+  msg('bt-msg', '…');
+  const j = await post(url, body);
+  msg('bt-msg', j.error || j.message, !!j.error);
+  setTimeout(loadStatus, 800);
+}
+
+$('hs-enable').addEventListener('click', async () => {
+  msg('hs-msg', 'Açılıyor…');
+  const j = await post('/api/device/hotspot/enable');
+  msg('hs-msg', j.error || j.message, !!j.error);
+  setTimeout(loadStatus, 2500);
+});
+$('hs-auto').addEventListener('click', async () => {
+  if (!st) return;
+  await post('/api/device/hotspot/auto', { on: !st.hotspot.auto });
+  loadStatus();
+});
+$('bt-on').addEventListener('click', () => btAct('/api/device/bt/enable', { on: true }));
+$('bt-off').addEventListener('click', () => btAct('/api/device/bt/enable', { on: false }));
+$('bt-scan').addEventListener('click', () => btAct('/api/device/bt/scan'));
+$('bt-vis').addEventListener('click', () => btAct('/api/device/bt/discoverable', { seconds: 120 }));
+$('up-check').addEventListener('click', async () => {
+  msg('up-msg', 'Denetleniyor…');
+  const j = await post('/api/device/update/check');
+  msg('up-msg', j.error || j.message, !!j.error);
+  loadStatus();
+});
+$('up-install').addEventListener('click', async () => {
+  msg('up-msg', 'Başlatılıyor…');
+  const j = await post('/api/device/update/install');
+  msg('up-msg', j.error || j.message, !!j.error);
+  if (!j.error) waitServer('up-msg', 'Güncellendi. Sayfa yenileniyor…', 600000);
+});
+$('srv-restart').addEventListener('click', async () => {
+  const j = await post('/api/device/server/restart');
+  msg('up-msg', j.error || j.message, !!j.error);
+  if (!j.error) waitServer('up-msg', 'Sunucu hazır.', 60000);
+});
+// Sunucu kapanıp açılınca (güncelleme / yeniden başlatma) sayfayı yenile
+function waitServer(msgId, doneText, maxMs) {
+  const t0 = Date.now();
+  let wentDown = false;
+  const tick = async () => {
+    try {
+      await fetch('/api/box/config', { cache: 'no-store' });
+      if (wentDown) { msg(msgId, doneText); setTimeout(() => location.reload(), 800); return; }
+      // Yeniden başlatma çok hızlı olduysa kapanışı hiç görmemiş olabiliriz
+      if (maxMs <= 60000 && Date.now() - t0 > 10000) { msg(msgId, doneText); return; }
+    } catch { wentDown = true; }
+    if (Date.now() - t0 < maxMs) setTimeout(tick, 2000);
+  };
+  setTimeout(tick, 1500);
+}
+
+// Jellyfin + depolama (Node ayarları)
+async function loadConfig() {
   const r = await fetch('/api/box/config').then(r => r.json());
   $('JELLYFIN_URL').value = r.config.JELLYFIN_URL || '';
   $('JELLYFIN_PROXY_OFF').checked = r.config.JELLYFIN_PROXY === '0';
-  $('roots').innerHTML = r.roots.length
-    ? r.roots.map(n => '<li>' + n.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]) + '</li>').join('')
-    : '<li>Hiçbir depolama okunamıyor (izin yok)</li>';
-  $('sub').textContent = 'Node ' + r.node + ' · ffmpeg ' + (r.ffmpeg ? 'var' : 'yok (MKV doğrudan oynatılır)');
+  kv($('roots'), (r.roots.length ? r.roots.map(n => ['📁', esc(n)]) : [['⚠', 'Hiçbir depolama okunamıyor (Dosya erişimi izni yok)']])
+    .concat([['ffmpeg', r.ffmpeg ? 'var' : 'yok (MKV doğrudan oynatılır)'], ['Node', esc(r.node)]]));
 }
 $('save').addEventListener('click', async () => {
-  msg('Kaydediliyor…');
-  try {
-    const body = { JELLYFIN_URL: $('JELLYFIN_URL').value, JELLYFIN_PROXY: $('JELLYFIN_PROXY_OFF').checked ? '0' : '' };
-    const r = await fetch('/api/box/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json());
-    if (r.error) return msg(r.error, true);
-    msg('Kaydedildi. Sunucu yeniden başlıyor…');
-    // Sunucu ayağa kalkınca sayfayı yenile
-    const t0 = Date.now();
-    const wait = async () => {
-      try { await fetch('/api/box/config', { cache: 'no-store' }); msg('Hazır.'); load(); }
-      catch { if (Date.now() - t0 < 30000) setTimeout(wait, 1000); else msg('Sunucu geri gelmedi; kutuyu çıkarıp takın.', true); }
-    };
-    setTimeout(wait, 2000);
-  } catch (e) { msg('Hata: ' + e.message, true); }
+  msg('jf-msg', 'Kaydediliyor…');
+  const j = await post('/api/box/config', { JELLYFIN_URL: $('JELLYFIN_URL').value, JELLYFIN_PROXY: $('JELLYFIN_PROXY_OFF').checked ? '0' : '' });
+  if (j.error) return msg('jf-msg', j.error, true);
+  msg('jf-msg', 'Kaydedildi. Sunucu yeniden başlıyor…');
+  waitServer('jf-msg', 'Hazır.', 60000);
 });
-load().catch(e => { $('sub').textContent = 'Ayarlar okunamadı: ' + e.message; });
+
+loadConfig().catch(() => {});
+loadStatus();
+setInterval(() => { if (!document.hidden) loadStatus(); }, 3000);
 </script>
 </body>
 </html>
