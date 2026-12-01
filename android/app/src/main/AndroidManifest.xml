@@ -8,6 +8,8 @@
 
     <!-- Sesle arama: Android'in ses tanıma hizmetini görebilsin (Android 11+) -->
     <queries>
+        <!-- Tesla Player Box kurulu mu, sürümü ne (ayarlar ekranı) -->
+        <package android:name="nl.dedplay.teslaplayer.box" />
         <intent>
             <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
         </intent>

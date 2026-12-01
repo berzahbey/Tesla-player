@@ -28,6 +28,11 @@ public class SettingsActivity extends Activity {
     private TextView status;
     private Button updateBtn;
     private Updater.Release latest;
+    // Tesla Player Box (sunucunun bu cihazda çalışan sürümü; Ottocast/AI box için)
+    private TextView boxStatus;
+    private Button boxBtn, boxOpenBtn;
+    private Updater.Release boxLatest;
+    private boolean boxInstalling = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -70,6 +75,22 @@ public class SettingsActivity extends Activity {
         l.addView(updateBtn);
 
         l.addView(space(24));
+        l.addView(text("Tesla Player Box", 18, true, Color.WHITE));
+        l.addView(text("Tesla Player sunucusunun bu cihazda çalışan sürümü (Ottocast / AI box için; burada denemek için de kurulabilir). "
+                + "Kurulduktan sonra kendi güncellemelerini kendi ekranından alır.", 14, false, 0xFFAAAAAA));
+        boxStatus = text("", 16, false, 0xFFCCCCCC);
+        l.addView(boxStatus);
+        boxBtn = button("Tesla Player Box'ı kur", v -> installBox());
+        l.addView(boxBtn);
+        boxOpenBtn = button("Tesla Player Box'ı aç", v -> {
+            Intent li = getPackageManager().getLaunchIntentForPackage(Updater.BOX_PACKAGE);
+            if (li == null) li = getPackageManager().getLeanbackLaunchIntentForPackage(Updater.BOX_PACKAGE);
+            if (li != null) startActivity(li);
+        });
+        l.addView(boxOpenBtn);
+        refreshBox();
+
+        l.addView(space(24));
         l.addView(button("Geri", v -> finish()));
 
         setContentView(sv);
@@ -102,11 +123,23 @@ public class SettingsActivity extends Activity {
                 }
             }
         } else if (st == PackageInstaller.STATUS_SUCCESS) {
-            setStatus("Güncelleme kuruldu.");
+            if (boxInstalling) {
+                boxInstalling = false;
+                refreshBox();
+                setBoxStatus("Tesla Player Box kuruldu. 'Tesla Player Box'ı aç' ile kurulum ekranına geçin.");
+            } else {
+                setStatus("Güncelleme kuruldu.");
+            }
         } else {
             String msg = i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
-            setStatus("Kurulum yapılamadı" + (msg != null ? ": " + msg : ""));
-            updateBtn.setEnabled(true);
+            if (boxInstalling) {
+                boxInstalling = false;
+                setBoxStatus("Kurulum yapılamadı" + (msg != null ? ": " + msg : ""));
+                boxBtn.setEnabled(true);
+            } else {
+                setStatus("Kurulum yapılamadı" + (msg != null ? ": " + msg : ""));
+                updateBtn.setEnabled(true);
+            }
         }
     }
 
@@ -169,6 +202,67 @@ public class SettingsActivity extends Activity {
                 ui.post(() -> {
                     setStatus("Güncelleme yapılamadı: " + e.getMessage());
                     updateBtn.setEnabled(true);
+                });
+            }
+        }).start();
+    }
+
+    /** Box kurulu mu, sürümü ne */
+    @SuppressWarnings("deprecation")
+    private int boxInstalledCode() {
+        try {
+            return getPackageManager().getPackageInfo(Updater.BOX_PACKAGE, 0).versionCode;
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    private void refreshBox() {
+        int have = boxInstalledCode();
+        boxOpenBtn.setVisibility(have > 0 ? View.VISIBLE : View.GONE);
+        boxBtn.setText(have > 0 ? "Tesla Player Box'ı güncelle" : "Tesla Player Box'ı kur");
+        setBoxStatus(have > 0 ? "Kurulu: " + Updater.versionName(have) : "Kurulu değil");
+    }
+
+    private void setBoxStatus(String s) {
+        boxStatus.setText(s);
+    }
+
+    private void installBox() {
+        if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+            setBoxStatus("Önce Tesla Player'ın uygulama kurmasına izin verin (açılan ekranda), sonra tekrar basın.");
+            try {
+                startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:" + getPackageName())));
+            } catch (Exception e) {
+                setBoxStatus("TV Ayarları > Cihaz Tercihleri > Güvenlik ve kısıtlamalar > Bilinmeyen kaynaklar bölümünde "
+                        + "Tesla Player'a izin verin, sonra tekrar basın.");
+            }
+            return;
+        }
+        boxBtn.setEnabled(false);
+        setBoxStatus("Denetleniyor…");
+        new Thread(() -> {
+            try {
+                final Updater.Release r = Updater.latest(Updater.BOX_PREFIX);
+                if (r == null) {
+                    ui.post(() -> { setBoxStatus("GitHub'da henüz Box sürümü yok."); boxBtn.setEnabled(true); });
+                    return;
+                }
+                if (r.code <= boxInstalledCode()) {
+                    ui.post(() -> { setBoxStatus("Box güncel (" + Updater.versionName(r.code) + ")."); boxBtn.setEnabled(true); });
+                    return;
+                }
+                boxLatest = r;
+                boxInstalling = true;
+                ui.post(() -> setBoxStatus("İndiriliyor… %0 (" + Updater.versionName(r.code) + ", ~40 MB)"));
+                Updater.install(this, r, pc -> ui.post(() -> setBoxStatus("İndiriliyor… %" + pc)), Updater.BOX_PACKAGE);
+                ui.post(() -> setBoxStatus("Kuruluyor… Onay ekranında 'Yükle'yi seçin."));
+            } catch (final Exception e) {
+                boxInstalling = false;
+                ui.post(() -> {
+                    setBoxStatus("Kurulamadı: " + e.getMessage());
+                    boxBtn.setEnabled(true);
                 });
             }
         }).start();

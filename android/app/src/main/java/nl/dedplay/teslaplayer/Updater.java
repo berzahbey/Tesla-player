@@ -60,6 +60,15 @@ final class Updater {
 
     /** En yeni TV sürümü (yoksa null). Ağ işlemi: ana iş parçacığında çağırmayın. */
     static Release latest() throws Exception {
+        return latest("tv-v");
+    }
+
+    /** Box uygulaması (Tesla Player Box: sunucu bu cihazda) */
+    static final String BOX_PACKAGE = "nl.dedplay.teslaplayer.box";
+    static final String BOX_PREFIX = "box-v";
+
+    /** Verilen etiket önekiyle ("tv-v", "box-v") en yeni sürüm (yoksa null). */
+    static Release latest(String prefix) throws Exception {
         HttpURLConnection c = open("https://api.github.com/repos/" + BuildConfig.UPDATE_REPO + "/releases?per_page=30");
         c.setRequestProperty("Accept", "application/vnd.github+json");
         int code = c.getResponseCode();
@@ -70,10 +79,10 @@ final class Updater {
             JSONObject r = arr.getJSONObject(i);
             if (r.optBoolean("draft") || r.optBoolean("prerelease")) continue;
             String tag = r.optString("tag_name", "");
-            if (!tag.startsWith("tv-v")) continue;
+            if (!tag.startsWith(prefix)) continue;
             int v;
             try {
-                v = Integer.parseInt(tag.substring(4));
+                v = Integer.parseInt(tag.substring(prefix.length()));
             } catch (NumberFormatException e) {
                 continue;
             }
@@ -97,6 +106,11 @@ final class Updater {
 
     /** APK'yı indirip kurulum oturumuna yazar; sonuç SettingsActivity'ye ACTION_STATUS ile gelir. */
     static void install(Activity a, Release r, Progress p) throws Exception {
+        install(a, r, p, a.getPackageName());
+    }
+
+    /** pkg: kurulacak uygulama (bu uygulama ya da Tesla Player Box) */
+    static void install(Activity a, Release r, Progress p, String pkg) throws Exception {
         HttpURLConnection c = open(r.apkUrl);
         int code = c.getResponseCode();
         if (code != 200) throw new IOException("İndirme hatası " + code);
@@ -105,7 +119,7 @@ final class Updater {
         PackageInstaller pi = a.getPackageManager().getPackageInstaller();
         PackageInstaller.SessionParams params =
                 new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
-        params.setAppPackageName(a.getPackageName());
+        params.setAppPackageName(pkg);
         if (total > 0) params.setSize(total);
         int sid = pi.createSession(params);
         PackageInstaller.Session s = pi.openSession(sid);
