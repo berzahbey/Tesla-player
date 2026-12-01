@@ -18,6 +18,7 @@ APK=""
 HOST=""
 while [ $# -gt 0 ]; do
   case "$1" in
+    \#*) break ;;  # yapıştırılan açıklama: sonrasını yok say
     --tv) TV=1 ;;
     --apk) APK="${2:-}"; shift ;;
     *) HOST="$1" ;;
@@ -77,6 +78,7 @@ run "Diğer uygulamaların üzerinde gösterme" appops set "$PKG" SYSTEM_ALERT_W
 if [ "$SDK" -ge 31 ]; then
   run "Bluetooth izni (bağlanma)" pm grant "$PKG" android.permission.BLUETOOTH_CONNECT
   run "Bluetooth izni (arama)" pm grant "$PKG" android.permission.BLUETOOTH_SCAN
+  run "Bluetooth izni (görünür olma)" pm grant "$PKG" android.permission.BLUETOOTH_ADVERTISE
 fi
 
 echo "== Otomatik onay (erişilebilirlik hizmeti)"

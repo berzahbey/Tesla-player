@@ -59,7 +59,8 @@ final class Status {
     static boolean hasBluetoothPerm(Context c) {
         if (Build.VERSION.SDK_INT < 31) return true;
         return c.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
-                && c.checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED;
+                && c.checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED
+                && c.checkSelfPermission(Manifest.permission.BLUETOOTH_ADVERTISE) == PackageManager.PERMISSION_GRANTED;
     }
 
     /** Tek seferlik izinler (sıra kurulum ekranındakiyle aynı) */

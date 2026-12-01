@@ -123,6 +123,7 @@ async function post(url, body) {
   return j;
 }
 let st = null;
+let showUnnamed = false;
 function kv(el, rows) { el.innerHTML = rows.filter(Boolean).map(([k, v]) => `<span>${esc(k)}</span><b>${v}</b>`).join(''); }
 function fmtTime(t) { return t ? new Date(t).toLocaleString('tr-TR') : '—'; }
 
@@ -172,10 +173,26 @@ function render() {
   $('bt-bonded').innerHTML = bonded.length ? '' : '<div class="hint">' + (bt.enabled ? 'Eşli cihaz yok' : 'Bluetooth kapalı') + '</div>';
   bonded.forEach(d => $('bt-bonded').appendChild(devRow(d, 'Kaldır', 'warn', () => btAct('/api/device/bt/unpair', { address: d.address }))));
   const bondedSet = new Set(bonded.map(d => d.address));
-  const found = (bt.found || []).filter(d => !bondedSet.has(d.address));
+  const foundAll = (bt.found || []).filter(d => !bondedSet.has(d.address));
+  // İsimli cihazlar önce; isimsizler (yalnızca adres) sonda ve istenirse gösterilir
+  const named = foundAll.filter(d => d.named !== false).sort((a, b) => a.name.localeCompare(b.name, 'tr'));
+  const unnamed = foundAll.filter(d => d.named === false);
+  const found = showUnnamed ? named.concat(unnamed) : named;
   $('bt-found-l').style.display = found.length || bt.scanning ? 'block' : 'none';
   $('bt-found').innerHTML = '';
-  found.forEach(d => $('bt-found').appendChild(devRow(d, d.bonding ? 'Eşleşiyor…' : 'Eşleştir', '', () => btAct('/api/device/bt/pair', { address: d.address }))));
+  found.forEach(d => {
+    const row = devRow(d, d.bonding ? 'Eşleşiyor…' : 'Eşleştir', '', () => btAct('/api/device/bt/pair', { address: d.address }));
+    if (d.named === false) row.style.opacity = .55;
+    $('bt-found').appendChild(row);
+  });
+  if (unnamed.length) {
+    const t = document.createElement('button');
+    t.className = 'sec';
+    t.style.marginTop = '8px';
+    t.textContent = showUnnamed ? 'İsimsiz cihazları gizle' : `İsimsiz cihazları göster (${unnamed.length})`;
+    t.addEventListener('click', () => { showUnnamed = !showUnnamed; render(); });
+    $('bt-found').appendChild(t);
+  }
   if (bt.lastResult && !$('bt-msg').dataset.sticky) msg('bt-msg', bt.lastResult);
   // Güncelleme
   const up = st.update;

@@ -228,7 +228,8 @@ public class MainActivity extends Activity {
                 new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
         if (Build.VERSION.SDK_INT >= 31) {
             step(Status.hasBluetoothPerm(this), "8. Bluetooth izni (Kutu ayarlarından Bluetooth yönetimi)", () -> requestPermissions(
-                    new String[]{Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_SCAN}, 4));
+                    new String[]{Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_SCAN,
+                            Manifest.permission.BLUETOOTH_ADVERTISE}, 4));
         }
         if (focused >= 0 && focused < steps.getChildCount()) steps.getChildAt(focused).requestFocus();
     }

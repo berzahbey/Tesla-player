@@ -57,7 +57,8 @@ final class Bt {
     private static JSONObject dev(BluetoothDevice d) throws Exception {
         String name = null;
         try { name = d.getName(); } catch (Throwable ignored) {}
-        return new JSONObject().put("address", d.getAddress()).put("name", name != null ? name : d.getAddress())
+        boolean named = name != null && !name.trim().isEmpty();
+        return new JSONObject().put("address", d.getAddress()).put("name", named ? name : d.getAddress()).put("named", named)
                 .put("kind", typeName(d)).put("bonded", d.getBondState() == BluetoothDevice.BOND_BONDED)
                 .put("bonding", d.getBondState() == BluetoothDevice.BOND_BONDING);
     }
@@ -197,6 +198,10 @@ final class Bt {
         BluetoothAdapter a = adapter(c);
         if (a == null) return lastResult = "Bu cihazda Bluetooth yok";
         try {
+            if (Build.VERSION.SDK_INT >= 31 && c.checkSelfPermission(android.Manifest.permission.BLUETOOTH_ADVERTISE)
+                    != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                return lastResult = "\"Bluetooth reklam\" izni yok: kurulum betiğini yeniden çalıştırın ya da kutunun ekranında 8. adımı yapın";
+            }
             Intent i = new Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE)
                     .putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, seconds);
             startUi(c, i, "bt");
