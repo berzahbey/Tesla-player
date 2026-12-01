@@ -14,8 +14,8 @@ if (envFile) {
   }
 }
 // Android'de /tmp yok: geçici dosyalar uygulamanın önbellek klasörüne
-if (process.env.TMPDIR) {
-  try { fs.mkdirSync(process.env.TMPDIR, { recursive: true }); } catch {}
+for (const k of ['TMPDIR', 'TP_TMPDIR']) {
+  if (process.env[k]) { try { fs.mkdirSync(process.env[k], { recursive: true }); } catch {} }
 }
 if (process.env.DATA_DIR) {
   try { fs.mkdirSync(process.env.DATA_DIR, { recursive: true }); } catch {}

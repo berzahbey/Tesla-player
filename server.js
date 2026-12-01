@@ -1051,9 +1051,18 @@ app.get('/api/m3u-proxy', async (req, res) => {
 // Intel GPU (/dev/dri) varsa VAAPI donanım hızlandırma, yoksa yazılım (libx264) kullanılır.
 const crypto = require('crypto');
 const os = require('os');
-const HLS_TMP_ROOT = path.join(os.tmpdir(), 'tesla-player-hls');
-fs.rmSync(HLS_TMP_ROOT, { recursive: true, force: true });
-fs.mkdirSync(HLS_TMP_ROOT, { recursive: true });
+// Android'de /tmp yok ve Node orada TMPDIR'i güvenlik gereği yok sayıyor: kutuda TP_TMPDIR kullanılır
+let HLS_TMP_ROOT = path.join(process.env.TP_TMPDIR || os.tmpdir(), 'tesla-player-hls');
+try {
+  fs.rmSync(HLS_TMP_ROOT, { recursive: true, force: true });
+  fs.mkdirSync(HLS_TMP_ROOT, { recursive: true });
+} catch (e) {
+  // Geçici klasör yazılamıyorsa sunucu yine açılsın: veri klasörünün altını kullan
+  console.error('Geçici klasör kullanılamıyor (' + e.message + '), veri klasörü kullanılacak');
+  HLS_TMP_ROOT = path.join(DATA_DIR, 'tmp-hls');
+  try { fs.rmSync(HLS_TMP_ROOT, { recursive: true, force: true }); } catch {}
+  fs.mkdirSync(HLS_TMP_ROOT, { recursive: true });
+}
 
 const FF_UA = 'VLC/3.0.18 LibVLC/3.0.18';
 // Bazı siteler (ör. Cloudflare arkasındaki film kaynakları) VLC kimliğini reddediyor (403), tarayıcıyı

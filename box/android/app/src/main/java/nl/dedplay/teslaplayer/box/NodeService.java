@@ -132,6 +132,8 @@ public class NodeService extends Service {
         env.put("DATA_DIR", data.getAbsolutePath());
         env.put("BOX_CONFIG", new File(data, "box-config.json").getAbsolutePath());
         env.put("TMPDIR", tmp.getAbsolutePath());
+        // Node, Android uygulamalarında TMPDIR'i güvenlik gereği okumuyor (os.tmpdir() -> /tmp): ayrıca verilir
+        env.put("TP_TMPDIR", tmp.getAbsolutePath());
         env.put("HOME", getFilesDir().getAbsolutePath());
         env.put("BOX_INTERNAL_STORAGE", Environment.getExternalStorageDirectory().getAbsolutePath());
         // Kutuda olmayan araçlar: YouTube (yt-dlp/python), Intel VAAPI
