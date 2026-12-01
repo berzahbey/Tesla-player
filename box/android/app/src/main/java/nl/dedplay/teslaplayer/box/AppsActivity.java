@@ -27,7 +27,21 @@ public class AppsActivity extends Activity {
 
         ListView lv = new ListView(this);
         lv.setBackgroundColor(Color.rgb(17, 17, 17));
-        lv.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, names));
+        lv.setAdapter(new ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, names) {
+            @Override
+            public android.view.View getView(int position, android.view.View convertView, android.view.ViewGroup parent) {
+                android.widget.TextView t = (android.widget.TextView) super.getView(position, convertView, parent);
+                t.setTextSize(20);
+                // Seçili satır sarı zeminde siyah yazı
+                t.setTextColor(new android.content.res.ColorStateList(
+                        new int[][]{{android.R.attr.state_selected}, {android.R.attr.state_focused}, {}},
+                        new int[]{Color.BLACK, Color.BLACK, Color.WHITE}));
+                return t;
+            }
+        });
+        // Kumandayla seçili satır belirgin olsun (sarı)
+        lv.setSelector(MainActivity.rounded(MainActivity.FOCUS_BG, 12, 0, 0));
+        lv.setDrawSelectorOnTop(false);
         lv.setOnItemClickListener((parent, view, pos, id) -> {
             ResolveInfo r = apps.get(pos);
             Intent i = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)

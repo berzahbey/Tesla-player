@@ -8,7 +8,10 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.Color;
+import android.content.res.ColorStateList;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -38,6 +41,7 @@ public class MainActivity extends Activity {
     private LinearLayout steps;
     private Button autoHotspotBtn, updateBtn;
     private volatile boolean serverOk = false;
+    private String stepsSig = null;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -88,14 +92,48 @@ public class MainActivity extends Activity {
         return t;
     }
 
+    // Kumandayla seçili düğme belirgin olsun: sarı zemin + siyah yazı + biraz büyük
+    static final int FOCUS_BG = Color.rgb(255, 204, 0);
+    static final int NORMAL_BG = Color.rgb(48, 48, 48);
+
+    static GradientDrawable rounded(int color, int radius, int stroke, int strokeColor) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(color);
+        g.setCornerRadius(radius);
+        if (stroke > 0) g.setStroke(stroke, strokeColor);
+        return g;
+    }
+
+    /** Düğmeye kumanda/dokunma için belirgin seçili görünüm verir (normalText: seçili değilken yazı rengi) */
+    static void styleFocus(View v, int normalText, float density) {
+        int r = (int) (10 * density);
+        StateListDrawable bg = new StateListDrawable();
+        bg.addState(new int[]{android.R.attr.state_focused}, rounded(FOCUS_BG, r, (int) (3 * density), Color.WHITE));
+        bg.addState(new int[]{android.R.attr.state_pressed}, rounded(FOCUS_BG, r, 0, 0));
+        bg.addState(new int[]{}, rounded(NORMAL_BG, r, 0, 0));
+        v.setBackground(bg);
+        if (v instanceof TextView) {
+            ((TextView) v).setTextColor(new ColorStateList(
+                    new int[][]{{android.R.attr.state_focused}, {android.R.attr.state_pressed}, {}},
+                    new int[]{Color.BLACK, Color.BLACK, normalText}));
+        }
+        v.setFocusable(true);
+        v.setOnFocusChangeListener((view, has) -> {
+            view.animate().scaleX(has ? 1.03f : 1f).scaleY(has ? 1.03f : 1f).setDuration(120).start();
+        });
+    }
+
     private Button button(String s, View.OnClickListener l) {
         Button b = new Button(this);
         b.setText(s);
         b.setAllCaps(false);
         b.setTextSize(18);
         b.setOnClickListener(l);
+        int pad = dp(14);
+        b.setPadding(pad, pad, pad, pad);
+        styleFocus(b, Color.WHITE, getResources().getDisplayMetrics().density);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(6);
+        lp.topMargin = dp(8);
         b.setLayoutParams(lp);
         return b;
     }
@@ -166,6 +204,14 @@ public class MainActivity extends Activity {
 
         autoHotspotBtn.setText("Hotspot kapanınca otomatik aç: " + (Prefs.autoHotspot(this) ? "AÇIK" : "KAPALI"));
 
+        // Adım düğmelerini yalnızca durumları değişince yeniden çiz (yoksa kumandanın seçimi kaybolur)
+        boolean notif = Build.VERSION.SDK_INT < 33
+                || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;
+        String sig = "" + hasStorage() + Hotspot.canWriteSettings(this) + ignoresBattery() + notif + isHome();
+        if (sig.equals(stepsSig)) return;
+        stepsSig = sig;
+        int focused = -1;
+        for (int i = 0; i < steps.getChildCount(); i++) if (steps.getChildAt(i).hasFocus()) focused = i;
         steps.removeAllViews();
         step(hasStorage(), "1. Dosya erişimi (dahili hafıza + SD kart)", this::askStorage);
         step(Hotspot.canWriteSettings(this), "2. Sistem ayarlarını değiştirme (hotspot'u açabilmek için)", this::askWriteSettings);
@@ -175,11 +221,12 @@ public class MainActivity extends Activity {
                     "4. Bildirim izni (durum bildirimi)", () -> requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 3));
         }
         step(isHome(), "5. Ana ekran olarak ayarla (kutu açılınca ilk bu uygulama çalışsın)", this::askHome);
+        if (focused >= 0 && focused < steps.getChildCount()) steps.getChildAt(focused).requestFocus();
     }
 
     private void step(boolean done, String label, Runnable action) {
         Button b = button((done ? "✓  " : "✗  ") + label, v -> action.run());
-        b.setTextColor(done ? Color.rgb(120, 210, 120) : Color.rgb(255, 150, 150));
+        styleFocus(b, done ? Color.rgb(120, 210, 120) : Color.rgb(255, 150, 150), getResources().getDisplayMetrics().density);
         b.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         steps.addView(b);
     }
