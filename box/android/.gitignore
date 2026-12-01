@@ -1,0 +1,8 @@
+.gradle/
+build/
+app/build/
+app/.cxx/
+local.properties
+# İş akışında hazırlanır
+app/libnode/
+app/src/main/assets/

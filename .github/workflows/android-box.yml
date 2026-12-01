@@ -1,0 +1,84 @@
+# Tesla Player Box (Android AI box / telefon) APK'sını derler ve "Releases" bölümünde yayınlar.
+# Kutu güncellemeyi buradan (en yeni "box-vNN" sürümü) alır.
+# Sunucu (server.js / public) değişince de yeniden derlenir: sunucu APK'nın içinde.
+name: Android Box uygulaması
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'box/**'
+      - 'server.js'
+      - 'public/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/android-box.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: İmza anahtarı
+        env:
+          KS: ${{ secrets.TV_KEYSTORE_B64 }}
+        run: |
+          if [ -z "$KS" ]; then
+            echo "::error::GitHub Secrets'ta TV_KEYSTORE_B64 yok (TV uygulamasıyla aynı imza anahtarı kullanılır)."
+            exit 1
+          fi
+          echo "$KS" | base64 -d > "$RUNNER_TEMP/box.keystore"
+
+      - name: Node (nodejs-mobile) ve sunucuyu hazırla
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash box/prepare.sh
+
+      - name: NDK sürümü
+        run: |
+          NDK="$(basename "${ANDROID_NDK_LATEST_HOME:-}")"
+          echo "NDK: $NDK"
+          [ -n "$NDK" ] && echo "TP_NDK_VERSION=$NDK" >> "$GITHUB_ENV" || true
+
+      - name: APK derle
+        working-directory: box/android
+        env:
+          TP_VERSION_CODE: ${{ github.run_number }}
+          TP_KEYSTORE: ${{ runner.temp }}/box.keystore
+          TP_KEYSTORE_PASSWORD: ${{ secrets.TV_KEYSTORE_PASSWORD }}
+          TP_KEY_ALIAS: ${{ secrets.TV_KEY_ALIAS }}
+          TP_KEY_PASSWORD: ${{ secrets.TV_KEY_PASSWORD }}
+        run: gradle --no-daemon assembleRelease
+
+      - name: Yayınla (Releases)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=${{ github.run_number }}
+          APK="TeslaPlayerBox-1.0.$V.apk"
+          cp box/android/app/build/outputs/apk/release/app-release.apk "$APK"
+          # Sabit adlı kopya: ilk kurulum için hep aynı bağlantı
+          # https://github.com/berzahbey/Tesla-player/releases/download/box-vNN/TeslaPlayerBox.apk
+          cp "$APK" TeslaPlayerBox.apk
+          # --latest=false: TV uygulamasının "latest" bağlantısı bozulmasın
+          gh release create "box-v$V" "$APK" TeslaPlayerBox.apk --latest=false \
+            --title "Tesla Player Box 1.0.$V" \
+            --notes "Android AI box / telefon uygulaması (Tesla Player sunucusu içinde). İlk kurulum: TeslaPlayerBox.apk'yı kutuya kurun. Sonraki sürümleri kutu kendisi alır (kurulum ekranı → Güncellemeleri denetle)."

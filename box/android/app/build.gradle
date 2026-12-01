@@ -1,0 +1,92 @@
+plugins {
+    id 'com.android.application'
+}
+
+// Sürüm numarası GitHub'daki derleme sırasından gelir (her derleme bir öncekinden büyük)
+def vcode = (System.getenv('TP_VERSION_CODE') ?: '1') as int
+def ks = System.getenv('TP_KEYSTORE')
+// Node (nodejs-mobile) hangi işlemci türleri için var: iş akışı libnode/bin altındakilere göre verir
+def abis = (System.getenv('TP_ABIS') ?: 'arm64-v8a,armeabi-v7a').split(',').collect { it.trim() }.findAll { it }
+
+android {
+    namespace = 'nl.dedplay.teslaplayer.box'
+    compileSdk = 34
+    if (System.getenv('TP_NDK_VERSION')) ndkVersion = System.getenv('TP_NDK_VERSION')
+
+    defaultConfig {
+        applicationId = 'nl.dedplay.teslaplayer.box'
+        minSdk = 24
+        targetSdk = 34
+        versionCode = vcode
+        versionName = "1.0.${vcode}"
+        buildConfigField 'int', 'SERVER_PORT', '8080'
+
+        ndk {
+            abiFilters.addAll(abis)
+        }
+        externalNativeBuild {
+            cmake {
+                // nodejs-mobile, C++ standart kütüphanesini paylaşımlı ister
+                arguments '-DANDROID_STL=c++_shared'
+                cppFlags '-std=c++17'
+            }
+        }
+    }
+
+    buildFeatures {
+        buildConfig = true
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file('src/main/cpp/CMakeLists.txt')
+        }
+    }
+
+    sourceSets {
+        main {
+            // libnode.so (nodejs-mobile) iş akışında libnode/bin/<abi>/ altına konur
+            jniLibs.srcDirs = ['libnode/bin']
+        }
+    }
+
+    packaging {
+        jniLibs {
+            // Yerel kütüphaneler diske açılsın (ileride ffmpeg'i program olarak çalıştırabilmek için)
+            useLegacyPackaging = true
+        }
+    }
+
+    signingConfigs {
+        release {
+            if (ks) {
+                storeFile = file(ks)
+                storePassword = System.getenv('TP_KEYSTORE_PASSWORD')
+                keyAlias = System.getenv('TP_KEY_ALIAS')
+                keyPassword = System.getenv('TP_KEY_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled = false
+            signingConfig = ks ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_1_8
+        targetCompatibility = JavaVersion.VERSION_1_8
+    }
+
+    lint {
+        checkReleaseBuilds = false
+        abortOnError = false
+    }
+}
+
+dependencies {
+    // Android 9+ gizli sistem çağrılarına (hotspot açma) erişim
+    implementation 'org.lsposed.hiddenapibypass:hiddenapibypass:4.3'
+}

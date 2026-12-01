@@ -6,6 +6,24 @@ const multer = require('multer');
 const { spawn } = require('child_process');
 const { Readable } = require('stream');
 
+// ---- Kutu modu (Android AI box / telefon içinde gömülü Node) ----
+// TP_BOX=1 iken: ayarlar BOX_CONFIG dosyasından okunur (Jellyfin adresi vb.), medya kökleri
+// cihazın dahili hafızası + takılı SD kart/USB olur, ffmpeg yoksa filmler doğrudan oynatılır.
+const BOX = process.env.TP_BOX === '1';
+const BOX_CONFIG_FILE = process.env.BOX_CONFIG || '';
+const BOX_CONFIG_KEYS = ['JELLYFIN_URL', 'JELLYFIN_INTERNAL_URL', 'JELLYFIN_PROXY'];
+function readBoxConfig() {
+  try { return JSON.parse(fs.readFileSync(BOX_CONFIG_FILE, 'utf-8')) || {}; } catch { return {}; }
+}
+if (BOX && BOX_CONFIG_FILE) {
+  const cfg = readBoxConfig();
+  for (const k of BOX_CONFIG_KEYS) if (cfg[k] != null && cfg[k] !== '') process.env[k] = String(cfg[k]);
+}
+const FFMPEG_BIN = process.env.FFMPEG_BIN || 'ffmpeg';
+const FFPROBE_BIN = process.env.FFPROBE_BIN || 'ffprobe';
+// Kutuda ffmpeg ancak APK'ya eklenmişse vardır
+const HAS_FFMPEG = !BOX || (!!process.env.FFMPEG_BIN && fs.existsSync(process.env.FFMPEG_BIN));
+
 const app = express();
 const PORT = process.env.PORT || 3000;
 const MEDIA_ROOT = process.env.MEDIA_ROOT || '/media';
@@ -20,7 +38,7 @@ const ENV_XTREAM = {
 
 const NEEDS_REMUX = new Set(['mkv', 'avi', 'flv', 'wmv', 'ts', 'mpg', 'mpeg', 'm2ts', 'vob']);
 
-const DATA_DIR = path.join(__dirname, 'data');
+const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 const STATE_FILE = path.join(DATA_DIR, 'state.json');
 const M3U_DIR = path.join(DATA_DIR, 'm3u');
 
@@ -157,7 +175,32 @@ app.use(express.static(PUBLIC_DIR, { index: false }));
 app.get('/vendor/hls.min.js', (req, res) => res.sendFile(require.resolve('hls.js/dist/hls.min.js')));
 app.get('/vendor/mpegts.js', (req, res) => res.sendFile(require.resolve('mpegts.js/dist/mpegts.js')));
 
+// Kutuda Medya Player'ın en üst seviyesi: "Dahili Hafıza" + takılı her SD kart / USB bellek.
+// Android SD kartı /storage/XXXX-XXXX altına bağlar; kart değişince adı da değişir, her seferinde yeniden bakılır.
+function boxMediaRoots() {
+  const roots = [];
+  const internal = process.env.BOX_INTERNAL_STORAGE || '/storage/emulated/0';
+  if (fs.existsSync(internal)) roots.push({ name: 'Dahili Hafıza', dir: internal });
+  let ext = [];
+  try { ext = fs.readdirSync('/storage').filter(n => /^[0-9A-F]{4}-[0-9A-F]{4}$/i.test(n)).sort(); } catch {}
+  ext.forEach((n, i) => {
+    const dir = path.join('/storage', n);
+    let readable = false;
+    try { fs.readdirSync(dir); readable = true; } catch {}
+    if (readable) roots.push({ name: ext.length > 1 ? `SD Kart ${i + 1}` : 'SD Kart', dir });
+  });
+  return roots;
+}
+
 function safeResolve(relPath) {
+  if (BOX && !process.env.MEDIA_ROOT) {
+    const parts = String(relPath || '').split('/').filter(Boolean);
+    const r = boxMediaRoots().find(x => x.name === parts[0]);
+    if (!r) throw new Error('Geçersiz yol');
+    const target = path.normalize(path.join(r.dir, parts.slice(1).join('/')));
+    if (target !== r.dir && !target.startsWith(r.dir + '/')) throw new Error('Geçersiz yol');
+    return target;
+  }
   const root = path.normalize(MEDIA_ROOT);
   const target = path.normalize(path.join(root, relPath || ''));
   if (!target.startsWith(root)) {
@@ -170,7 +213,7 @@ function remuxStream(source, req, res) {
   res.setHeader('Content-Type', 'video/mp4');
   res.setHeader('Accept-Ranges', 'none');
   res.status(200);
-  const ff = spawn('ffmpeg', [
+  const ff = spawn(FFMPEG_BIN, [
     '-loglevel', 'error',
     '-user_agent', 'VLC/3.0.18 LibVLC/3.0.18',
     '-reconnect', '1',
@@ -201,9 +244,36 @@ app.get('/api/config', (req, res) => {
   res.json({
     jellyfinUrl: process.env.JELLYFIN_URL || '',
     jellyfinProxy: JF_PROXY,
+    box: BOX,
+    ffmpeg: HAS_FFMPEG,
     xtreamEnabled: !!(XTREAM_SERVER && XTREAM_USERNAME && XTREAM_PASSWORD)
   });
 });
+
+// ---- Kutu ayarları (Tesla tarayıcısından: http://<kutu-ip>:8080/box) ----
+if (BOX) {
+  app.get('/box', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.sendFile(path.join(PUBLIC_DIR, 'box.html'));
+  });
+  app.get('/api/box/config', (req, res) => {
+    const cfg = readBoxConfig();
+    const out = {};
+    for (const k of BOX_CONFIG_KEYS) out[k] = cfg[k] != null ? String(cfg[k]) : '';
+    res.json({ config: out, roots: boxMediaRoots().map(r => r.name), ffmpeg: HAS_FFMPEG, node: process.version });
+  });
+  app.post('/api/box/config', (req, res) => {
+    const b = req.body || {};
+    const cfg = readBoxConfig();
+    for (const k of BOX_CONFIG_KEYS) if (typeof b[k] === 'string') cfg[k] = b[k].trim();
+    try {
+      fs.writeFileSync(BOX_CONFIG_FILE, JSON.stringify(cfg, null, 2));
+    } catch (e) { return res.status(500).json({ error: e.message }); }
+    // Jellyfin adresi açılışta okunuyor: uygulama sunucuyu kendiliğinden yeniden başlatır
+    res.json({ ok: true, restarting: true });
+    setTimeout(() => process.exit(0), 300);
+  });
+}
 
 // ---- State (kalıcı ayarlar) ----
 app.get('/api/state', async (req, res) => {
@@ -544,6 +614,14 @@ app.post('/api/state/resume-xtream', (req, res) => {
 app.get('/api/files', (req, res) => {
   try {
     const relPath = req.query.path || '';
+    if (BOX && !process.env.MEDIA_ROOT && !String(relPath).split('/').filter(Boolean).length) {
+      const roots = boxMediaRoots();
+      return res.json({
+        path: '',
+        items: roots.map(r => ({ name: r.name, type: 'folder', path: r.name })),
+        ...(roots.length ? {} : { error: 'Depolama izni yok: kutudaki Tesla Player uygulamasında "Dosya erişimi" iznini verin.' })
+      });
+    }
     const dirPath = safeResolve(relPath);
     const entries = fs.readdirSync(dirPath, { withFileTypes: true });
     const videoExt = ['.mp4', '.mkv', '.avi', '.mov', '.webm', '.m4v', '.ts'];
@@ -577,7 +655,7 @@ app.get('/stream', (req, res) => {
     const filePath = safeResolve(relPath);
     const ext = path.extname(filePath).slice(1).toLowerCase();
 
-    if (NEEDS_REMUX.has(ext)) {
+    if (NEEDS_REMUX.has(ext) && HAS_FFMPEG) {
       remuxStream(filePath, req, res);
       return;
     }
@@ -585,12 +663,24 @@ app.get('/stream', (req, res) => {
     const stat = fs.statSync(filePath);
     const fileSize = stat.size;
     const range = req.headers.range;
-    const contentType = mime.lookup(filePath) || 'application/octet-stream';
+    // ffmpeg yokken MKV doğrudan verilir: Chromium (Tesla tarayıcısı) H.264/VP9 + AAC/Opus içeren
+    // MKV'yi "video/webm" olarak açabiliyor (Matroska ile WebM aynı kap).
+    const contentType = ext === 'mkv' ? 'video/webm' : (mime.lookup(filePath) || 'application/octet-stream');
 
-    if (range) {
-      const parts = range.replace(/bytes=/, '').split('-');
-      const start = parseInt(parts[0], 10);
-      const end = parts[1] ? parseInt(parts[1], 10) : fileSize - 1;
+    if (range && /^bytes=\d*-\d*$/.test(range.trim()) && range.trim() !== 'bytes=-') {
+      const parts = range.trim().replace(/bytes=/, '').split('-');
+      let start, end;
+      if (parts[0] === '') { // "bytes=-500": son 500 bayt
+        start = Math.max(0, fileSize - parseInt(parts[1], 10));
+        end = fileSize - 1;
+      } else {
+        start = parseInt(parts[0], 10);
+        end = parts[1] ? Math.min(parseInt(parts[1], 10), fileSize - 1) : fileSize - 1;
+      }
+      if (start >= fileSize || start > end) {
+        res.writeHead(416, { 'Content-Range': `bytes */${fileSize}` });
+        return res.end();
+      }
       const chunkSize = (end - start) + 1;
       const stream = fs.createReadStream(filePath, { start, end });
       res.writeHead(206, {
@@ -1003,7 +1093,7 @@ const sessions = new Map();
 let readrateOk = false;
 let readrateCatchupOk = false;
 (function testReadrate() {
-  const t = spawn('ffmpeg', ['-hide_banner', '-h', 'full']);
+  const t = spawn(FFMPEG_BIN, ['-hide_banner', '-h', 'full']);
   let out = '';
   t.stdout.on('data', d => { out += d; });
   t.on('exit', () => {
@@ -1016,7 +1106,7 @@ let readrateCatchupOk = false;
 // Yeni ffmpeg sürümleri uzantısı olmayan parça adreslerini reddediyor (extension_picky)
 let hlsPickyOpt = false;
 (function testHlsOpts() {
-  const t = spawn('ffmpeg', ['-hide_banner', '-h', 'demuxer=hls']);
+  const t = spawn(FFMPEG_BIN, ['-hide_banner', '-h', 'demuxer=hls']);
   let out = '';
   t.stdout.on('data', d => { out += d; });
   t.on('exit', () => { hlsPickyOpt = out.includes('extension_picky'); });
@@ -1030,7 +1120,7 @@ let vaapiOk = false;
     console.log('Transcode: yazılım (libx264) kullanılacak');
     return;
   }
-  const t = spawn('ffmpeg', ['-loglevel', 'error', '-init_hw_device', `vaapi=va:${VAAPI_DEVICE}`,
+  const t = spawn(FFMPEG_BIN, ['-loglevel', 'error', '-init_hw_device', `vaapi=va:${VAAPI_DEVICE}`,
     '-filter_hw_device', 'va', '-f', 'lavfi', '-i', 'testsrc=size=640x360:rate=25', '-t', '1',
     '-vf', 'format=nv12,hwupload', '-c:v', 'h264_vaapi', '-f', 'null', '-']);
   t.on('exit', code => {
@@ -1063,7 +1153,7 @@ function probe(input, isRemote, ua) {
     if (isRemote) args.push('-user_agent', ua || uaFor(input), '-rw_timeout', '10000000');
     args.push('-analyzeduration', '3000000', '-probesize', '3000000',
       '-show_entries', 'stream=codec_type,codec_name,height', '-of', 'json', '-i', input);
-    const p = spawn('ffprobe', args);
+    const p = spawn(FFPROBE_BIN, args);
     let out = '';
     p.stdout.on('data', d => { out += d; });
     const timer = setTimeout(() => { try { p.kill('SIGKILL'); } catch {} }, 12000);
@@ -1184,7 +1274,7 @@ function redact(line) {
 }
 
 async function runFfmpeg(session, opts) {
-  const ff = spawn('ffmpeg', buildArgs(opts));
+  const ff = spawn(FFMPEG_BIN, buildArgs(opts));
   const tag = `ffmpeg [${session.id.slice(0, 8)}${opts.hw ? ' vaapi' : ''}]`;
   const started = Date.now();
   session.proc = ff;
@@ -1690,7 +1780,7 @@ app.get('/api/media/info', async (req, res) => {
     '-show_entries', 'format=duration,format_name:stream=index,codec_type,codec_name,height,channels:stream_tags=language,title',
     '-of', 'json', '-i', input);
   return new Promise(resolve => {
-    const p = spawn('ffprobe', args);
+    const p = spawn(FFPROBE_BIN, args);
     let o = '';
     p.stdout.on('data', d => { o += d; });
     const timer = setTimeout(() => { try { p.kill('SIGKILL'); } catch {} }, 20000);
@@ -1894,7 +1984,7 @@ app.use((req, res, next) => {
 });
 
 const server = app.listen(PORT, () => {
-  console.log(`Tesla Player ${PORT} portunda çalışıyor, medya kökü: ${MEDIA_ROOT}`);
+  console.log(`Tesla Player ${PORT} portunda çalışıyor, medya kökü: ${BOX && !process.env.MEDIA_ROOT ? boxMediaRoots().map(r => r.dir).join(', ') || '(depolama izni yok)' : MEDIA_ROOT}`);
   if (JF_PROXY) console.log(`Jellyfin bu adres üzerinden açılıyor (kaynak: ${JF_UPSTREAM})`);
 });
 // Jellyfin canlı bağlantısı (websocket) aktarımı

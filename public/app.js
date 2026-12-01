@@ -1709,7 +1709,8 @@ async function playMovie(url, label, opts = {}) {
     return movieSession(at);
   }
   if (opts.hlsFirst && typeof Hls !== 'undefined' && Hls.isSupported() && !movie.local) return movieHlsProxy(at);
-  if (opts.server || SERVER_EXT.test(movieExt(url))) await movieSession(at);
+  // Kutuda ffmpeg yoksa sunucu akışı (dönüştürme) yapılamaz: dosya/adres doğrudan oynatılır
+  if (serverHasFfmpeg && (opts.server || SERVER_EXT.test(movieExt(url)))) await movieSession(at);
   else movieDirect(at);
 }
 
@@ -2723,10 +2724,40 @@ function setupJellyfin(cfg) {
   else if (cfg.jellyfinUrl) frame.src = cfg.jellyfinUrl;
 }
 
+// Kutu modu (AI box / telefon): YouTube sekmesi yok (yt-dlp yok), kutu ayarlarına düğme,
+// Jellyfin adresi girilmemişse sekme kutu ayarlarına yönlendirir
+let serverHasFfmpeg = true;
+function setupBoxMode(cfg) {
+  serverHasFfmpeg = cfg.ffmpeg !== false;
+  const yt = document.querySelector('.tab-btn[data-tab="youtube"]');
+  if (yt) yt.style.display = 'none';
+  const bar = document.querySelector('.tab-bar');
+  if (bar && !document.getElementById('box-settings-btn')) {
+    const b = document.createElement('button');
+    b.id = 'box-settings-btn';
+    b.className = 'tab-btn';
+    b.style.flex = '0 0 auto';
+    b.title = 'Kutu ayarları';
+    b.textContent = '⚙';
+    b.addEventListener('click', () => { location.href = '/box'; });
+    bar.appendChild(b);
+  }
+  if (!cfg.jellyfinProxy && !cfg.jellyfinUrl) {
+    const jf = document.getElementById('jellyfin');
+    if (jf) {
+      const note = document.createElement('div');
+      note.style.cssText = 'padding:40px;font-size:20px;line-height:1.5;text-align:center';
+      note.innerHTML = 'Jellyfin adresi tanımlı değil.<br><a href="/box" style="color:#4da3ff">Kutu ayarlarından</a> girin.';
+      jf.prepend(note);
+    }
+  }
+}
+
 async function init() {
   // Ayarları paralel çek
   const [cfg] = await Promise.all([fetch('/api/config').then(r => r.json()), fetchState()]);
   setupJellyfin(cfg);
+  if (cfg.box) setupBoxMode(cfg);
   xtreamEnabled = cfg.xtreamEnabled;
   renderM3uPicker();
   renderXtreamAccounts();

@@ -1,0 +1,85 @@
+# Tesla Player Box (Ottocast P3 Pro / Android AI box / Android telefon)
+
+Tesla Player sunucusu (`server.js` + arayüz) **kutunun içinde** çalışır. Tesla, kutunun Wi‑Fi
+hotspot'una bağlanır; Tesla tarayıcısında kutunun adresi açılınca Tesla Player arayüzü gelir.
+
+- **İnternet varsa (kutudaki SIM):** IPTV/M3U, Xtream, Jellyfin
+- **İnternet yoksa:** Media Player → kutunun dahili hafızası ve SD karttaki filmler/müzikler
+- Kutu açılır açılmaz her şey kendiliğinden başlar (ekran gerekmez): sunucu, hotspot, bekçi
+
+## Nasıl çalışır
+
+| Parça | Görevi |
+|---|---|
+| `MainActivity` | Kurulum/durum ekranı. **Ana ekran (launcher)** olarak ayarlanır → kutu açılınca ilk o çalışır |
+| `BootReceiver` | Kutu açılınca / uygulama güncellenince bekçiyi başlatır (ana ekran olmasa bile) |
+| `KeeperService` | Ön planda sürekli çalışır: sunucuyu ayakta tutar (cevap vermezse yeniden başlatır), hotspot kapalıysa 30 sn'de bir açar, cihazın uyumasını engeller, 6 saatte bir güncelleme arar |
+| `NodeService` | Ayrı süreçte (`:node`) Node.js (nodejs-mobile) ile `server.js`'i çalıştırır, port **8080** |
+| `Hotspot` | Wi‑Fi hotspot'u uygulamanın kendisi açar ("Sistem ayarlarını değiştirme" izniyle) |
+| `/box` sayfası | Tesla tarayıcısından kutu ayarları (Jellyfin adresi) |
+
+Player ayarları (M3U listeleri, Xtream hesapları, favoriler, kaldığın yer) kutuda saklanır ve
+güncellemelerde silinmez.
+
+## Derleme (GitHub Actions)
+
+`main` dalına push edince `.github/workflows/android-box.yml` çalışır:
+nodejs-mobile'ı indirir, sunucuyu paketler (`box/prepare.sh`), APK'yı derler ve
+**Releases**'a `box-vNN` olarak yükler (`TeslaPlayerBox.apk`).
+İmza için TV uygulamasıyla aynı GitHub Secrets kullanılır (`TV_KEYSTORE_B64`, `TV_KEYSTORE_PASSWORD`,
+`TV_KEY_ALIAS`, `TV_KEY_PASSWORD`). `server.js` veya `public/` değişince kutu APK'sı da yeniden derlenir.
+
+## İlk kurulum (evde, kutu monitöre bağlı)
+
+1. Kutuyu monitöre bağla, SIM takılı olsun. Mobil veri açık olsun (yurt dışında **dolaşım/roaming**
+   da açık olmalı).
+2. `TeslaPlayerBox.apk`'yı Releases'tan indirip kur (kutunun tarayıcısıyla ya da USB bellekle).
+   "Bilinmeyen kaynaklar" izni sorulursa ver.
+3. **Tesla Player Box**'ı aç. Kurulum ekranındaki kırmızı (✗) adımların hepsini yeşile (✓) çevir:
+   1. Dosya erişimi (dahili hafıza + SD kart)
+   2. Sistem ayarlarını değiştirme (hotspot için)
+   3. Pil optimizasyonunu kapat
+   4. Bildirim izni
+   5. **Ana ekran olarak ayarla** → "Tesla Player Box" + "Her zaman"
+4. **Hotspot adı ve şifresi** düğmesi → Android'in hotspot ayarlarında:
+   - Ad ve şifreyi belirle (Tesla bunu hatırlayacak)
+   - Varsa **"Hotspot'u otomatik kapat" seçeneğini KAPAT**
+   - Bant: 5 GHz destekleniyorsa 5 GHz (film için daha hızlı)
+5. **Hotspot'u şimdi aç (test)** → durum satırında "Hotspot: açık ✓" görünmeli.
+   - Görünmezse: Android bu kutuda uygulamanın hotspot açmasına izin vermiyor demektir.
+     O zaman hotspot'u Android ayarlarından elle aç; açık kaldığı sürece her şey çalışır.
+     (Bu durumu bana bildir, başka yol deneriz.)
+6. Ekranda yazan **"Tesla tarayıcısına yazılacak adres"i** not al (ör. `http://192.168.43.1:8080`).
+7. Kutuyu **yeniden başlat** ve hiçbir şeye dokunmadan bekle: Tesla Player Box ana ekranda açılmalı,
+   hotspot açılmalı, adres **aynı** kalmalı. (Adres her açılışta değişiyorsa bana bildir.)
+8. Kutudaki gereksiz uygulamaları kaldırabilirsin (**Uygulamalar** düğmesi). Fabrika ayarlarına
+   döndürme/sistem yazılımı yükleme yapma: hotspot ve SIM onun içinde.
+
+## Tesla'da
+
+1. Kutuyu Tesla'nın bir USB girişine tak (kutu Tesla'dan yalnızca güç alır; torpidodaki USB‑A
+   dashcam SSD'sine kalabilir, orta konsoldaki USB‑C yeterli).
+2. Tesla → Wi‑Fi → kutunun hotspot'u → şifre. "Sürüş sırasında bağlı kal" kutucuğunu işaretle.
+3. Tesla tarayıcısında adresi aç ve **yer imlerine ekle**.
+4. Jellyfin için: Player'daki **⚙** düğmesi (ya da `…:8080/box`) → Jellyfin adresi → Kaydet.
+
+## Bilinen sınırlar (ilk sürüm)
+
+- **ffmpeg yok:** filmler doğrudan oynatılır. MKV içinde H.264/VP9 + AAC/Opus olanlar oynar; sesi
+  **AC3/DTS** olanlarda ses gelmeyebilir, **HEVC/H.265** olanlarda görüntü gelmeyebilir. ffmpeg
+  sonraki adımda eklenecek (APK'ya `libffmpeg.so` olarak konunca sunucu kendiliğinden kullanır).
+- **YouTube sekmesi** kutuda yok (yt-dlp/python gerekir).
+- **Güncelleme:** kutu yeni sürümü kendisi bulur. Android 12+'da, uygulama kendini bir kez
+  güncelledikten sonraki güncellemeler sessizce kurulur; ilk güncelleme (veya sessiz kurulum
+  olmazsa) kutu monitöre bağlıyken kurulum ekranından **Güncellemeleri denetle** ile yapılır.
+- Kutu Tesla uyuyunca (USB gücü kesilince) kapanır; araca binince yeniden açılması ~30–60 sn sürer.
+
+## Sorun giderme (kutu monitöre bağlıyken / adb ile)
+
+```bash
+adb logcat -s TeslaPlayerBox TeslaPlayerNode
+```
+`TeslaPlayerNode` satırları sunucunun (Node) çıktısıdır.
+
+Elle derleme (Mac, Android Studio kurulu): `bash box/prepare.sh` → `export TP_ABIS=…` (betik yazar)
+→ `cd box/android && gradle assembleDebug`.

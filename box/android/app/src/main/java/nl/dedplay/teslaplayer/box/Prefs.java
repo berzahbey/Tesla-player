@@ -1,0 +1,48 @@
+package nl.dedplay.teslaplayer.box;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+/** Küçük kalıcı ayarlar (cihazın kendi tarafı; Player ayarları Node tarafında saklanır). */
+final class Prefs {
+    private Prefs() {}
+
+    static SharedPreferences get(Context c) {
+        return c.getSharedPreferences("box", Context.MODE_PRIVATE);
+    }
+
+    /** Hotspot kapanınca uygulama kendisi yeniden açsın mı (varsayılan: evet) */
+    static boolean autoHotspot(Context c) {
+        return get(c).getBoolean("autoHotspot", true);
+    }
+
+    static void setAutoHotspot(Context c, boolean v) {
+        get(c).edit().putBoolean("autoHotspot", v).apply();
+    }
+
+    /** Son hotspot denemesinin sonucu (kurulum ekranında gösterilir) */
+    static String lastHotspotResult(Context c) {
+        return get(c).getString("hotspotResult", "");
+    }
+
+    static void setLastHotspotResult(Context c, String v) {
+        get(c).edit().putString("hotspotResult", v).apply();
+    }
+
+    /** GitHub'da bulunan, henüz kurulmamış daha yeni sürüm (0 = yok) */
+    static int pendingUpdate(Context c) {
+        return get(c).getInt("pendingUpdate", 0);
+    }
+
+    static void setPendingUpdate(Context c, int code) {
+        get(c).edit().putInt("pendingUpdate", code).apply();
+    }
+
+    static long lastUpdateCheck(Context c) {
+        return get(c).getLong("lastUpdateCheck", 0);
+    }
+
+    static void setLastUpdateCheck(Context c, long t) {
+        get(c).edit().putLong("lastUpdateCheck", t).apply();
+    }
+}
