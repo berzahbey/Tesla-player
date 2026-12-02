@@ -1524,15 +1524,20 @@ function fxEditSource(src) {
     const render = () => {
       body.innerHTML = '';
       if (!src) {
-        f.type = fxField(body, 'Tür', { select: [['zima', '🗄 ZimaOS sunucusu (kullanıcı adı + şifre)'], ['smb', '🌐 Ağ paylaşımı (SMB / Samba, evde)'], ['gdrive', '☁ Google Drive'], ['tp', '🖥 Başka bir Tesla Player']], value: type });
+        f.type = fxField(body, 'Tür', { select: [['zima', '🗄 ZimaOS sunucusu (kullanıcı adı + şifre)'], ['jf', '🎬 Jellyfin (filmler, diziler, müzik)'], ['smb', '🌐 Ağ paylaşımı (SMB / Samba, evde)'], ['gdrive', '☁ Google Drive'], ['tp', '🖥 Başka bir Tesla Player']], value: type });
         f.type.addEventListener('change', () => { type = f.type.value; render(); });
       }
-      f.name = fxField(body, 'Ad', { value: src ? src.name : '', placeholder: type === 'zima' ? 'dedplay' : type === 'tp' ? 'Tesla Player' : type === 'smb' ? 'Evdeki NAS' : 'Google Drive' });
+      f.name = fxField(body, 'Ad', { value: src ? src.name : '', placeholder: type === 'zima' ? 'dedplay' : type === 'jf' ? 'Jellyfin' : type === 'tp' ? 'Tesla Player' : type === 'smb' ? 'Evdeki NAS' : 'Google Drive' });
       if (type === 'zima') {
         f.zurl = fxField(body, 'ZimaOS adresi', { value: src ? src.url : 'https://z.dedplay.nl', placeholder: 'https://z.dedplay.nl' });
         f.zuser = fxField(body, 'Kullanıcı adı', { value: src ? src.username : '', placeholder: 'ZimaOS kullanıcı adın' });
         f.zpass = fxField(body, 'Şifre', { type: 'password', value: '', placeholder: src && src.hasPassword ? '(kayıtlı – değiştirmek için yazın)' : '',
           hint: 'ZimaOS paneline girdiğin hesap. Sunucudaki bütün diskler ve klasörler görünür; internet varken (arabada da) gezip kutuya kopyalayabilirsin. Şifre yalnızca kutuda saklanır.' });
+      } else if (type === 'jf') {
+        f.jurl = fxField(body, 'Jellyfin adresi', { value: src ? src.url : (fxJellyfinUrl || ''), placeholder: 'https://jellyfin.dedplay.nl' });
+        f.juser = fxField(body, 'Kullanıcı adı', { value: src ? src.username : '', placeholder: 'Jellyfin kullanıcı adın' });
+        f.jpass = fxField(body, 'Şifre', { type: 'password', value: '', placeholder: src && src.hasPassword ? '(kayıtlı – değiştirmek için yazın)' : '',
+          hint: 'Kütüphanelerin (Filmler, Diziler, Müzik) klasör gibi görünür; filmi, bölümü ya da albümü kutuya kopyalayabilirsin. Jellyfin\'de kullanıcının "İçerik indirmeye izin ver" ayarı açık olmalı. Şifre yalnızca kutuda saklanır.' });
       } else if (type === 'tp') {
         f.url = fxField(body, 'Tesla Player adresi', { value: src ? src.url : 'https://tesla.dedplay.nl', placeholder: 'https://tesla.dedplay.nl',
           hint: 'O sunucudaki Tesla Player\'ın Media Player klasörü görünür. İnternet üzerinden arabada da çalışır. Kopyalayabilmek için o sunucudaki Tesla Player da güncel olmalı.' });
@@ -1571,6 +1576,7 @@ function fxEditSource(src) {
     { label: 'Kaydet', primary: true, onClick: async (close, btn) => {
       const b = { id: src ? src.id : undefined, type, name: f.name.value };
       if (type === 'zima') Object.assign(b, { url: f.zurl.value, username: f.zuser.value, password: f.zpass.value });
+      if (type === 'jf') Object.assign(b, { url: f.jurl.value, username: f.juser.value, password: f.jpass.value });
       if (type === 'tp') { b.url = f.url.value; b.cfClientId = f.cfId.value; b.cfClientSecret = f.cfSecret.value; }
       if (type === 'smb') Object.assign(b, { host: f.host.value, share: f.share.value, username: f.username.value, password: f.password.value, domain: f.domain.value });
       if (type === 'gdrive') { if (f.key.value.trim()) b.key = f.key.value.trim(); b.folders = f.folders.value.split('\n').map(x => x.trim()).filter(Boolean); }
@@ -3065,7 +3071,9 @@ function fitJellyfinForTv() {
   frame.style.maxWidth = 'none';
 }
 window.addEventListener('resize', fitJellyfinForTv);
+let fxJellyfinUrl = '';
 function setupJellyfin(cfg) {
+  if (cfg.jellyfinUrl && /^https?:/i.test(cfg.jellyfinUrl)) fxJellyfinUrl = cfg.jellyfinUrl;
   const frame = document.getElementById('jellyfin-frame');
   fitJellyfinForTv();
   if (cfg.jellyfinProxy) frame.src = '/web/index.html';

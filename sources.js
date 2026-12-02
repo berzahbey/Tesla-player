@@ -57,6 +57,7 @@ module.exports = function setupSources(app, ctx) {
     if (s.type === 'tp') { o.url = s.url; o.cfClientId = s.cfClientId || ''; o.hasCfSecret = !!s.cfClientSecret; }
     if (s.type === 'smb') { o.host = s.host; o.share = s.share; o.username = s.username || ''; o.domain = s.domain || ''; o.hasPassword = !!s.password; }
     if (s.type === 'zima') { o.url = s.url; o.username = s.username || ''; o.hasPassword = !!s.password; }
+    if (s.type === 'jf') { o.url = s.url; o.username = s.username || ''; o.hasPassword = !!s.password; }
     if (s.type === 'gdrive') { o.clientEmail = (s.key && s.key.client_email) || ''; o.folders = s.folders || []; }
     return o;
   }
@@ -377,6 +378,99 @@ module.exports = function setupSources(app, ctx) {
     }
   }
 
+  // ---------- Jellyfin (kullanıcı adı + şifre; kütüphaneler klasör gibi gezilir) ----------
+  // Yollar adlarla: her listelemede ad -> öğe kimliği eşlemesi önbelleğe alınır; önbellekte yoksa
+  // kökten yeniden gezilir. İndirme: /Items/{id}/Download (kullanıcıda "İçerik indirme" izni gerekir).
+  const jfAuth = new Map();      // id -> { token, userId, at }
+  const jfCache = new Map();     // id|parentId -> { at, items:[{name, id, isDir, size}] }
+  function jfBase(src) { return String(src.url || '').replace(/\/+$/, ''); }
+  function jfHeader(token) {
+    return 'MediaBrowser Client="Tesla Player Box", Device="Tesla Player Box", DeviceId="teslaplayerbox", Version="1.0"' +
+      (token ? ', Token="' + token + '"' : '');
+  }
+  async function jfLogin(src, force) {
+    const a = jfAuth.get(src.id);
+    if (a && !force) return a;
+    const r = await fetch(jfBase(src) + '/Users/AuthenticateByName', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: jfHeader(), 'X-Emby-Authorization': jfHeader() },
+      body: JSON.stringify({ Username: src.username || '', Pw: src.password || '' })
+    });
+    const ct = r.headers.get('content-type') || '';
+    if (r.status === 401) throw new Error('Jellyfin girişi olmadı: kullanıcı adı veya şifre yanlış');
+    if (!ct.includes('json')) throw new Error(`Jellyfin cevap vermedi (${r.status}). Adres doğru mu (ör. https://jellyfin.dedplay.nl)?`);
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.AccessToken || !j.User) throw new Error('Jellyfin girişi olmadı (' + r.status + ')');
+    const out = { token: j.AccessToken, userId: j.User.Id, canDownload: !(j.User.Policy && j.User.Policy.EnableContentDownloading === false), at: Date.now() };
+    jfAuth.set(src.id, out);
+    return out;
+  }
+  async function jfReq(src, pathQs, extra) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const a = await jfLogin(src, attempt > 0);
+      const u = jfBase(src) + pathQs.replace('{uid}', encodeURIComponent(a.userId));
+      const r = await fetch(u, { headers: { Authorization: jfHeader(a.token), 'X-Emby-Token': a.token, ...(extra || {}) } });
+      if (r.status === 401 && attempt === 0) { try { await r.body.cancel(); } catch {} continue; }
+      return { r, a };
+    }
+  }
+  async function jfChildren(src, parentId) {
+    const key = src.id + '|' + (parentId || '');
+    const c = jfCache.get(key);
+    if (c && c.at > Date.now() - 5 * 60 * 1000) return c.items;
+    const q = parentId
+      ? '/Users/{uid}/Items?ParentId=' + encodeURIComponent(parentId) + '&SortBy=SortName&SortOrder=Ascending&Fields=Path,MediaSources&EnableImages=false&EnableUserData=false'
+      : '/Users/{uid}/Views';
+    const { r } = await jfReq(src, q);
+    const j = await r.json().catch(() => null);
+    if (!r.ok || !j) throw new Error('Jellyfin: ' + r.status);
+    const used = new Map();
+    const items = (j.Items || []).filter(x => x && x.Id).map(x => {
+      const isDir = !parentId || !!x.IsFolder;
+      let name = String(x.Name || x.Id);
+      let size;
+      if (!isDir) {
+        const ms = Array.isArray(x.MediaSources) && x.MediaSources[0];
+        const fromPath = x.Path ? String(x.Path).split(/[\\/]/).pop() : '';
+        if (fromPath && path.extname(fromPath)) name = fromPath;
+        else if (x.Container || (ms && ms.Container)) name += '.' + String(x.Container || ms.Container).split(',')[0];
+        size = (ms && Number(ms.Size)) || undefined;
+      }
+      name = safeName(name);
+      // Aynı adlı iki öğe: ikincisine (2) ekle
+      const n = used.get(name) || 0;
+      used.set(name, n + 1);
+      if (n) { const ext = isDir ? '' : path.extname(name); name = name.slice(0, name.length - ext.length) + ` (${n + 1})` + ext; }
+      return { name, id: x.Id, isDir, size };
+    });
+    jfCache.set(key, { at: Date.now(), items });
+    return items;
+  }
+  async function jfResolve(src, rel) {
+    let parent = '', item = null;
+    for (const seg of rel) {
+      let kids = await jfChildren(src, parent);
+      item = kids.find(k => k.name === seg);
+      if (!item) { jfCache.delete(src.id + '|' + parent); kids = await jfChildren(src, parent); item = kids.find(k => k.name === seg); }
+      if (!item) throw new Error('Jellyfin: bulunamadı: ' + seg);
+      parent = item.id;
+    }
+    return item;
+  }
+  async function jfList(src, rel) {
+    const parentId = rel.length ? (await jfResolve(src, rel)).id : '';
+    const kids = await jfChildren(src, parentId);
+    return kids.map(k => ({ name: k.name, type: k.isDir ? 'folder' : fileType(k.name, false), rel: rel.concat(k.name), size: k.size }));
+  }
+  async function jfFetchFile(src, rel, range) {
+    const it = await jfResolve(src, rel);
+    if (it.isDir) throw new Error('Jellyfin: klasör indirilemez');
+    const { r } = await jfReq(src, '/Items/' + encodeURIComponent(it.id) + '/Download', range ? { Range: range } : {});
+    if (r.status === 403) { try { await r.body.cancel(); } catch {} throw new Error('Jellyfin indirmeye izin vermiyor: Yönetim Paneli → Kullanıcılar → kullanıcın → "İçerik indirmeye izin ver" işaretleyin'); }
+    if (!r.ok && r.status !== 206) { try { await r.body.cancel(); } catch {} throw new Error('Jellyfin indirme: ' + r.status); }
+    return r;
+  }
+
   // ---------- Ortak: listeleme ve okuma ----------
   async function listRemote(p) {
     const { src, rel } = splitRemote(p);
@@ -385,6 +479,7 @@ module.exports = function setupSources(app, ctx) {
     else if (src.type === 'smb') items = await smbList(src, rel);
     else if (src.type === 'gdrive') items = await gdList(src, rel);
     else if (src.type === 'zima') items = await zimaList(src, rel);
+    else if (src.type === 'jf') items = await jfList(src, rel);
     else throw new Error('Bilinmeyen kaynak');
     return sortItems(items.map(i => ({ name: i.name, type: i.type, path: '@' + src.id + '/' + i.rel.join('/'), size: i.size, remote: true })));
   }
@@ -424,8 +519,8 @@ module.exports = function setupSources(app, ctx) {
       res.on('close', () => stream.destroy());
       return;
     }
-    if (src.type === 'zima') {
-      const up = await zimaFetchFile(src, rel, req.headers.range);
+    if (src.type === 'zima' || src.type === 'jf') {
+      const up = src.type === 'jf' ? await jfFetchFile(src, rel, req.headers.range) : await zimaFetchFile(src, rel, req.headers.range);
       const h = { 'Content-Type': ctype, 'Accept-Ranges': up.headers.get('accept-ranges') || 'bytes' };
       for (const k of ['content-length', 'content-range']) { const v = up.headers.get(k); if (v) h[k] = v; }
       res.writeHead(up.status, h);
@@ -462,8 +557,8 @@ module.exports = function setupSources(app, ctx) {
       const size = await smbSize(src, rel);
       return { stream: await smbOpen(src, rel), size };
     }
-    if (src.type === 'zima') {
-      const up = await zimaFetchFile(src, rel, null);
+    if (src.type === 'zima' || src.type === 'jf') {
+      const up = src.type === 'jf' ? await jfFetchFile(src, rel, null) : await zimaFetchFile(src, rel, null);
       return { stream: Readable.fromWeb(up.body), size: Number(up.headers.get('content-length')) || null };
     }
     if (src.type === 'gdrive') {
@@ -571,11 +666,11 @@ module.exports = function setupSources(app, ctx) {
   app.post('/api/sources/save', async (req, res) => {
     const b = req.body || {};
     const type = b.type;
-    if (!['tp', 'smb', 'gdrive', 'zima'].includes(type)) return res.status(400).json({ error: 'Kaynak türü?' });
+    if (!['tp', 'smb', 'gdrive', 'zima', 'jf'].includes(type)) return res.status(400).json({ error: 'Kaynak türü?' });
     let s = b.id ? sources.find(x => x.id === b.id) : null;
     const isNew = !s;
-    if (!s) s = { id: newId(type === 'tp' ? 's' : type === 'smb' ? 'n' : type === 'zima' ? 'z' : 'g'), type };
-    s.name = String(b.name || '').trim() || (type === 'tp' ? 'Tesla Player' : type === 'smb' ? 'Ağ paylaşımı' : type === 'zima' ? 'dedplay' : 'Google Drive');
+    if (!s) s = { id: newId(type === 'tp' ? 's' : type === 'smb' ? 'n' : type === 'zima' ? 'z' : type === 'jf' ? 'j' : 'g'), type };
+    s.name = String(b.name || '').trim() || (type === 'tp' ? 'Tesla Player' : type === 'smb' ? 'Ağ paylaşımı' : type === 'zima' ? 'dedplay' : type === 'jf' ? 'Jellyfin' : 'Google Drive');
     if (type === 'tp') {
       let u = String(b.url || '').trim().replace(/\/+$/, '');
       if (u && !/^https?:\/\//i.test(u)) u = 'https://' + u;
@@ -583,6 +678,16 @@ module.exports = function setupSources(app, ctx) {
       s.url = u;
       s.cfClientId = String(b.cfClientId || '').trim();
       if (typeof b.cfClientSecret === 'string' && (b.cfClientSecret.trim() !== '' || isNew || !s.cfClientId)) s.cfClientSecret = b.cfClientSecret.trim();
+    } else if (type === 'jf') {
+      let u = String(b.url || '').trim().replace(/\/web\/.*$/, '').replace(/\/#.*$/, '').replace(/\/+$/, '');
+      if (u && !/^https?:\/\//i.test(u)) u = 'https://' + u;
+      if (!u) return res.status(400).json({ error: 'Jellyfin adresi gerekli' });
+      s.url = u;
+      s.username = String(b.username || '').trim();
+      if (typeof b.password === 'string' && (b.password !== '' || isNew)) s.password = b.password;
+      if (!s.username) return res.status(400).json({ error: 'Kullanıcı adı gerekli' });
+      jfAuth.delete(s.id);
+      for (const k of [...jfCache.keys()]) if (k.startsWith(s.id + '|')) jfCache.delete(k);
     } else if (type === 'zima') {
       let u = String(b.url || '').trim().replace(/\/+$/, '').replace(/\/#.*$/, '');
       if (u && !/^https?:\/\//i.test(u)) u = 'https://' + u;
@@ -617,19 +722,23 @@ module.exports = function setupSources(app, ctx) {
     // Deneme: listelenebiliyor mu (olmazsa yine kaydedilir, uyarı gösterilir)
     let test = null;
     try { await listRemote('@' + s.id + '/'); } catch (e) { test = e.message; }
+    if (!test && s.type === 'jf') {
+      const au = jfAuth.get(s.id);
+      if (au && !au.canDownload) test = 'Giriş tamam, ama bu Jellyfin kullanıcısının indirme izni kapalı: Yönetim Paneli → Kullanıcılar → kullanıcın → "İçerik indirmeye izin ver"';
+    }
     res.json({ ok: true, source: publicSource(s), warning: test });
   });
   app.post('/api/sources/delete', (req, res) => {
     const id = (req.body || {}).id;
     sources = sources.filter(s => s.id !== id);
-    smbClients.delete(id); gdTokens.delete(id); zimaTokens.delete(id); zimaStorages.delete(id);
+    smbClients.delete(id); gdTokens.delete(id); zimaTokens.delete(id); zimaStorages.delete(id); jfAuth.delete(id);
     saveSources();
     res.json({ ok: true });
   });
 
   // Media Player kökünde kaynaklar
   ctx.rootSources = () => sources.map(s => ({
-    name: (s.type === 'zima' ? '🗄 ' : s.type === 'tp' ? '🖥 ' : s.type === 'smb' ? '🌐 ' : '☁ ') + s.name, type: 'folder', path: '@' + s.id, source: s.type
+    name: (s.type === 'jf' ? '🎬 ' : s.type === 'zima' ? '🗄 ' : s.type === 'tp' ? '🖥 ' : s.type === 'smb' ? '🌐 ' : '☁ ') + s.name, type: 'folder', path: '@' + s.id, source: s.type
   }));
   ctx.isRemote = isRemote;
   ctx.listRemote = listRemote;
