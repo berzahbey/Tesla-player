@@ -49,6 +49,40 @@ final class Util {
         f.delete();
     }
 
+    /** Takılı SD kart / USB bellekler: { yol, açıklama }. Android'in kendi listesinden (adı ne olursa olsun). */
+    static List<String[]> removableVolumes(android.content.Context c) {
+        List<String[]> out = new ArrayList<>();
+        try {
+            android.os.storage.StorageManager sm = (android.os.storage.StorageManager) c.getSystemService(android.content.Context.STORAGE_SERVICE);
+            for (android.os.storage.StorageVolume v : sm.getStorageVolumes()) {
+                if (v.isPrimary() || !android.os.Environment.MEDIA_MOUNTED.equals(v.getState())) continue;
+                File dir = null;
+                if (android.os.Build.VERSION.SDK_INT >= 30) dir = v.getDirectory();
+                if (dir == null) {
+                    try { dir = new File((String) v.getClass().getMethod("getPath").invoke(v)); } catch (Throwable ignored) { }
+                }
+                if (dir == null && v.getUuid() != null) dir = new File("/storage/" + v.getUuid());
+                if (dir == null) continue;
+                String d = "";
+                try { d = v.getDescription(c); } catch (Throwable ignored) { }
+                out.add(new String[]{dir.getAbsolutePath(), d == null ? "" : d});
+            }
+        } catch (Throwable ignored) { }
+        // Yedek: uygulamanın dış klasörlerinden (…/Android/data/… öncesi kök)
+        if (out.isEmpty()) {
+            try {
+                File[] dirs = c.getExternalFilesDirs(null);
+                for (int i = 1; i < dirs.length; i++) {
+                    if (dirs[i] == null) continue;
+                    String p = dirs[i].getAbsolutePath();
+                    int k = p.indexOf("/Android/");
+                    if (k > 0) out.add(new String[]{p.substring(0, k), ""});
+                }
+            } catch (Throwable ignored) { }
+        }
+        return out;
+    }
+
     /** Bu cihazın IPv4 adresleri: "arayüz  adres" (hotspot genelde ap0 / wlan1 / swlan0 olur) */
     static List<String[]> ipv4Addresses() {
         List<String[]> out = new ArrayList<>();

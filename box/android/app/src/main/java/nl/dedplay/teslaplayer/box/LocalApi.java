@@ -116,6 +116,11 @@ final class LocalApi {
     private static JSONObject route(Context c, String method, Uri uri, JSONObject req) throws Exception {
         String p = uri.getPath() == null ? "/" : uri.getPath();
         if (p.equals("/status")) return Status.build(c);
+        if (p.equals("/volumes")) {
+            org.json.JSONArray arr = new org.json.JSONArray();
+            for (String[] v : Util.removableVolumes(c)) arr.put(new JSONObject().put("path", v[0]).put("description", v[1]));
+            return new JSONObject().put("volumes", arr);
+        }
         if (!method.equals("POST")) return null;
         switch (p) {
             case "/hotspot/enable": return ok(Hotspot.enable(c));

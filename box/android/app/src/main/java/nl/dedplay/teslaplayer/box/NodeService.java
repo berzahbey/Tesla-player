@@ -136,6 +136,9 @@ public class NodeService extends Service {
         env.put("TP_TMPDIR", tmp.getAbsolutePath());
         env.put("HOME", getFilesDir().getAbsolutePath());
         env.put("BOX_INTERNAL_STORAGE", Environment.getExternalStorageDirectory().getAbsolutePath());
+        StringBuilder vols = new StringBuilder();
+        for (String[] v : Util.removableVolumes(this)) { if (vols.length() > 0) vols.append('\n'); vols.append(v[0]); }
+        env.put("BOX_EXTERNAL_STORAGE", vols.toString());
         // Kutuda olmayan araçlar: YouTube (yt-dlp/python), Intel VAAPI
         env.put("YT_DAEMON", "0");
         env.put("YTDLP_AUTO_UPDATE", "0");

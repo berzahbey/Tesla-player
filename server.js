@@ -180,18 +180,40 @@ app.get('/vendor/mpegts.js', (req, res) => res.sendFile(require.resolve('mpegts.
 
 // Kutuda Medya Player'ın en üst seviyesi: "Dahili Hafıza" + takılı her SD kart / USB bellek.
 // Android SD kartı /storage/XXXX-XXXX altına bağlar; kart değişince adı da değişir, her seferinde yeniden bakılır.
+// Takılı SD kart / USB: Android'in bildirdiği yollar (açılışta BOX_EXTERNAL_STORAGE, sonra 30 sn'de bir
+// kutu uygulamasından tazelenir; kart sonradan takılırsa da görünür) + /storage taraması (yedek)
+let boxExtVolumes = String(process.env.BOX_EXTERNAL_STORAGE || '').split('\n').map(x => x.trim()).filter(Boolean);
+function refreshBoxVolumes() {
+  const r = require('http').get({ host: '127.0.0.1', port: parseInt(process.env.BOX_DEVICE_PORT || '8081', 10), path: '/volumes', timeout: 5000 }, res => {
+    let b = '';
+    res.on('data', d => { b += d; });
+    res.on('end', () => {
+      try {
+        const j = JSON.parse(b);
+        if (Array.isArray(j.volumes)) boxExtVolumes = j.volumes.map(v => String(v.path || '')).filter(Boolean);
+      } catch {}
+    });
+  });
+  r.on('timeout', () => r.destroy());
+  r.on('error', () => {});
+}
+if (BOX) { setTimeout(refreshBoxVolumes, 3000); setInterval(refreshBoxVolumes, 30000).unref(); }
 function boxMediaRoots() {
   const roots = [];
   const internal = process.env.BOX_INTERNAL_STORAGE || '/storage/emulated/0';
   if (fs.existsSync(internal)) roots.push({ name: 'Dahili Hafıza', dir: internal });
-  let ext = [];
-  try { ext = fs.readdirSync('/storage').filter(n => /^[0-9A-F]{4}-[0-9A-F]{4}$/i.test(n)).sort(); } catch {}
-  ext.forEach((n, i) => {
-    const dir = path.join('/storage', n);
-    let readable = false;
-    try { fs.readdirSync(dir); readable = true; } catch {}
-    if (readable) roots.push({ name: ext.length > 1 ? `SD Kart ${i + 1}` : 'SD Kart', dir });
-  });
+  const ext = [];
+  const add = d => {
+    d = path.normalize(d).replace(/\/+$/, '');
+    if (!d || d === internal || internal.startsWith(d + '/') || ext.includes(d)) return;
+    try { if (fs.statSync(d).isDirectory()) ext.push(d); } catch {}
+  };
+  boxExtVolumes.forEach(add);
+  try {
+    fs.readdirSync('/storage').filter(n => !['emulated', 'self', 'sdcard0'].includes(n) && !n.startsWith('.')).sort()
+      .forEach(n => add(path.join('/storage', n)));
+  } catch {}
+  ext.forEach((dir, i) => roots.push({ name: ext.length > 1 ? `SD Kart ${i + 1}` : 'SD Kart', dir }));
   return roots;
 }
 
