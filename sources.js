@@ -51,7 +51,13 @@ module.exports = function setupSources(app, ctx) {
   const SOURCES_FILE = path.join(DATA_DIR, 'sources.json');
   let sources = [];
   try { sources = JSON.parse(fs.readFileSync(SOURCES_FILE, 'utf-8')) || []; } catch { sources = []; }
-  function saveSources() { fs.writeFileSync(SOURCES_FILE, JSON.stringify(sources, null, 2)); }
+  function saveSources() {
+    // Elektrik kesintisine dayanıklı: geçici dosya + fsync + ad değiştirme
+    const tmp = SOURCES_FILE + '.tmp';
+    const fd = fs.openSync(tmp, 'w');
+    try { fs.writeSync(fd, JSON.stringify(sources, null, 2)); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    fs.renameSync(tmp, SOURCES_FILE);
+  }
   function publicSource(s) {
     const o = { id: s.id, type: s.type, name: s.name };
     if (s.type === 'tp') { o.url = s.url; o.cfClientId = s.cfClientId || ''; o.hasCfSecret = !!s.cfClientSecret; }

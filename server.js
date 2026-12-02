@@ -87,8 +87,18 @@ function loadState() {
   }
 }
 
+// Kalıcı dosyaları elektrik kesintisine dayanıklı yaz: geçici dosyaya yaz, diske zorla (fsync), sonra
+// adını değiştir. Kutu arabada fişten çekilerek kapanıyor; düz yazımda son birkaç saniyenin kaydı kayboluyordu.
+function writeFileDurable(file, data) {
+  const tmp = file + '.tmp';
+  const fd = fs.openSync(tmp, 'w');
+  try { fs.writeSync(fd, data); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+  fs.renameSync(tmp, file);
+  try { const d = fs.openSync(path.dirname(file), 'r'); try { fs.fsyncSync(d); } finally { fs.closeSync(d); } } catch {}
+}
+
 function saveState(state) {
-  fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 2));
+  writeFileDurable(STATE_FILE, JSON.stringify(state, null, 2));
 }
 
 let state = loadState();
@@ -205,7 +215,13 @@ function refreshBoxVolumes() {
     res.on('end', () => {
       try {
         const j = JSON.parse(b);
-        if (Array.isArray(j.volumes)) boxExtVolumes = j.volumes.map(v => String(v.path || '')).filter(Boolean);
+        if (Array.isArray(j.volumes)) {
+          const next = j.volumes.map(v => String(v.path || '')).filter(Boolean);
+          const changed = next.join('\n') !== boxExtVolumes.join('\n');
+          boxExtVolumes = next;
+          // Kart sonradan takıldı / bağlandı: üzerindeki müzik klasörleri taransın
+          if (changed && next.length && musicFolders().some(f => /^SD Kart/.test(f))) musicRunScan();
+        }
       } catch {}
     });
   });
@@ -333,7 +349,7 @@ if (BOX) {
     const cfg = readBoxConfig();
     for (const k of BOX_CONFIG_KEYS) if (typeof b[k] === 'string') cfg[k] = b[k].trim();
     try {
-      fs.writeFileSync(BOX_CONFIG_FILE, JSON.stringify(cfg, null, 2));
+      writeFileDurable(BOX_CONFIG_FILE, JSON.stringify(cfg, null, 2));
     } catch (e) { return res.status(500).json({ error: e.message }); }
     // Jellyfin adresi açılışta okunuyor: uygulama sunucuyu kendiliğinden yeniden başlatır
     res.json({ ok: true, restarting: true });
@@ -804,12 +820,23 @@ function musicParsePlaylist(virtPath, text, lookup) {
   return { name: title || path.posix.basename(virtPath).replace(/\.(m3u8?|pls)$/i, ''), path: virtPath, tracks: out };
 }
 
+let musicMissingRetries = 0;
 async function musicRunScan() {
   if (musicScan) { musicScanAgain = true; return; }
   musicScan = { found: 0, startedAt: Date.now() };
   try {
     const out = { dirs: [], tracks: [], covers: {}, playlistFiles: [] };
     const seen = new Set();
+    // Açılışta SD kart birkaç saniye geç bağlanabiliyor: seçili klasörlerden biri henüz yoksa eski listeyi
+    // silme, 15 sn sonra tekrar dene (en fazla ~5 dk)
+    const missing = musicFolders().filter(f => { try { return !fs.statSync(safeResolve(f)).isDirectory(); } catch { return true; } });
+    if (missing.length && musicMissingRetries < 20) {
+      musicMissingRetries++;
+      if (musicMissingRetries === 1) console.log('Müzik: klasör henüz yok (SD kart bağlanıyor olabilir), bekleniyor: ' + missing.join(', '));
+      setTimeout(musicRunScan, 15000);
+      return;
+    }
+    musicMissingRetries = 0;
     for (const f of musicFolders()) {
       let abs;
       try { abs = safeResolve(f); } catch { continue; }
@@ -842,7 +869,7 @@ async function musicRunScan() {
       version: 1, folders: musicFolders().slice(), scannedAt: Date.now(),
       dirs: out.dirs, tracks: out.tracks, covers: out.covers, playlists
     };
-    try { fs.writeFileSync(MUSIC_INDEX_FILE, JSON.stringify(musicIndex)); } catch (e) { console.error('Müzik kütüphanesi kaydedilemedi:', e.message); }
+    try { writeFileDurable(MUSIC_INDEX_FILE, JSON.stringify(musicIndex)); } catch (e) { console.error('Müzik kütüphanesi kaydedilemedi:', e.message); }
     // "Kapak yok" işaretlerini sil: yeni eklenen / etiketlenen şarkıların kapağı tekrar aransın
     try { for (const f of fs.readdirSync(path.join(DATA_DIR, 'covers'))) if (f.endsWith('.none')) fs.unlinkSync(path.join(DATA_DIR, 'covers', f)); } catch {}
     console.log(`Müzik: ${out.tracks.length} şarkı, ${playlists.length} liste (${Math.round((Date.now() - musicScan.startedAt) / 1000)} sn)`);
