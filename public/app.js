@@ -328,6 +328,7 @@ function startBlackScreenWatchdog(onBlack) {
 // Sunucuda ffmpeg ile oynat (mode: auto = gerekirse 4K/HEVC -> H.264)
 async function playViaSession(src, { live, mode, key, label, retried, low }) {
   const token = playToken;
+  if (live && noServerConvert('sunucu oturumu istendi', false)) return;
   low = low || lowResDevice;
   setStatus('');
   try {
@@ -439,12 +440,28 @@ function hevcDirectOk() {
 }
 
 // 4K/HEVC kanalı doğrudan aç; görüntü çözülemezse sunucu dönüştürmesine geç ve bu cihazda hatırla
+// Box'ta (ffmpeg yok) sunucu dönüştürmesi yapılamaz: canlı kanal hep doğrudan oynatılır.
+// Yavaş açılış "çözemiyor" sayılmaz (beklenir); gerçek çözme hatasında anlaşılır bir mesaj gösterilir.
+function noServerConvert(why, isTimeout) {
+  if (serverHasFfmpeg) return false;
+  if (isTimeout) dbg(`${why}: kutuda dönüştürme yok, doğrudan beklemeye devam`);
+  else {
+    dbg(`${why}: kutuda dönüştürme yok -> mesaj`);
+    setStatus('Bu cihaz bu yayını doğrudan oynatamıyor (ör. UHD/HEVC). Kutuda dönüştürme olmadığı için başka bir cihazda ya da FHD/4K sürümünü deneyin.');
+  }
+  return true;
+}
+
 function playHevcDirect(item, key, attempt = 0) {
   const token = playToken;
   dbg(`oynatıcı: hls.js (4K/HEVC doğrudan)${attempt ? ' tekrar ' + attempt : ''}`);
   let fellBack = false;
   const fallback = (why, codec) => {
     if (fellBack || token !== playToken) return;
+    if (noServerConvert('4K doğrudan: ' + why, /sn görüntü yok/.test(why))) {
+      if (!/sn görüntü yok/.test(why)) fellBack = true;
+      return;
+    }
     fellBack = true;
     dbg(`4K doğrudan olmadı (${why}) -> sunucu dönüştürmesi`);
     if (codec) {
@@ -535,12 +552,13 @@ function playXtreamLive(item) {
 
   dbg(`kanal: "${item.name}"`);
   // 4K/UHD (HEVC): cihaz çözebiliyorsa doğrudan, tam kalitede (bu cihazda daha önce olmadıysa)
-  if (looksLike4K(item.name) && hevcDirectOk() && !lsGet('tp-hevc-fail', []).includes(key)) {
+  // (Box'ta dönüştürme olmadığından daha önceki "olmadı" kayıtlarına bakılmaz: hep doğrudan denenir)
+  if (looksLike4K(item.name) && hevcDirectOk() && (!serverHasFfmpeg || !lsGet('tp-hevc-fail', []).includes(key))) {
     playHevcDirect(item, key);
     return;
   }
   // 4K/UHD (HEVC) ama cihaz çözemiyor -> sunucuda dönüştür
-  if ((appState.transcodeKeys || []).includes(key) || looksLike4K(item.name) || (lowResDevice && lowResKeys.includes(key))) {
+  if (serverHasFfmpeg && ((appState.transcodeKeys || []).includes(key) || looksLike4K(item.name) || (lowResDevice && lowResKeys.includes(key)))) {
     playViaSession(item.url, { live: true, mode: 'transcode', key, label: item.name });
     return;
   }
@@ -557,6 +575,7 @@ function playXtreamLive(item) {
     let sentToServer = false;
     const toServer = (why, mode) => {
       if (sentToServer || token !== playToken) return;
+      if (noServerConvert('Safari: ' + why, /sn görüntü yok/.test(why))) return;
       sentToServer = true;
       dbg(`Safari: ${why} -> sunucu akışına geçiliyor`);
       stopPlayback();
@@ -580,6 +599,7 @@ function playXtreamLive(item) {
     let sentToServer = false;
     const toServer = () => {
       if (sentToServer || token !== playToken) return;
+      if (noServerConvert('HEVC/kodek', false)) { sentToServer = true; return; }
       dbg('HEVC görüldü -> sunucu dönüştürmesine geçiliyor');
       sentToServer = true;
       stopPlayback();
@@ -601,6 +621,7 @@ function playXtreamLive(item) {
       if (currentPlatform === 'tv') { dbg('TV: çözme hatası tekrarladı -> sunucu dönüştürmesi'); return toServer(); }
       // Mac/iPhone 1080p'yi çözebiliyor: hata yayının kendisinde (ör. bozuk H.264) -> sadece bu kanal sunucuda
       if (isAppleNative()) { dbg('çözme hatası (Safari) -> sunucu dönüştürmesi'); return toServer(); }
+      if (noServerConvert('çözme hatası', false)) { sentToServer = true; return; }
       dbg('çözme hatası -> sunucuda 720p');
       markLowRes(key);
       sentToServer = true;
