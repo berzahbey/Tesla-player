@@ -456,18 +456,13 @@ function noServerConvert(why, isTimeout) {
   return true;
 }
 
-// Kutu: MPEG sesli (MP2/MP3) kanallar tarayıcıda takılıyor/çözülemiyor (hls.js sesi ham "audio/mpeg"
-// olarak veriyor, kodek adı boş). Kutudaki ffmpeg görüntüye dokunmadan sesi AAC'ye çevirir; kanal hatırlanır.
-const BOX_REMUX_KEYS = 'tp-box-remux';
-function boxRemuxAudio(data) {
-  return !serverCanTranscode && serverHasFfmpeg && !!data.audio && !/mp4a|ac-3|ec-3|opus|flac/i.test(data.audio.codec || '');
-}
-function boxRemux(item, key, why) {
-  dbg(`${why} (${item.name}) -> kutuda yeniden paketleme, hatırlandı`);
+// Kutu: tarayıcının çözemediği kanallar (ör. DMAX FHD) kutuda yeniden paketlenir (görüntü kopya, ses AAC).
+// Yalnızca gerçekten çözülemeyen kanal hatırlanır; MPEG sesli kanalların çoğu doğrudan sorunsuz oynuyor.
+const BOX_REMUX_KEYS = 'tp-box-remux-fail';
+function rememberBoxRemux(key) {
+  if (serverCanTranscode || !serverHasFfmpeg || !key) return;
   const list = lsGet(BOX_REMUX_KEYS, []);
   if (!list.includes(key)) { list.push(key); if (list.length > 500) list.shift(); lsSet(BOX_REMUX_KEYS, list); }
-  stopPlayback();
-  playViaSession(item.url, { live: true, mode: 'copy', key, label: item.name });
 }
 
 function playHevcDirect(item, key, attempt = 0) {
@@ -482,6 +477,7 @@ function playHevcDirect(item, key, attempt = 0) {
     }
     fellBack = true;
     dbg(`4K doğrudan olmadı (${why}) -> sunucu dönüştürmesi`);
+    rememberBoxRemux(key);
     if (codec) {
       const fails = lsGet('tp-hevc-fail', []);
       if (!fails.includes(key)) { fails.push(key); if (fails.length > 300) fails.shift(); lsSet('tp-hevc-fail', fails); }
@@ -491,7 +487,6 @@ function playHevcDirect(item, key, attempt = 0) {
   };
   hls = new Hls({ startFragPrefetch: true, maxBufferLength: 40, backBufferLength: 30 });
   dbgHls(hls, 'kanal-4k');
-  hls.on(Hls.Events.BUFFER_CODECS, (_, data) => { if (boxRemuxAudio(data) && !fellBack) { fellBack = true; boxRemux(item, key, 'MPEG ses'); } });
   hls.on(Hls.Events.BUFFER_CODECS, (_, data) => { if (!data.video) fallback('görüntü izi yok', true); });
   let mediaRecovered = false;
   hls.on(Hls.Events.ERROR, (_, data) => {
@@ -572,7 +567,7 @@ function playXtreamLive(item) {
   dbg(`kanal: "${item.name}"`);
   // Kutu: daha önce MPEG sesli görülen kanal -> doğrudan kutudaki yeniden paketlemeyle
   if (!serverCanTranscode && serverHasFfmpeg && lsGet(BOX_REMUX_KEYS, []).includes(key)) {
-    dbg('kanal kutuda yeniden paketleniyor (MPEG ses, hatırlanan)');
+    dbg('kanal kutuda yeniden paketleniyor (bu cihazda doğrudan çözülemedi, hatırlanan)');
     playViaSession(item.url, { live: true, mode: 'copy', key, label: item.name });
     return;
   }
@@ -621,7 +616,6 @@ function playXtreamLive(item) {
     hls = new Hls(currentPlatform === 'tv' ? { startFragPrefetch: true, maxBufferLength: 20, backBufferLength: 10,
       liveSyncDurationCount: 3, liveMaxLatencyDurationCount: 10, capLevelToPlayerSize: true, enableWorker: true }
       : { startFragPrefetch: true, maxBufferLength: 40, backBufferLength: 30 });
-    hls.on(Hls.Events.BUFFER_CODECS, (_, data) => { if (boxRemuxAudio(data)) boxRemux(item, key, 'MPEG ses'); });
     dbgHls(hls, 'kanal');
     // Tek ek kural: görüntü izi hiç çözülemiyorsa (HEVC kanal) sunucuda dönüştür
     let sentToServer = false;
@@ -629,6 +623,7 @@ function playXtreamLive(item) {
       if (sentToServer || token !== playToken) return;
       if (noServerConvert('HEVC/kodek', false)) { sentToServer = true; return; }
       dbg('HEVC görüldü -> sunucu dönüştürmesine geçiliyor');
+      rememberBoxRemux(key);
       sentToServer = true;
       stopPlayback();
       playViaSession(item.url, { live: true, mode: 'transcode', key, label: item.name });
