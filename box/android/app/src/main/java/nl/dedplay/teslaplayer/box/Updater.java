@@ -50,6 +50,49 @@ final class Updater {
 
     /** En yeni kutu sürümü (yoksa null). Ağ işlemi: ana iş parçacığında çağırmayın. */
     static Release latest() throws Exception {
+        Release best = null;
+        try { best = latestFromList(); } catch (Exception e) { android.util.Log.w("TeslaPlayerBox", "Sürüm listesi: " + e.getMessage()); }
+        int from = Math.max(best != null ? best.code : 0, BuildConfig.VERSION_CODE) + 1;
+        return probeNewer(TAG_PREFIX, "TeslaPlayerBox.apk", from, best);
+    }
+
+    /**
+     * GitHub'ın sürüm listesi bazen yeni sürümü dakikalarca göstermiyor (ve saatte 60 sorgu sınırı var).
+     * Bu yüzden listeden bulunan en yeni sürümden sonrakilerin indirme adresi de doğrudan yoklanır
+     * (github.com indirme adresi: sorgu sınırı yok). Var olan sürüm 302 ile indirme sunucusuna yönlendirir.
+     */
+    private static Release probeNewer(String prefix, String apkName, int from, Release best) {
+        int misses = 0;
+        for (int n = Math.max(1, from); misses < 4 && n < from + 60; n++) {
+            String url = "https://github.com/" + REPO + "/releases/download/" + prefix + n + "/" + apkName;
+            HttpURLConnection c = null;
+            try {
+                c = open(url);
+                c.setInstanceFollowRedirects(false);
+                c.setRequestMethod("HEAD");
+                int code = c.getResponseCode();
+                if (code == 302 || code == 301 || code == 307 || code == 200) {
+                    if (best == null || n > best.code) {
+                        best = new Release();
+                        best.code = n;
+                        best.name = prefix + n;
+                        best.apkUrl = url;
+                        best.size = 0;
+                    }
+                    misses = 0;
+                } else {
+                    misses++;
+                }
+            } catch (Exception e) {
+                misses++;
+            } finally {
+                if (c != null) c.disconnect();
+            }
+        }
+        return best;
+    }
+
+    private static Release latestFromList() throws Exception {
         HttpURLConnection c = open("https://api.github.com/repos/" + REPO + "/releases?per_page=40");
         c.setRequestProperty("Accept", "application/vnd.github+json");
         int code = c.getResponseCode();
