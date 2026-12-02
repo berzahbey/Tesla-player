@@ -826,9 +826,11 @@ const { extractCover } = require(path.join(__dirname, 'cover-art.js'));
 const COVER_DIR = path.join(DATA_DIR, 'covers');
 app.get('/api/music/art', async (req, res) => {
   try {
-    const dir = String(req.query.dir || '');
+    // ?path=<şarkı>: o şarkının kendi gömülü kapağı. ?dir=<klasör>: klasördeki ilk kapaklı şarkı (eski)
+    const track = String(req.query.path || '');
+    const dir = track ? path.posix.dirname(track) : String(req.query.dir || '');
     if (!musicIndex || !dir) return res.status(404).end();
-    const key = crypto.createHash('sha1').update(dir).digest('hex');
+    const key = crypto.createHash('sha1').update(track ? 't|' + track : dir).digest('hex');
     fs.mkdirSync(COVER_DIR, { recursive: true });
     const send = (file, mime) => {
       res.setHeader('Content-Type', mime);
@@ -841,7 +843,9 @@ app.get('/api/music/art', async (req, res) => {
     }
     if (fs.existsSync(path.join(COVER_DIR, key + '.none'))) return res.status(404).end();
     const di = musicIndex.dirs.indexOf(dir);
-    const names = di < 0 ? [] : musicIndex.tracks.filter(t => t[0] === di).map(t => t[1]).slice(0, 6);
+    let names = di < 0 ? [] : musicIndex.tracks.filter(t => t[0] === di).map(t => t[1]);
+    // Yalnızca kütüphanedeki şarkılar okunur
+    names = track ? names.filter(n => n === path.posix.basename(track)) : names.slice(0, 6);
     for (const n of names) {
       let file;
       try { file = safeResolve(dir + '/' + n); } catch { continue; }

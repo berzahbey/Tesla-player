@@ -3096,13 +3096,15 @@ function muPath(i) { const t = mu.lib.tracks[i]; return mu.lib.dirs[t[0]] + '/' 
 function muTitle(i) { return mu.lib.tracks[i][1].replace(/\.[^.]+$/, '').replace(/^\d{1,3}[\s._-]+/, ''); }
 function muDir(i) { return mu.lib.dirs[mu.lib.tracks[i][0]]; }
 function muDirLabel(d) { return d.split('/').slice(-2).join(' / '); }
-function muCover(i) {
+// Kapak adayları sırayla: şarkının kendi gömülü kapağı, klasördeki cover.jpg/folder.jpg
+function muCovers(i) {
   const d = mu.lib.tracks[i][0];
   const c = mu.lib.covers[d];
-  // Klasörde cover.jpg/folder.jpg varsa o; yoksa şarkıların içine gömülü kapak (sunucu çıkarır, yoksa 404)
-  return c ? '/stream?path=' + encodeURIComponent(mu.lib.dirs[d] + '/' + c)
-    : '/api/music/art?dir=' + encodeURIComponent(mu.lib.dirs[d]) + '&v=' + (mu.lib.scannedAt || 0);
+  const out = ['/api/music/art?path=' + encodeURIComponent(muPath(i))];
+  if (c) out.push('/stream?path=' + encodeURIComponent(mu.lib.dirs[d] + '/' + c));
+  return out;
 }
+function muCover(i) { return muCovers(i)[0]; }
 function muFmt(s) {
   if (!isFinite(s) || s < 0) s = 0;
   const m = Math.floor(s / 60), x = Math.floor(s % 60);
@@ -3299,15 +3301,27 @@ function muShowNow() {
   $mu('mu-title').textContent = muTitle(id);
   $mu('mu-sub').textContent = muDirLabel(muDir(id));
   const cov = $mu('mu-cover');
-  const url = muCover(id);
-  // Kapak yüklenince göster; yoksa (gömülü kapak da yok) müzik simgesi kalsın
+  const cands = muCovers(id);
+  let url = '';
+  // İlk yüklenebilen kapağı göster; hiçbiri yoksa müzik simgesi kalsın
   cov.style.backgroundImage = '';
   cov.classList.remove('has-img');
-  if (url) {
+  const tryNext = k => {
+    if (k >= cands.length || muCurrent() !== id) return;
     const img = new Image();
-    img.onload = () => { if (muCurrent() === id) { cov.style.backgroundImage = `url("${url}")`; cov.classList.add('has-img'); } };
-    img.src = url;
-  }
+    img.onload = () => {
+      if (muCurrent() !== id) return;
+      url = cands[k];
+      cov.style.backgroundImage = `url("${url}")`;
+      cov.classList.add('has-img');
+      if ('mediaSession' in navigator && navigator.mediaSession.metadata) {
+        try { navigator.mediaSession.metadata.artwork = [{ src: url }]; } catch {}
+      }
+    };
+    img.onerror = () => tryNext(k + 1);
+    img.src = cands[k];
+  };
+  tryNext(0);
   document.querySelectorAll('#mu-list .mu-item[data-track]').forEach(b => {
     const on = Number(b.dataset.track) === id;
     b.classList.toggle('playing', on);
