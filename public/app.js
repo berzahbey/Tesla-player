@@ -329,6 +329,7 @@ function startBlackScreenWatchdog(onBlack) {
 async function playViaSession(src, { live, mode, key, label, retried, low }) {
   const token = playToken;
   if (live && noServerConvert('sunucu oturumu istendi', false)) return;
+  if (!serverCanTranscode && mode === 'transcode') mode = 'copy';
   low = low || lowResDevice;
   setStatus('');
   try {
@@ -444,6 +445,9 @@ function hevcDirectOk() {
 // Yavaş açılış "çözemiyor" sayılmaz (beklenir); gerçek çözme hatasında anlaşılır bir mesaj gösterilir.
 function noServerConvert(why, isTimeout) {
   if (serverCanTranscode) return false;
+  // Kutuda ffmpeg var ama görüntü kodlayamıyor: görüntü olduğu gibi, ses AAC'ye çevrilerek yeniden paketlenir.
+  // Çözme/ses hatalarını çoğunlukla bu düzeltir (yavaş açılış için değil: o zaman doğrudan beklemeye devam).
+  if (serverHasFfmpeg && !isTimeout) { dbg(`${why}: kutuda yeniden paketleme (görüntü kopya, ses AAC)`); return false; }
   if (isTimeout) dbg(`${why}: kutuda dönüştürme yok, doğrudan beklemeye devam`);
   else {
     dbg(`${why}: kutuda dönüştürme yok -> mesaj`);
@@ -471,7 +475,7 @@ function playHevcDirect(item, key, attempt = 0) {
     stopPlayback();
     playViaSession(item.url, { live: true, mode: 'transcode', key, label: item.name });
   };
-  hls = new Hls();
+  hls = new Hls({ progressive: true, startFragPrefetch: true, maxBufferLength: 40, backBufferLength: 30 });
   dbgHls(hls, 'kanal-4k');
   hls.on(Hls.Events.BUFFER_CODECS, (_, data) => { if (!data.video) fallback('görüntü izi yok', true); });
   let mediaRecovered = false;
@@ -592,8 +596,11 @@ function playXtreamLive(item) {
   } else if (url.includes('.m3u8') && Hls.isSupported()) {
     dbg('oynatıcı: hls.js (doğrudan kanal)');
     // TV kutuları (Mi Box) zayıf: daha az tampon, yayının birkaç parça gerisinden, ön indirme açık
+    // FHD/UHD kanalların parçaları büyük (10 sn = 6–18 MB): parça inerken oynatmaya başla (progressive),
+    // bir sonrakini erkenden iste; tampon boşalmasın diye yayının 3 parça gerisinde kal
     hls = new Hls(currentPlatform === 'tv' ? { startFragPrefetch: true, maxBufferLength: 20, backBufferLength: 10,
-      liveSyncDurationCount: 3, liveMaxLatencyDurationCount: 10, capLevelToPlayerSize: true, enableWorker: true } : {});
+      liveSyncDurationCount: 3, liveMaxLatencyDurationCount: 10, capLevelToPlayerSize: true, enableWorker: true }
+      : { progressive: true, startFragPrefetch: true, maxBufferLength: 40, backBufferLength: 30 });
     dbgHls(hls, 'kanal');
     // Tek ek kural: görüntü izi hiç çözülemiyorsa (HEVC kanal) sunucuda dönüştür
     let sentToServer = false;
