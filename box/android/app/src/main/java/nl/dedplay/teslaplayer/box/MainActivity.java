@@ -180,6 +180,16 @@ public class MainActivity extends Activity {
         root.addView(updateBtn);
         root.addView(button("Uygulamalar", v -> startActivity(new Intent(this, AppsActivity.class))));
         root.addView(button("Android ayarları", v -> openFirst(new Intent(Settings.ACTION_SETTINGS))));
+        root.addView(button("Cihaz hakkında (Yapı numarası: 7 kez bas → geliştirici modu)", v -> {
+            if (!openFirst(new Intent(Settings.ACTION_DEVICE_INFO_SETTINGS), new Intent(Settings.ACTION_SETTINGS)))
+                Toast.makeText(this, "Açılamadı", Toast.LENGTH_LONG).show();
+        }));
+        root.addView(button("Geliştirici seçenekleri", v -> {
+            boolean on = false;
+            try { on = Settings.Global.getInt(getContentResolver(), Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 1; } catch (Throwable ignored) { }
+            if (!openFirst(new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)) || !on)
+                Toast.makeText(this, on ? "Açılamadı" : "Geliştirici modu kapalı: önce \"Cihaz hakkında\" → Yapı numarasına 7 kez basın", Toast.LENGTH_LONG).show();
+        }));
 
         setContentView(sv);
     }

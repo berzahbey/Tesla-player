@@ -150,6 +150,11 @@ final class Updater {
         if (Build.VERSION.SDK_INT >= 31) {
             params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
         }
+        // Android 13: dosyadan kurulan uygulamalarda Erişilebilirlik "kısıtlanmış ayar" olarak kilitli.
+        // Güncellemeyi "mağaza" kaynağı olarak kurmak bu kilidi kaldırır (adım 7 açılabilir).
+        if (Build.VERSION.SDK_INT >= 33) {
+            try { params.setPackageSource(PackageInstaller.PACKAGE_SOURCE_STORE); } catch (Throwable ignored) { }
+        }
         int sid = pi.createSession(params);
         PackageInstaller.Session s = pi.openSession(sid);
         boolean ok = false;
