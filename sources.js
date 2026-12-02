@@ -586,7 +586,7 @@ module.exports = function setupSources(app, ctx) {
   const jobs = [];
   let jobRunning = false;
   function publicJob(j) {
-    return { id: j.id, name: j.name, src: j.src, dest: j.dest, status: j.status, error: j.error || '', done: j.done, total: j.total,
+    return { id: j.id, name: j.name, src: j.src, dest: j.dest, move: !!j.move, status: j.status, error: j.error || '', done: j.done, total: j.total,
       files: j.files, filesDone: j.filesDone, current: j.current || '', speed: j.speed || 0, startedAt: j.startedAt, endedAt: j.endedAt || 0 };
   }
   async function freeBytes(dir) {
@@ -649,6 +649,12 @@ module.exports = function setupSources(app, ctx) {
             const dir = path.join(destRoot, ...f.rel);
             await fs.promises.mkdir(dir, { recursive: true });
             await copyOne(job, f.src, dir, f.name);
+          }
+          if (job.status !== 'cancelled' && job.move) {
+            // Taşıma (farklı depolamalar arası): kopya tamam, kaynağı sil
+            job.current = 'kaynak siliniyor';
+            await fs.promises.rm(safeResolve(job.src), { recursive: true, force: false });
+            if (ctx.onCopied) ctx.onCopied(job.src.split('/').filter(Boolean).slice(0, -1).join('/'));
           }
           if (job.status !== 'cancelled') job.status = 'done';
         } catch (e) {
@@ -832,6 +838,54 @@ module.exports = function setupSources(app, ctx) {
       fs.mkdirSync(path.join(safeResolve(String(b.path || '')), name));
       res.json({ ok: true });
     } catch (e) { res.status(400).json({ error: e.code === 'EEXIST' ? 'Bu adda bir klasör var' : e.code === 'EROFS' || e.code === 'EACCES' ? 'Bu klasöre yazılamıyor' : e.message }); }
+  });
+  // Taşı: aynı depolamada anında (yeniden adlandırma), dahili <-> SD kart arasında kopyala + sil (iş olarak)
+  app.post('/api/files/move', async (req, res) => {
+    try {
+      const b = req.body || {};
+      const src = String(b.src || ''), dest = String(b.dest || '');
+      if (!src || !dest) throw new Error('Kaynak ve hedef gerekli');
+      if (isRemote(src) || isRemote(dest)) throw new Error('Yalnızca kutudaki dosyalar taşınabilir');
+      const parts = src.split('/').filter(Boolean);
+      if (parts.length < 2) throw new Error('Depolamanın kendisi taşınamaz');
+      const from = safeResolve(src), toDir = safeResolve(dest);
+      if (!fs.statSync(toDir).isDirectory()) throw new Error('Hedef klasör yok');
+      const name = parts[parts.length - 1];
+      const to = path.join(toDir, name);
+      if (path.dirname(from) === toDir) throw new Error('Zaten bu klasörde');
+      if (toDir === from || toDir.startsWith(from + '/')) throw new Error('Klasör kendi içine taşınamaz');
+      if (fs.existsSync(to)) throw new Error('Hedefte aynı adda bir dosya/klasör var: ' + name);
+      const isDir = fs.statSync(from).isDirectory();
+      try {
+        await fs.promises.rename(from, to);
+        if (ctx.onCopied) { ctx.onCopied(dest); ctx.onCopied(parts.slice(0, -1).join('/')); }
+        return res.json({ ok: true, done: true });
+      } catch (e) {
+        if (e.code !== 'EXDEV') throw e;
+      }
+      const job = { id: newId('j'), name, src, dest, isDir, move: true, status: 'queued', done: 0, total: null, files: 0, filesDone: 0 };
+      jobs.push(job);
+      runJobs();
+      res.json({ ok: true, job: publicJob(job) });
+    } catch (e) { res.status(400).json({ error: e.code === 'EROFS' || e.code === 'EACCES' || e.code === 'EPERM' ? 'Bu dosya taşınamıyor (izin yok)' : e.message }); }
+  });
+  app.post('/api/files/rename', async (req, res) => {
+    try {
+      const b = req.body || {};
+      const p = String(b.path || '');
+      const name = String(b.name || '').trim();
+      if (!p || isRemote(p)) throw new Error('Yalnızca kutudaki dosyalar yeniden adlandırılabilir');
+      const parts = p.split('/').filter(Boolean);
+      if (parts.length < 2) throw new Error('Depolamanın adı değiştirilemez');
+      if (!name || /[\/\\\0]/.test(name) || name === '.' || name === '..') throw new Error('Geçersiz ad');
+      const from = safeResolve(p);
+      const to = path.join(path.dirname(from), name);
+      if (to === from) return res.json({ ok: true });
+      if (fs.existsSync(to) && to.toLowerCase() !== from.toLowerCase()) throw new Error('Bu adda bir dosya/klasör zaten var');
+      await fs.promises.rename(from, to);
+      if (ctx.onCopied) ctx.onCopied(parts.slice(0, -1).join('/'));
+      res.json({ ok: true });
+    } catch (e) { res.status(400).json({ error: e.code === 'EROFS' || e.code === 'EACCES' || e.code === 'EPERM' ? 'Bu dosyanın adı değiştirilemiyor (izin yok)' : e.message }); }
   });
   app.post('/api/files/delete', async (req, res) => {
     try {

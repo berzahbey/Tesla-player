@@ -1454,6 +1454,8 @@ function renderList(items, data) {
     } else if (item.remote) {
       acts.push({ label: '⬇', title: 'Kutuya kopyala', onClick: () => fxCopy(item.path, item.type === 'folder', item.name) });
     } else if (p && !item.local) {
+      acts.push({ label: '✏', title: 'Adını değiştir', onClick: () => fxRename(item) });
+      acts.push({ label: '➜', title: 'Taşı', onClick: () => fxCopy(item.path, item.type === 'folder', item.name, 'move') });
       acts.push({ label: '🗑', title: 'Sil', onClick: () => fxDelete(item) });
     }
     const size = item.size ? ' · ' + fxSize(item.size) : '';
@@ -1605,13 +1607,15 @@ function fxEditSource(src) {
 }
 
 // ---- Kutuya kopyala: hedef klasör seç ----
-function fxCopy(srcPath, isDir, name) {
+function fxCopy(srcPath, isDir, name, mode) {
   name = name || String(srcPath).split('/').filter(Boolean).pop();
-  let dest = (appState && appState.copyDest) || '';
+  const move = mode === 'move';
+  const here = String(srcPath).split('/').filter(Boolean).slice(0, -1).join('/');
+  let dest = move ? '' : (appState && appState.copyDest) || '';
   let browse = '';
-  fxDialog('Kutuya kopyala', (body) => {
+  fxDialog(move ? 'Taşı' : 'Kutuya kopyala', (body) => {
     const info = document.createElement('div'); info.className = 'mu-dlg-hint';
-    info.innerHTML = (isDir ? '📁 ' : '📄 ') + '<b>' + muEsc(name) + '</b> şu klasöre kopyalanacak:';
+    info.innerHTML = (isDir ? '📁 ' : '📄 ') + '<b>' + muEsc(name) + '</b> şu klasöre ' + (move ? 'taşınacak:' : 'kopyalanacak:');
     body.appendChild(info);
     const sel = document.createElement('div'); sel.className = 'fx-dest'; body.appendChild(sel);
     const crumb = document.createElement('div'); crumb.className = 'mu-dlg-hint'; body.appendChild(crumb);
@@ -1624,16 +1628,24 @@ function fxCopy(srcPath, isDir, name) {
       fetch('/api/files?path=' + encodeURIComponent(q)).then(r => r.json()).then(d => {
         if (q) list.appendChild(fxRow('⬅', '..', () => load(q.split('/').slice(0, -1).join('/'))));
         if (q) list.appendChild(fxRow('✓', 'Bu klasörü seç: ' + q.split('/').pop(), () => { dest = q; show(); }, null, 'fx-tool'));
-        (d.items || []).filter(i => i.type === 'folder' && !String(i.path).startsWith('@')).forEach(i => {
+        (d.items || []).filter(i => i.type === 'folder' && !String(i.path).startsWith('@') && !(move && i.path === srcPath)).forEach(i => {
           list.appendChild(fxRow('📁', i.name, () => load(i.path), [{ label: 'Seç', onClick: () => { dest = i.path; show(); } }]));
         });
       });
     };
     show();
-    load(dest ? dest : '');
+    load(move ? here : dest ? dest : '');
   }, [
-    { label: 'Kopyala', primary: true, onClick: async (close, btn) => {
-      if (!dest) { btn.textContent = 'Önce klasör seçin'; setTimeout(() => { btn.textContent = 'Kopyala'; }, 1500); return; }
+    { label: move ? 'Taşı' : 'Kopyala', primary: true, onClick: async (close, btn) => {
+      if (!dest) { btn.textContent = 'Önce klasör seçin'; setTimeout(() => { btn.textContent = move ? 'Taşı' : 'Kopyala'; }, 1500); return; }
+      if (move) {
+        const j = await fxPost('/api/files/move', { src: srcPath, dest });
+        if (j.error) { showToast('⚠ ' + j.error); return; }
+        close();
+        if (j.done) { showToast('✓ Taşındı: ' + name); loadDir(currentPath); }
+        else { showToast('Taşınıyor: ' + name); fxPollJobs(true); }
+        return;
+      }
       const j = await fxPost('/api/files/copy', { src: srcPath, dest, isDir, name });
       if (j.error) { showToast(j.error); return; }
       appState.copyDest = dest;
@@ -1664,7 +1676,7 @@ async function fxPollJobs(force) {
   if (fx.jobsDlg) fx.jobsDlg();
   if (!running && fx.wasRunning) {
     const last = fx.jobs[fx.jobs.length - 1];
-    if (last) showToast(last.status === 'done' ? '✓ Kopyalandı: ' + last.name : last.status === 'error' ? '⚠ ' + last.name + ': ' + last.error : last.name + ' iptal edildi');
+    if (last) showToast(last.status === 'done' ? (last.move ? '✓ Taşındı: ' : '✓ Kopyalandı: ') + last.name : last.status === 'error' ? '⚠ ' + last.name + ': ' + last.error : last.name + ' iptal edildi');
     if (!fxIsRemote(currentPath)) loadDir(currentPath);
   }
   fx.wasRunning = running;
@@ -1678,7 +1690,7 @@ function fxShowJobs() {
         const st = { queued: '⏳ Sırada', running: '⬇ ' + fxPct(j) + (j.speed ? ' · ' + fxSize(j.speed) + '/sn' : ''), done: '✓ Bitti', error: '⚠ ' + j.error, cancelled: '✕ İptal' }[j.status] || j.status;
         const extra = j.files > 1 ? ` · ${j.filesDone}/${j.files} dosya` : '';
         const acts = (j.status === 'running' || j.status === 'queued') ? [{ label: '✕', title: 'İptal', onClick: async () => { await fxPost('/api/files/jobs/cancel', { id: j.id }); fxPollJobs(); } }] : [];
-        body.appendChild(fxRow('', `${j.name} → ${j.dest}  ·  ${st}${extra}` + (j.current && j.files > 1 ? ' · ' + j.current : ''), null, acts));
+        body.appendChild(fxRow(j.move ? '➜' : '', `${j.name} → ${j.dest}  ·  ${st}${extra}` + (j.current && j.files > 1 ? ' · ' + j.current : ''), null, acts));
       });
     };
     fx.jobsDlg = render;
@@ -1722,6 +1734,12 @@ async function fxMkdir() {
   const name = prompt('Yeni klasörün adı:');
   if (!name || !name.trim()) return;
   const j = await fxPost('/api/files/mkdir', { path: currentPath, name: name.trim() });
+  if (j.error) showToast('⚠ ' + j.error); else loadDir(currentPath);
+}
+async function fxRename(item) {
+  const name = prompt('Yeni ad:', item.name);
+  if (!name || !name.trim() || name.trim() === item.name) return;
+  const j = await fxPost('/api/files/rename', { path: item.path, name: name.trim() });
   if (j.error) showToast('⚠ ' + j.error); else loadDir(currentPath);
 }
 async function fxDelete(item) {
