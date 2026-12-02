@@ -46,12 +46,13 @@ final class Status {
     }
 
     static boolean accessibilityOn(Context c) {
-        String want = new ComponentName(c, AutoConfirmService.class).flattenToString();
+        ComponentName want = new ComponentName(c, AutoConfirmService.class);
         String list = Settings.Secure.getString(c.getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
         if (TextUtils.isEmpty(list)) return false;
+        // Android kısa ("paket/.Sınıf") ya da uzun ("paket/paket.Sınıf") yazımla kaydedebiliyor
         for (String s : list.split(":")) {
-            if (want.equalsIgnoreCase(s) || s.endsWith("/" + AutoConfirmService.class.getName())
-                    && s.startsWith(c.getPackageName())) return true;
+            ComponentName cn = ComponentName.unflattenFromString(s.trim());
+            if (want.equals(cn)) return true;
         }
         return false;
     }
