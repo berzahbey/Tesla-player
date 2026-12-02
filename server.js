@@ -10,6 +10,21 @@ const { Readable } = require('stream');
 // TP_BOX=1 iken: ayarlar BOX_CONFIG dosyasından okunur (Jellyfin adresi vb.), medya kökleri
 // cihazın dahili hafızası + takılı SD kart/USB olur, ffmpeg yoksa filmler doğrudan oynatılır.
 const BOX = process.env.TP_BOX === '1';
+// Kutu: son kayıtlar bellekte tutulur, tarayıcıdan okunur (/api/box/log) — adb gerekmez
+const BOX_LOG = [];
+if (BOX) {
+  const util = require('util');
+  for (const k of ['log', 'warn', 'error']) {
+    const orig = console[k].bind(console);
+    console[k] = (...a) => {
+      orig(...a);
+      const d = new Date();
+      const t = d.toTimeString().slice(0, 8) + '.' + String(d.getMilliseconds()).padStart(3, '0');
+      String(util.format(...a)).split('\n').forEach(line => { if (line) BOX_LOG.push(t + (k === 'log' ? '  ' : ' ! ') + line.slice(0, 500)); });
+      if (BOX_LOG.length > 3000) BOX_LOG.splice(0, BOX_LOG.length - 3000);
+    };
+  }
+}
 const BOX_CONFIG_FILE = process.env.BOX_CONFIG || '';
 const BOX_CONFIG_KEYS = ['JELLYFIN_URL', 'JELLYFIN_INTERNAL_URL', 'JELLYFIN_PROXY'];
 function readBoxConfig() {
@@ -280,6 +295,14 @@ if (BOX) {
   app.get('/box', (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.sendFile(path.join(PUBLIC_DIR, 'box.html'));
+  });
+  app.get('/api/box/log', (req, res) => {
+    const n = Math.min(3000, Math.max(1, parseInt(req.query.n, 10) || 400));
+    const q = String(req.query.q || '').toLowerCase();
+    const lines = q ? BOX_LOG.filter(l => l.toLowerCase().includes(q)) : BOX_LOG;
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(lines.slice(-n).join('\n') + '\n');
   });
   app.get('/api/box/config', (req, res) => {
     const cfg = readBoxConfig();
