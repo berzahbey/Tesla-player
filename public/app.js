@@ -443,7 +443,7 @@ function hevcDirectOk() {
 // Box'ta (ffmpeg yok) sunucu dönüştürmesi yapılamaz: canlı kanal hep doğrudan oynatılır.
 // Yavaş açılış "çözemiyor" sayılmaz (beklenir); gerçek çözme hatasında anlaşılır bir mesaj gösterilir.
 function noServerConvert(why, isTimeout) {
-  if (serverHasFfmpeg) return false;
+  if (serverCanTranscode) return false;
   if (isTimeout) dbg(`${why}: kutuda dönüştürme yok, doğrudan beklemeye devam`);
   else {
     dbg(`${why}: kutuda dönüştürme yok -> mesaj`);
@@ -553,12 +553,12 @@ function playXtreamLive(item) {
   dbg(`kanal: "${item.name}"`);
   // 4K/UHD (HEVC): cihaz çözebiliyorsa doğrudan, tam kalitede (bu cihazda daha önce olmadıysa)
   // (Box'ta dönüştürme olmadığından daha önceki "olmadı" kayıtlarına bakılmaz: hep doğrudan denenir)
-  if (looksLike4K(item.name) && hevcDirectOk() && (!serverHasFfmpeg || !lsGet('tp-hevc-fail', []).includes(key))) {
+  if (looksLike4K(item.name) && hevcDirectOk() && (!serverCanTranscode || !lsGet('tp-hevc-fail', []).includes(key))) {
     playHevcDirect(item, key);
     return;
   }
   // 4K/UHD (HEVC) ama cihaz çözemiyor -> sunucuda dönüştür
-  if (serverHasFfmpeg && ((appState.transcodeKeys || []).includes(key) || looksLike4K(item.name) || (lowResDevice && lowResKeys.includes(key)))) {
+  if (serverCanTranscode && ((appState.transcodeKeys || []).includes(key) || looksLike4K(item.name) || (lowResDevice && lowResKeys.includes(key)))) {
     playViaSession(item.url, { live: true, mode: 'transcode', key, label: item.name });
     return;
   }
@@ -3099,7 +3099,9 @@ function muDirLabel(d) { return d.split('/').slice(-2).join(' / '); }
 function muCover(i) {
   const d = mu.lib.tracks[i][0];
   const c = mu.lib.covers[d];
-  return c ? '/stream?path=' + encodeURIComponent(mu.lib.dirs[d] + '/' + c) : '';
+  // Klasörde cover.jpg/folder.jpg varsa o; yoksa şarkıların içine gömülü kapak (sunucu çıkarır, yoksa 404)
+  return c ? '/stream?path=' + encodeURIComponent(mu.lib.dirs[d] + '/' + c)
+    : '/api/music/art?dir=' + encodeURIComponent(mu.lib.dirs[d]) + '&v=' + (mu.lib.scannedAt || 0);
 }
 function muFmt(s) {
   if (!isFinite(s) || s < 0) s = 0;
@@ -3298,8 +3300,14 @@ function muShowNow() {
   $mu('mu-sub').textContent = muDirLabel(muDir(id));
   const cov = $mu('mu-cover');
   const url = muCover(id);
-  cov.style.backgroundImage = url ? `url("${url}")` : '';
-  cov.classList.toggle('has-img', !!url);
+  // Kapak yüklenince göster; yoksa (gömülü kapak da yok) müzik simgesi kalsın
+  cov.style.backgroundImage = '';
+  cov.classList.remove('has-img');
+  if (url) {
+    const img = new Image();
+    img.onload = () => { if (muCurrent() === id) { cov.style.backgroundImage = `url("${url}")`; cov.classList.add('has-img'); } };
+    img.src = url;
+  }
   document.querySelectorAll('#mu-list .mu-item[data-track]').forEach(b => {
     const on = Number(b.dataset.track) === id;
     b.classList.toggle('playing', on);
@@ -3560,8 +3568,11 @@ function musicInit() {
 // Kutu modu (AI box / telefon): YouTube sekmesi yok (yt-dlp yok), kutu ayarlarına düğme,
 // Jellyfin adresi girilmemişse sekme kutu ayarlarına yönlendirir
 let serverHasFfmpeg = true;
+// Görüntü kodlama (HEVC/4K -> H.264, 720p): dedplay sunucusunda var, kutuda yok (kutuda ffmpeg yalnızca kopyalar / sesi çevirir)
+let serverCanTranscode = true;
 function setupBoxMode(cfg) {
   serverHasFfmpeg = cfg.ffmpeg !== false;
+  serverCanTranscode = serverHasFfmpeg && cfg.videoEncode !== false;
   const yt = document.querySelector('.tab-btn[data-tab="youtube"]');
   if (yt) yt.style.display = 'none';
   const bar = document.querySelector('.tab-bar');

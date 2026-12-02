@@ -11,6 +11,7 @@ on:
       - 'server.js'
       - 'sources.js'
       - 'smb-ntlmv2.js'
+      - 'cover-art.js'
       - 'public/**'
       - 'package.json'
       - 'package-lock.json'
@@ -53,6 +54,27 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash box/prepare.sh
+
+      # ffmpeg (Android): yalnızca box/build-ffmpeg.sh değişince yeniden derlenir, yoksa önbellekten gelir
+      - name: ffmpeg önbelleği
+        id: ffcache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/ffmpeg-android
+          key: ffmpeg-android-7.1.1-${{ hashFiles('box/build-ffmpeg.sh') }}
+
+      - name: ffmpeg derle (Android)
+        if: steps.ffcache.outputs.cache-hit != 'true'
+        run: |
+          git clone -q --depth 1 --branch n7.1.1 https://github.com/FFmpeg/FFmpeg.git "$RUNNER_TEMP/ffmpeg-src"
+          FF_ABIS="$(echo "$TP_ABIS" | tr ',' ' ')" bash box/build-ffmpeg.sh "$RUNNER_TEMP/ffmpeg-src" "$RUNNER_TEMP/ffmpeg-android"
+
+      - name: ffmpeg'i APK'ya koy
+        run: |
+          for abi in $(echo "$TP_ABIS" | tr ',' ' '); do
+            cp "$RUNNER_TEMP/ffmpeg-android/$abi/libffmpeg.so" "$RUNNER_TEMP/ffmpeg-android/$abi/libffprobe.so" "box/android/app/libnode/bin/$abi/"
+          done
+          ls -la box/android/app/libnode/bin/*
 
       - name: NDK sürümü
         run: |

@@ -23,6 +23,9 @@ const FFMPEG_BIN = process.env.FFMPEG_BIN || 'ffmpeg';
 const FFPROBE_BIN = process.env.FFPROBE_BIN || 'ffprobe';
 // Kutuda ffmpeg ancak APK'ya eklenmişse vardır
 const HAS_FFMPEG = !BOX || (!!process.env.FFMPEG_BIN && fs.existsSync(process.env.FFMPEG_BIN));
+// Kutudaki ffmpeg görüntü kodlayıcısı içermiyor (telefon işlemcisi canlı kodlamayı kaldırmaz):
+// filmlerde görüntü kopyalanır, yalnızca ses AAC'ye çevrilir / paket MP4'e çevrilir; canlı dönüştürme yok
+const NO_VIDEO_ENCODE = BOX && process.env.TP_VIDEO_ENCODE !== '1';
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -213,13 +216,12 @@ function remuxStream(source, req, res) {
   res.setHeader('Content-Type', 'video/mp4');
   res.setHeader('Accept-Ranges', 'none');
   res.status(200);
+  // İnternet seçenekleri yalnızca adreste: yeni ffmpeg yerel dosyada bunları reddediyor ("Option not found")
+  const net = /^https?:\/\//i.test(source) ? ['-user_agent', 'VLC/3.0.18 LibVLC/3.0.18', '-reconnect', '1', '-reconnect_streamed', '1',
+    '-reconnect_on_network_error', '1', '-reconnect_delay_max', '5'] : [];
   const ff = spawn(FFMPEG_BIN, [
     '-loglevel', 'error',
-    '-user_agent', 'VLC/3.0.18 LibVLC/3.0.18',
-    '-reconnect', '1',
-    '-reconnect_streamed', '1',
-    '-reconnect_on_network_error', '1',
-    '-reconnect_delay_max', '5',
+    ...net,
     '-i', source,
     '-c:v', 'copy',
     '-c:a', 'aac',
@@ -246,6 +248,7 @@ app.get('/api/config', (req, res) => {
     jellyfinProxy: JF_PROXY,
     box: BOX,
     ffmpeg: HAS_FFMPEG,
+    videoEncode: HAS_FFMPEG && !NO_VIDEO_ENCODE,
     xtreamEnabled: !!(XTREAM_SERVER && XTREAM_USERNAME && XTREAM_PASSWORD)
   });
 });
@@ -795,6 +798,8 @@ async function musicRunScan() {
       dirs: out.dirs, tracks: out.tracks, covers: out.covers, playlists
     };
     try { fs.writeFileSync(MUSIC_INDEX_FILE, JSON.stringify(musicIndex)); } catch (e) { console.error('Müzik kütüphanesi kaydedilemedi:', e.message); }
+    // "Kapak yok" işaretlerini sil: yeni eklenen / etiketlenen şarkıların kapağı tekrar aransın
+    try { for (const f of fs.readdirSync(path.join(DATA_DIR, 'covers'))) if (f.endsWith('.none')) fs.unlinkSync(path.join(DATA_DIR, 'covers', f)); } catch {}
     console.log(`Müzik: ${out.tracks.length} şarkı, ${playlists.length} liste (${Math.round((Date.now() - musicScan.startedAt) / 1000)} sn)`);
   } catch (e) {
     console.error('Müzik taraması hatası:', e.message);
@@ -815,6 +820,45 @@ function musicStatus() {
     playlists: musicIndex ? musicIndex.playlists.length : 0
   };
 }
+// Albüm kapağı: klasörde cover.jpg yoksa şarkıların içine gömülü kapak (MP3 ID3, FLAC, M4A).
+// Klasör başına bir kez çıkarılır ve DATA_DIR/covers'ta saklanır (yoksa "yok" diye işaretlenir).
+const { extractCover } = require(path.join(__dirname, 'cover-art.js'));
+const COVER_DIR = path.join(DATA_DIR, 'covers');
+app.get('/api/music/art', async (req, res) => {
+  try {
+    const dir = String(req.query.dir || '');
+    if (!musicIndex || !dir) return res.status(404).end();
+    const key = crypto.createHash('sha1').update(dir).digest('hex');
+    fs.mkdirSync(COVER_DIR, { recursive: true });
+    const send = (file, mime) => {
+      res.setHeader('Content-Type', mime);
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      return res.sendFile(file);
+    };
+    for (const [ext, mime] of [['jpg', 'image/jpeg'], ['png', 'image/png'], ['webp', 'image/webp'], ['gif', 'image/gif']]) {
+      const f = path.join(COVER_DIR, key + '.' + ext);
+      if (fs.existsSync(f)) return send(f, mime);
+    }
+    if (fs.existsSync(path.join(COVER_DIR, key + '.none'))) return res.status(404).end();
+    const di = musicIndex.dirs.indexOf(dir);
+    const names = di < 0 ? [] : musicIndex.tracks.filter(t => t[0] === di).map(t => t[1]).slice(0, 6);
+    for (const n of names) {
+      let file;
+      try { file = safeResolve(dir + '/' + n); } catch { continue; }
+      const c = await extractCover(file);
+      if (c) {
+        const ext = c.mime === 'image/png' ? 'png' : c.mime === 'image/webp' ? 'webp' : c.mime === 'image/gif' ? 'gif' : 'jpg';
+        const out = path.join(COVER_DIR, key + '.' + ext);
+        fs.writeFileSync(out, c.data);
+        return send(out, c.mime);
+      }
+    }
+    fs.writeFileSync(path.join(COVER_DIR, key + '.none'), '');
+    res.status(404).end();
+  } catch (e) {
+    res.status(404).end();
+  }
+});
 app.get('/api/music/status', (req, res) => res.json(musicStatus()));
 app.get('/api/music/library', (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
@@ -1461,7 +1505,7 @@ function needsTranscode(streams) {
   return (v.height || 0) > TRANSCODE_MAX_HEIGHT;
 }
 
-function buildArgs({ input, input2, ua, isRemote, live, transcode, hw, dir, lowres, start, audio, subs, hlsInput }) {
+function buildArgs({ input, input2, ua, isRemote, live, transcode, hw, dir, lowres, start, audio, subs, hlsInput, fmp4, hvc1 }) {
   // 720p ve altı: Main profil, seviye 3.1 (en eski cihazların bile çözebildiği biçim)
   const H = lowres ? Math.min(720, TRANSCODE_MAX_HEIGHT) : TRANSCODE_MAX_HEIGHT;
   lowres = H <= 720;
@@ -1524,7 +1568,9 @@ function buildArgs({ input, input2, ua, isRemote, live, transcode, hw, dir, lowr
       '-g', '50', '-keyint_min', '25', '-sc_threshold', '0', '-force_key_frames', 'expr:gte(t,n_forced*1)');
     if (lowres) args.push('-profile:v', 'main', '-level', '3.1');
   }
+  if (!transcode && hvc1) args.push('-tag:v', 'hvc1');
   args.push('-c:a', 'aac', '-b:a', '192k', '-ac', '2', '-f', 'hls');
+  if (fmp4) args.push('-hls_segment_type', 'fmp4', '-hls_fmp4_init_filename', 'init.mp4');
   if (live) {
     // Dönüştürmede her 1 sn'de anahtar kare var: 1 sn'lik parçalar -> oynatıcı 2-3 sn'de başlar
     // (Safari/hls.js canlıda ~3 parça bekliyor; 6 sn'lik parçalarda bu ~18 sn ediyordu)
@@ -1597,7 +1643,7 @@ async function runFfmpeg(session, opts) {
       const pl = fs.readFileSync(playlistPath, 'utf-8');
       const secs = (pl.match(/#EXTINF:([\d.]+)/g) || []).reduce((a, x) => a + parseFloat(x.slice(8)), 0);
       const need = opts.live ? (opts.transcode ? 3 : 5) : 0;
-      if (pl.includes('.ts') && secs >= need) {
+      if ((pl.includes('.ts') || pl.includes('.m4s')) && secs >= need) {
         session.ready = true;
         console.log(`${tag} hazır: ${((Date.now() - started) / 1000).toFixed(1)}sn (${secs.toFixed(0)} sn yayın)`);
         return true;
@@ -2153,7 +2199,19 @@ app.get('/api/session/start', async (req, res) => {
   res.on('close', () => { if (!res.writableEnded) session.cancelled = true; });
 
   if (lowres && !req.query.yt) transcode = true;
-  const base = { input, input2, ua: ytUa, isRemote: !isLocal && !hlsInput, live, transcode, dir, lowres, start, audio, subs: req.query.yt ? [] : subs, hlsInput };
+  // Kutu: görüntü hiç kodlanmaz. Film parçaları fMP4 (Safari HEVC'yi yalnızca fMP4 HLS'te oynatıyor;
+  // HEVC'de "hvc1" etiketi gerekli). Canlı kanalları istemci zaten doğrudan oynatıyor.
+  let fmp4 = false, hvc1 = false;
+  if (NO_VIDEO_ENCODE) {
+    transcode = false;
+    if (!live) {
+      fmp4 = true;
+      const st = await probeAny(input, !isLocal && !hlsInput).catch(() => null);
+      const v = st && st.find(x => x.codec_type === 'video');
+      hvc1 = !!(v && /hevc|h265/i.test(v.codec_name || ''));
+    }
+  }
+  const base = { input, input2, ua: ytUa, isRemote: !isLocal && !hlsInput, live, transcode, dir, lowres, start, audio, subs: req.query.yt ? [] : subs, hlsInput, fmp4, hvc1 };
   const resetDir = () => {
     try { session.proc.kill('SIGKILL'); } catch {}
     fs.rmSync(dir, { recursive: true, force: true });
