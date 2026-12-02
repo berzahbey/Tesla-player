@@ -2121,6 +2121,13 @@ function movieDirect(at) {
 function movieReleaseSource() { mvCtx().release(); }
 
 async function movieSession(at, retried) {
+  // Kutuda ffmpeg yok: sunucu akışı (dönüştürme, ses dili/altyazı seçimi) yapılamaz
+  if (!serverHasFfmpeg) {
+    if (movie.mode !== 'direct' || !MV().getAttribute('src')) { dbg('film: kutuda dönüştürme yok -> doğrudan'); return movieDirect(at || 0); }
+    dbg('film: kutuda dönüştürme yok -> mesaj');
+    setStatus('Kutuda dönüştürme olmadığı için bu işlem yapılamıyor (ses dili / altyazı değiştirme ya da bu filmin biçimi).');
+    return;
+  }
   const ctx = mvCtx();
   const token = ctx.token();
   const my = ++movie.token;

@@ -1175,7 +1175,10 @@ function upstreamGet(url, headers, redirectsLeft = 5) {
 app.get('/api/xtream-stream', async (req, res) => {
   const targetUrl = req.query.url;
   if (!targetUrl) return res.status(400).send('url parametresi gerekli');
-  if (req.query.remux === '1') return remuxStream(targetUrl, req, res);
+  if (req.query.remux === '1' && HAS_FFMPEG) return remuxStream(targetUrl, req, res);
+  // Kutuda ffmpeg yok: film (MKV vb.) dönüştürülmeden olduğu gibi aktarılır; tarayıcı H.264/AAC içeren
+  // MKV'yi "video/webm" olarak açabiliyor (yerel filmlerdeki gibi). Sarma için Range olduğu gibi iletilir.
+  const directVod = req.query.remux === '1' && !HAS_FFMPEG;
 
   const headers = { 'User-Agent': uaFor(targetUrl) };
   // "bytes=0-" (ffmpeg ve tarayıcılar baştan isterken gönderir) aslında dosyanın tamamı demek
@@ -1198,6 +1201,15 @@ app.get('/api/xtream-stream', async (req, res) => {
   // İstemci ayrılırsa sağlayıcı bağlantısını hemen bırak (tek bağlantı limiti)
   res.on('close', () => { if (!up.complete) up.destroy(); });
   up.on('error', () => { try { res.end(); } catch {} });
+  if (directVod) {
+    const ext = (String(targetUrl).split('?')[0].match(/\.([a-z0-9]+)$/i) || [])[1] || '';
+    const h = { 'Cache-Control': 'no-store', 'Accept-Ranges': 'bytes' };
+    for (const k of ['content-length', 'content-range']) if (up.headers[k]) h[k] = up.headers[k];
+    h['Content-Type'] = /^mkv$/i.test(ext) ? 'video/webm' : (up.headers['content-type'] || mime.lookup(ext) || 'application/octet-stream');
+    res.writeHead(up.statusCode, h);
+    up.pipe(res);
+    return;
+  }
 
   const contentType = String(up.headers['content-type'] || '');
   const isM3U8 = up.finalUrl.toLowerCase().includes('.m3u8') || contentType.toLowerCase().includes('mpegurl');
