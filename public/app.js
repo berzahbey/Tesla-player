@@ -3784,3 +3784,9 @@ if (currentPlatform === 'tesla' || steerTest) {
     steerZap(step, 'tuş ' + e.key);
   }, true);
 }
+
+// Sürüm etiketi (sekmelerin sağında)
+fetch('/api/version').then(r => r.json()).then(d => {
+  const el = document.getElementById('app-version');
+  if (el && d && d.version) el.textContent = d.version.replace(/^(\d{4}-\d\d-\d\d)-/, '$1 · ');
+}).catch(() => {});

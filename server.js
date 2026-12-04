@@ -358,6 +358,9 @@ if (BOX) {
 }
 
 // ---- State (kalıcı ayarlar) ----
+// Sürüm: GitHub Actions imajı oluştururken tarih ve commit kısaltmasını verir
+app.get('/api/version', (req, res) => res.json({ version: process.env.APP_VERSION || 'dev' }));
+
 app.get('/api/state', async (req, res) => {
   // Grup bilgisi eksik favoriler varsa tamamlanmasını kısa süre bekle
   const pending = backfillFavoriteGroups();
