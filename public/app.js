@@ -861,6 +861,43 @@ function itemHtml(icon, name, fav) {
   return (icon ? `<img src="${icon}">` : '') + `<span>${name}</span>` + (fav ? '<span class="fav-star">★</span>' : '');
 }
 
+// ===== Kanal değiştirme (zap): izlenen kanalın geldiği listede gezilir =====
+// Kanal açılınca o listenin anlık kopyası alınır; ekranda başka grup/kategori açık olsa da
+// sonraki/önceki kanal bu kopyadan seçilir.
+let zapCtx = null;
+function zapFromEl(el) {
+  if (!el || !el._zap || !el.parentElement) return;
+  const sibs = [...el.parentElement.children].filter(c => c._zap);
+  zapCtx = { items: sibs.map(c => c._zap), idx: sibs.indexOf(el) };
+}
+function zapReady() {
+  if (!zapCtx) zapFromEl(document.querySelector('#iptv-side-panel .channel-item.playing, #iptv-side-panel .xt-item.playing'));
+  return !!(zapCtx && zapCtx.items.length > 1);
+}
+function zapMarkPlaying(z) {
+  document.querySelectorAll('#iptv-side-panel .channel-item, #iptv-side-panel .xt-item').forEach(x => {
+    x.classList.toggle('playing', !!(x._zap && x._zap.kind === z.kind && x._zap.key === z.key));
+  });
+}
+function zapStep(step) {
+  if (!zapReady()) return false;
+  const n = zapCtx.items.length;
+  zapCtx.idx = ((zapCtx.idx + step) % n + n) % n;     // sondan başa / baştan sona döner
+  const z = zapCtx.items[zapCtx.idx];
+  if (z.kind === 'm3u') {
+    m3uSelectedUrl = z.url;
+    playChannel(z.name, z.url);
+  } else {
+    xtPlayingFrom = z.from;
+    playXtreamLive(z.item);
+  }
+  zapMarkPlaying(z);
+  const pl = document.querySelector('#iptv-side-panel .playing');
+  if (pl) pl.scrollIntoView({ block: 'center' });
+  showToast((z.name || (z.item && z.item.name) || '').replace('★', '').trim());
+  return true;
+}
+
 let lastM3UChannels = [];
 let m3uAllChannels = [];
 let m3uGroups = {};
@@ -908,10 +945,12 @@ function showM3uFavorites() {
     el.className = 'channel-item';
     el.innerHTML = itemHtml('', String(f.name).replace(/</g, '&lt;'), false);
     if (m3uSelectedUrl && f.url === m3uSelectedUrl) el.classList.add('playing');
+    el._zap = { kind: 'm3u', key: f.url, name: f.name, url: f.url };
     bindFavItem(el, 'm3u', f.id, () => {
       m3uSelectedUrl = f.url;
       playChannel(f.name, f.url);
       m3uMarkPlaying(el);
+      zapFromEl(el);
     }, async () => {
       await toggleFav({ kind: 'm3u', id: f.id, name: f.name });
       showM3uFavorites();
@@ -931,10 +970,12 @@ function showM3uChannels(channels, withBack) {
     el.className = 'channel-item';
     el.innerHTML = itemHtml('', ch.name.replace(/</g, '&lt;'), isFav('m3u', ch.url));
     if (m3uSelectedUrl && ch.url === m3uSelectedUrl) el.classList.add('playing');
+    el._zap = { kind: 'm3u', key: ch.url, name: ch.name, url: ch.url };
     bindPress(el, () => {
       m3uSelectedUrl = ch.url;
       playChannel(ch.name, ch.url);
       m3uMarkPlaying(el);
+      zapFromEl(el);
     }, async () => {
       if (await addFav(m3uFavItemData(ch))) el.insertAdjacentHTML('beforeend', '<span class="fav-star">★</span>');
     });
@@ -1247,11 +1288,13 @@ function addXtreamLiveItem(list, item, onToggled, inFavTab) {
   el.innerHTML = itemHtml(item.icon, item.name, isFav('xtream', item.key));
   if (currentLiveItem && currentLiveItem.key && currentLiveItem.key === item.key) el.classList.add('playing');
   const fromView = xtView;
+  el._zap = { kind: 'xtream', key: item.key || item.url, item, from: fromView };
   const open = () => {
     xtPlayingFrom = fromView;
     playXtreamLive(item);
     document.querySelectorAll('.xt-item').forEach(x => x.classList.remove('playing'));
     el.classList.add('playing');
+    zapFromEl(el);
   };
   if (inFavTab) {
     bindFavItem(el, 'xtream', item.key, open, async () => {
@@ -2920,15 +2963,7 @@ function tvOpenList() {
 }
 // Canlı TV'de kanal değiştir (listede çalan kanalın önceki/sonraki kardeşi)
 function tvZap(step) {
-  const sp = tvSidePanel();
-  const playing = sp && sp.querySelector('.channel-item.playing, .xt-item.playing');
-  if (!playing) return;
-  const sibs = [...playing.parentElement.children].filter(c => c.matches('.channel-item, .xt-item') && !/^⬅|^📁|^★ Favoriler|^📺/.test(c.textContent.trim()));
-  const next = sibs[sibs.indexOf(playing) + step];
-  if (!next) return;
-  tvWantFs = Date.now();
-  next.click();
-  showToast(next.textContent.replace('★', '').trim());
+  if (zapStep(step)) tvWantFs = Date.now();
 }
 function tvActivate(el) {
   if (!el) return;
@@ -3694,3 +3729,58 @@ async function init() {
 }
 
 init();
+
+// ===================== Tesla direksiyon tuşları =====================
+// Direksiyondaki sol tekerlek tarayıcıya "wheel" (kaydırma) ya da ok tuşu olarak gelir;
+// sol tekerleği sağa/sola itmek medya "sonraki/önceki" olarak gelebilir (mediaSession).
+// Canlı TV oynarken bunlar sayfayı kaydırmak yerine kanal değiştirir.
+// Test için adresin sonuna ?tus=1 ekleyin: gelen her olay ekranda yazılır.
+const steerTest = /[?&]tus=1/.test(location.search);
+function liveChannelPlaying() {
+  const t = tvActiveTab();
+  return !!(t && t.id === 'iptv') && !movie.active && zapReady();
+}
+function steerZap(step, how) {
+  if (steerTest) showToast(`${how} → ${step > 0 ? 'sonraki' : 'önceki'} kanal`);
+  dbg(`direksiyon: ${how} -> zap ${step}`);
+  zapStep(step);
+}
+// Medya tuşları: müzik çalıyorsa müzik, canlı TV'de kanal, filmde sarma
+function musicActive() { return !!(muAudio && muAudio.getAttribute('src') && !muAudio.paused); }
+if ('mediaSession' in navigator) {
+  const set = (a, fn) => { try { navigator.mediaSession.setActionHandler(a, fn); } catch {} };
+  set('play', () => { if (musicActive() || (muAudio.getAttribute('src') && activeVideo().paused && !movie.active)) muAudio.play().catch(() => {}); else nowTarget().play().catch(() => {}); });
+  set('pause', () => { if (musicActive()) muAudio.pause(); else nowTarget().pause(); });
+  set('nexttrack', () => {
+    if (musicActive()) return muNext(false);
+    if (liveChannelPlaying()) return steerZap(1, 'medya ileri');
+    seekAnyBy(30);
+  });
+  set('previoustrack', () => {
+    if (musicActive()) return muPrev();
+    if (liveChannelPlaying()) return steerZap(-1, 'medya geri');
+    seekAnyBy(-10);
+  });
+}
+if (currentPlatform === 'tesla' || steerTest) {
+  let lastZap = 0;
+  window.addEventListener('wheel', e => {
+    if (steerTest) showToast(`wheel dy=${Math.round(e.deltaY)} mod=${e.deltaMode}`);
+    if (!liveChannelPlaying() || musicActive()) return;   // kanal yoksa sayfa normal kaysın
+    if (Math.abs(e.deltaY) < Math.abs(e.deltaX) || !e.deltaY) return;
+    e.preventDefault();
+    const now = Date.now();
+    if (now - lastZap < 450) return;                      // bir tıkta birden fazla olay gelebilir
+    lastZap = now;
+    steerZap(e.deltaY > 0 ? 1 : -1, 'tekerlek');
+  }, { passive: false, capture: true });
+  document.addEventListener('keydown', e => {
+    if (steerTest) showToast(`tuş: ${e.key} (${e.code})`);
+    const ae = document.activeElement;
+    if (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)) return;
+    const step = { ArrowDown: 1, PageDown: 1, ArrowUp: -1, PageUp: -1 }[e.key];
+    if (!step || !liveChannelPlaying() || musicActive()) return;
+    e.preventDefault();
+    steerZap(step, 'tuş ' + e.key);
+  }, true);
+}
