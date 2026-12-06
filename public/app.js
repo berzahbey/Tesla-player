@@ -2004,6 +2004,7 @@ const iptvCtx = {
   token: () => playToken,
   stop: () => stopPlayback(),
   release() {
+    driveStop();
     if (hls) { hls.destroy(); hls = null; }
     if (liveSessionId) { saveStateField('/api/session/stop', { id: liveSessionId }); liveSessionId = null; }
     iptvVideo.removeAttribute('src'); iptvVideo.load();
@@ -2016,6 +2017,7 @@ const mpCtx = {
   token: () => mpToken,
   stop() { mpToken++; if (movie.active && movie.ctx === mpCtx) setMovieMode(false); mpCtx.release(); },
   release() {
+    driveStop();
     if (mpHls) { mpHls.destroy(); mpHls = null; }
     if (mpSessionId) { saveStateField('/api/session/stop', { id: mpSessionId }); mpSessionId = null; }
     mpVideoEl.removeAttribute('src'); mpVideoEl.load();
@@ -2052,7 +2054,7 @@ const ytCtx = {
   }
 };
 function mvCtx() { return movie.ctx || iptvCtx; }
-function MV() { return mvCtx().video; }
+function MV() { return movie.active && movie.mode === 'drive' ? driveVideo : mvCtx().video; }
 const mvControls = document.getElementById('mv-controls');
 const mvSeek = document.getElementById('mv-seek');
 const mvMenu = document.getElementById('mv-menu');
@@ -2074,7 +2076,7 @@ function setMovieMode(on) {
   }
 }
 // Akışın 0. saniyesi filmin kaçıncı saniyesi (tarayıcı akış saatini filmin gerçek saatiyle de verebiliyor)
-function movieBase() { return movie.mode === 'session' && !movie.absClock ? movie.offset : 0; }
+function movieBase() { return (movie.mode === 'session' && !movie.absClock) || movie.mode === 'drive' ? movie.offset : 0; }
 function movieNow() {
   if (movie.pendingAt != null) return movie.pendingAt;
   return movieBase() + (MV().currentTime || 0);
@@ -2159,6 +2161,7 @@ async function playMovie(url, label, opts = {}) {
 // Android TV/Tesla tarayıcısı oynatamıyor. hls.js ile, sunucu üzerinden (aynı adres: CORS sorunu yok).
 // Sarma anında çalışır, sunucuda ffmpeg çalışmaz. Olmazsa sunucu akışına geçer.
 function movieHlsProxy(at) {
+  if (driveMovieWanted()) return movieDrive(at);
   const ctx = mvCtx();
   const my = ++movie.token;
   movie.mode = 'direct'; movie.offset = 0; movie.pendingAt = null; movie.hlsProxy = true;
@@ -2209,6 +2212,8 @@ async function ensureMovieInfo() {
 }
 
 function movieDirect(at) {
+  if (driveMovieWanted()) return movieDrive(at);
+  driveStop();
   movie.mode = 'direct'; movie.offset = 0; movie.pendingAt = null;
   MV().src = movie.url;
   if (at > 0) MV().addEventListener('loadedmetadata', () => { try { MV().currentTime = at; } catch {} }, { once: true });
@@ -2221,6 +2226,7 @@ function movieDirect(at) {
 function movieReleaseSource() { mvCtx().release(); }
 
 async function movieSession(at, retried) {
+  if (driveMovieWanted()) return movieDrive(at);
   // Kutuda ffmpeg yok: sunucu akışı (dönüştürme, ses dili/altyazı seçimi) yapılamaz
   if (!serverHasFfmpeg) {
     if (movie.mode !== 'direct' || !MV().getAttribute('src')) { dbg('film: kutuda dönüştürme yok -> doğrudan'); return movieDirect(at || 0); }
@@ -2373,6 +2379,7 @@ function parseSubtitles(text) {
 }
 
 function renderCues() {
+  if (movie.active && movie.mode === 'drive') { driveShowCue(); return; }
   const t = movie.track;
   if (t && t.cues) while (t.cues.length) t.removeCue(t.cues[0]);
   const src = !movie.sub ? [] : (movie.sub.kind === 'file' || movie.sub.kind === 'ext') ? (movie.fileCues || []) : movie.streamCues;
@@ -3711,6 +3718,7 @@ async function init() {
   setupJellyfin(cfg);
   if (cfg.box) setupBoxMode(cfg);
   xtreamEnabled = cfg.xtreamEnabled;
+  serverCanDrive = !!cfg.drive;
   driveInit();
   renderM3uPicker();
   renderXtreamAccounts();
@@ -3798,13 +3806,17 @@ if (currentPlatform === 'tesla' || steerTest) {
 
 // ===== Sürüş modu (yalnızca Tesla) =====
 // Tesla tarayıcısı araç hareket halindeyken <video> öğesinin görüntüsünü donduruyor (ses devam ediyor).
-// Sürüş modunda kanal sunucuda MPEG-1'e çevrilir ve JSMpeg ile <canvas>'a çizilir; Tesla bunu durdurmuyor.
-// Telefon, tablet, PC ve TV'de bu kod hiç devreye girmez.
+// Sürüş modunda kanal/film sunucuda (ya da kutuda) MPEG-1'e çevrilir ve JSMpeg ile <canvas>'a çizilir;
+// Tesla bunu durdurmuyor. Telefon, tablet, PC ve TV'de bu kod hiç devreye girmez.
 var driveOn = false;          // şu an sürüş modu açık mı
 var drivePlayer = null;       // JSMpeg oynatıcı
 var lastLivePlay = null;      // açık kanalı yeniden başlatmak için
-function driveAvailable() { return currentPlatform === 'tesla' && serverCanTranscode && !!(window.fetch && window.ReadableStream); }
+var serverCanDrive = false;   // sunucu/kutu ffmpeg'i MPEG-1 kodlayabiliyor mu (/api/config)
+var driveTickTimer = null, driveSubTimer = null;
+function driveAvailable() { return currentPlatform === 'tesla' && serverCanDrive && !!(window.fetch && window.ReadableStream); }
 function driveWanted() { return driveAvailable() && driveOn; }
+// YouTube filmleri sürüş modunda yok (iki ayrı kaynak: görüntü + ses)
+function driveMovieWanted() { return driveWanted() && movie.active && !movie.yt; }
 
 function DriveSource(url, options) {
   this.url = url; this.options = options; this.streaming = true;
@@ -3834,95 +3846,248 @@ DriveSource.prototype.start = function () {
   });
 };
 
-function driveCanvas() {
-  let c = document.getElementById('iptv-canvas');
+// Tuval ve altyazı katmanı, oynatılan panele taşınır (IPTV ya da Media Player)
+function drivePanelParts(panel) {
+  let c = document.getElementById('drive-canvas');
   if (!c) {
     c = document.createElement('canvas');
-    c.id = 'iptv-canvas';
-    iptvVideo.insertAdjacentElement('afterend', c);
-    // Ses kilitliyse dokununca aç
+    c.id = 'drive-canvas';
     c.addEventListener('pointerdown', driveResumeAudio);
   }
-  return c;
+  let s = document.getElementById('drive-sub');
+  if (!s) { s = document.createElement('div'); s.id = 'drive-sub'; s.className = 'drive-sub'; }
+  if (c.parentElement !== panel) {
+    const v = panel.querySelector('video');
+    if (v) v.insertAdjacentElement('afterend', c); else panel.appendChild(c);
+    c.insertAdjacentElement('afterend', s);
+  }
+  return { canvas: c, sub: s };
 }
 function driveResumeAudio() {
   const ao = drivePlayer && drivePlayer.audioOut;
   if (ao && ao.context && ao.context.state === 'suspended') ao.context.resume().catch(() => {});
 }
-function driveStop() {
+// keepView: film duraklatıldı (tuval görünür kalsın)
+function driveStop(keepView) {
   if (drivePlayer) { try { drivePlayer.destroy(); } catch {} drivePlayer = null; }
-  document.body.classList.remove('drive-play');
+  clearInterval(driveSubTimer); driveSubTimer = null;
+  if (keepView) return;
+  clearInterval(driveTickTimer); driveTickTimer = null;
+  document.querySelectorAll('.drive-play').forEach(p => p.classList.remove('drive-play'));
+  const s = document.getElementById('drive-sub');
+  if (s) { s.classList.remove('show'); s.textContent = ''; }
 }
 
-function playDrive(src, name, retry = 0) {
-  if (typeof JSMpeg === 'undefined') { setStatus('Sürüş modu yüklenemedi'); return; }
-  const token = playToken;
+// Ortak başlatıcı: o { panel, src, local, live, start, audio, sub, id, onEstablished, onEnd }
+function driveStart(o) {
+  if (typeof JSMpeg === 'undefined') { setStatus('Sürüş modu yüklenemedi'); return false; }
   driveStop();
-  document.body.classList.add('drive-play');
-  setStatus(retry ? 'Sürüş modu: yeniden bağlanıyor…' : 'Sürüş modu: kanal açılıyor…');
-  dbg(`sürüş modu: "${name}"${retry ? ' tekrar ' + retry : ''}`);
-  const h = lsGet('tp-drive-h', 720);
-  const url = '/api/drive?' + new URLSearchParams({ src, h: String(h) }).toString();
-  const canvas = driveCanvas();
+  const parts = drivePanelParts(o.panel);
+  o.panel.classList.add('drive-play');
+  const q = { src: o.src, live: o.live ? '1' : '0' };
+  if (o.local) q.local = '1';
+  if (o.start) q.start = String(o.start);
+  if (o.audio) q.audio = String(o.audio);
+  if (o.sub != null) q.sub = String(o.sub);
+  if (o.id) q.id = o.id;
+  const h = lsGet('tp-drive-h', 0);
+  if (h) q.h = String(h);
   try {
-    drivePlayer = new JSMpeg.Player(url, {
-      canvas, source: DriveSource, audio: true, video: true, autoplay: true,
+    drivePlayer = new JSMpeg.Player('/api/drive?' + new URLSearchParams(q).toString(), {
+      canvas: parts.canvas, source: DriveSource, audio: true, video: true, autoplay: true,
       pauseWhenHidden: false, videoBufferSize: 2 * 1024 * 1024, audioBufferSize: 256 * 1024, maxAudioLag: 0.5,
-      onSourceEstablished: () => { if (token === playToken) { setStatus(''); dbg('sürüş modu: görüntü geliyor'); driveResumeAudio(); } },
-      onDriveEnd: e => {
-        if (token !== playToken) return;
-        dbg('sürüş modu: akış kesildi ' + (e && e.message || ''));
-        if (retry < 5) setTimeout(() => { if (token === playToken) playDrive(src, name, retry + 1); }, 1500);
-        else setStatus('Akış kesildi, kanalı tekrar seçin');
-      }
+      onSourceEstablished: () => { driveResumeAudio(); if (o.onEstablished) o.onEstablished(); },
+      onDriveEnd: e => { if (o.onEnd) o.onEnd(e); }
     });
     driveResumeAudio();
+    return true;
   } catch (e) {
     setStatus('Sürüş modu açılamadı: ' + e.message);
+    return false;
   }
+}
+
+// Canlı kanal
+function playDrive(src, name, retry = 0) {
+  const token = playToken;
+  setStatus(retry ? 'Sürüş modu: yeniden bağlanıyor…' : 'Sürüş modu: kanal açılıyor…');
+  dbg(`sürüş modu: "${name}"${retry ? ' tekrar ' + retry : ''}`);
+  driveStart({
+    panel: document.getElementById('iptv-player-panel'), src, live: true,
+    onEstablished: () => { if (token === playToken) { setStatus(''); dbg('sürüş modu: görüntü geliyor'); } },
+    onEnd: e => {
+      if (token !== playToken) return;
+      dbg('sürüş modu: akış kesildi ' + (e && e.message || ''));
+      if (retry < 5) setTimeout(() => { if (token === playToken) playDrive(src, name, retry + 1); }, 1500);
+      else setStatus('Akış kesildi, kanalı tekrar seçin');
+    }
+  });
+}
+
+// Film/dizi: film oynatıcının kontrolleri (sarma, durdur, ses dili, altyazı) aynen kullanılır.
+// Oynatıcı bu nesneyi <video> gibi görür (MV()); sarma ve durdur/oynat akışı yeni konumdan başlatır.
+const driveVideo = {
+  paused: false, _pausedAt: 0, dataset: {}, seekable: { length: 0 }, audioTracks: null, duration: NaN,
+  get currentTime() {
+    if (this.paused) return this._pausedAt;
+    return drivePlayer && movie.pendingAt == null ? Math.max(0, drivePlayer.currentTime || 0) : 0;
+  },
+  set currentTime(v) { movieDrive(movie.offset + v); },
+  play() { if (this.paused) movieDrive(movie.offset + this._pausedAt); return Promise.resolve(); },
+  pause() {
+    if (this.paused) return;
+    this._pausedAt = this.currentTime;
+    this.paused = true;
+    movie.token++;
+    driveStop(true);
+    updateMovieUi(); showMovieControls(); saveMovieResume(false);
+  },
+  requestPictureInPicture() { return Promise.reject(new Error('yok')); },
+  getAttribute() { return null; }, removeAttribute() {}, load() {}, addEventListener() {},
+  addTextTrack() { return { cues: null, mode: '', addCue() {}, removeCue() {} }; }
+};
+async function movieDrive(at) {
+  const ctx = mvCtx();
+  const token = ctx.token();
+  const my = ++movie.token;
+  if (movie.mode !== 'drive') movie.preDrive = movie.mode;
+  at = Math.max(0, Math.floor(at || 0));
+  ctx.release();
+  movie.mode = 'drive'; movie.offset = at; movie.pendingAt = at; movie.streamCues = []; movie.absClock = false;
+  driveVideo.paused = false; driveVideo._pausedAt = 0;
+  ctx.panel.classList.add('drive-play');
+  drivePanelParts(ctx.panel);
+  setStatus(at ? 'Sürüş modu: ' + fmtTime(at) + ' konumundan açılıyor…' : 'Sürüş modu: film açılıyor…');
+  updateMovieUi();
+  await ensureMovieInfo();
+  if (token !== ctx.token() || my !== movie.token) return;
+  let autoExt = null;
+  if (!movie.subAuto) {
+    movie.subAuto = true;
+    const trSub = movie.info && !movie.sub && movie.info.subs.find(x => x.text && /^(tur|tr)$/i.test(x.lang) && !x.auto);
+    if (trSub && trSub.ext) autoExt = trSub;
+    else if (trSub) movie.sub = { kind: 'stream', n: trSub.n };
+  }
+  const sub = movie.sub && movie.sub.kind === 'stream' ? movie.sub.n : null;
+  const id = Math.random().toString(36).slice(2, 12);
+  dbg(`sürüş modu film: ${fmtTime(at)} ses=${movie.audio} altyazı=${sub == null ? '-' : sub}`);
+  const ok = driveStart({
+    panel: ctx.panel, src: movie.local || movie.url, local: !!movie.local, live: false,
+    start: at, audio: movie.audio, sub, id,
+    onEstablished: () => {
+      if (my !== movie.token) return;
+      movie.pendingAt = null; movie.driveRetry = 0;
+      setStatus(''); updateMovieUi();
+    },
+    onEnd: e => {
+      if (my !== movie.token) return;
+      const now = movieNow(), dur = movieDuration();
+      dbg('sürüş modu film: akış bitti ' + (e && e.message || '') + ' ' + fmtTime(now));
+      if (dur && now > dur - 20) {
+        saveMovieResume(true);
+        driveVideo._pausedAt = now - movie.offset; driveVideo.paused = true;
+        updateMovieUi(); showMovieControls();
+        return;
+      }
+      movie.driveRetry = (movie.driveRetry || 0) + 1;
+      if (movie.driveRetry <= 5) setTimeout(() => { if (my === movie.token) movieDrive(now); }, 1500);
+      else showToast('Akış kesildi, tekrar deneyin');
+    }
+  });
+  if (!ok) return;
+  if (autoExt) selectSub({ kind: 'ext', n: autoExt.n });
+  // Ekran güncelleme, kaldığın yeri kaydetme ve altyazı
+  clearInterval(driveTickTimer);
+  driveTickTimer = setInterval(() => {
+    if (!movie.active || movie.mode !== 'drive') return;
+    updateMovieUi();
+    driveShowCue();
+    if (!driveVideo.paused && movie.pendingAt == null && Date.now() - movie.lastSave > 10000) { movie.lastSave = Date.now(); saveMovieResume(false); }
+  }, 300);
+  // Dosyanın içindeki altyazı: sunucu akışla birlikte yazıyor
+  if (sub != null) {
+    const poll = () => fetch('/api/drive/sub/' + id, { cache: 'no-store' }).then(r => (r.ok ? r.text() : '')).then(t => {
+      if (my !== movie.token || !movie.sub || movie.sub.n !== sub) return;
+      const cues = parseSubtitles(t).map(c => ({ start: c.start + at, end: c.end + at, text: c.text }));
+      if (cues.length !== movie.streamCues.length) movie.streamCues = cues;
+    }).catch(() => {});
+    poll();
+    driveSubTimer = setInterval(poll, 3000);
+  }
+}
+// Altyazıyı tuvalin üstündeki katmanda göster
+function driveShowCue() {
+  const el = document.getElementById('drive-sub');
+  if (!el) return;
+  const src = !movie.sub ? [] : (movie.sub.kind === 'file' || movie.sub.kind === 'ext') ? (movie.fileCues || []) : movie.streamCues;
+  const now = movieNow();
+  const c = src.find(x => now >= x.start + movie.delay && now < x.end + movie.delay);
+  const text = c ? c.text.replace(/<[^>]+>/g, '') : '';
+  if (el.textContent !== text) el.textContent = text;
+  el.classList.toggle('show', !!text);
 }
 
 function setDriveMode(on, why) {
   if (!driveAvailable() || driveOn === on) return;
   driveOn = on;
   document.body.classList.toggle('drive-on', on);
-  const b = document.getElementById('drive-btn');
-  if (b) b.classList.toggle('active', on);
+  document.querySelectorAll('.drive-btn').forEach(b => b.classList.toggle('active', on));
   dbg(`sürüş modu ${on ? 'AÇIK' : 'KAPALI'} (${why})`);
   showToast(on ? (why === 'otomatik' ? '🚗 Görüntü dondu: sürüş moduna geçildi' : '🚗 Sürüş modu açık (araç hareketliyken de görüntü)')
                : 'Sürüş modu kapalı (tam kalite)');
+  if (movie.active && !movie.yt) {
+    const at = movieNow();
+    if (on) movieDrive(at);
+    else if (movie.mode === 'drive') {
+      driveStop();
+      if (movie.preDrive === 'direct' && !SERVER_EXT.test(movieExt(movie.url))) { movie.mode = 'direct'; movieDirect(at); }
+      else { movie.mode = 'session'; movieSession(at); }
+    }
+    return;
+  }
   if (lastLivePlay && liveChannelPlaying()) lastLivePlay();
 }
 
-// Sunucu ayarları geldikten sonra çağrılır (kutuda görüntü kodlama yok: düğme çıkmaz)
+// Sunucu ayarları geldikten sonra çağrılır (sürüş modu yoksa düğme çıkmaz)
 function driveInit() {
-  if (!driveAvailable() || document.getElementById('drive-btn')) return;
+  if (!driveAvailable() || document.querySelector('.drive-btn')) return;
   // JSMpeg'i önceden yükle (kanala dokunulduğunda ses de hemen açılsın)
   const s = document.createElement('script');
   s.src = 'jsmpeg.min.js';
   document.head.appendChild(s);
-  const panel = document.getElementById('iptv-player-panel');
-  const b = document.createElement('button');
-  b.id = 'drive-btn';
-  b.className = 'drive-btn';
-  b.title = 'Sürüş modu';
-  b.textContent = '🚗';
-  b.addEventListener('click', e => { e.stopPropagation(); setDriveMode(!driveOn, 'düğme'); });
-  panel.appendChild(b);
+  ['iptv-player-panel', 'mp-player-panel'].forEach(pid => {
+    const panel = document.getElementById(pid);
+    if (!panel) return;
+    const b = document.createElement('button');
+    b.className = 'drive-btn';
+    b.title = 'Sürüş modu';
+    b.textContent = '🚗';
+    b.addEventListener('pointerdown', e => e.stopPropagation());
+    b.addEventListener('click', e => { e.stopPropagation(); setDriveMode(!driveOn, 'düğme'); });
+    panel.appendChild(b);
+  });
   document.addEventListener('pointerdown', driveResumeAudio, true);
 
   // Otomatik algılama: ses/zaman ilerliyor ama ekrana yeni kare gelmiyorsa (araç hareket etti) sürüş moduna geç
   if ('requestVideoFrameCallback' in HTMLVideoElement.prototype) {
-    let frames = 0, lastFrames = 0, lastTime = 0, frozen = 0;
-    const onFrame = () => { frames++; iptvVideo.requestVideoFrameCallback(onFrame); };
-    iptvVideo.requestVideoFrameCallback(onFrame);
+    const frames = new WeakMap();
+    [iptvVideo, document.getElementById('mp-video')].forEach(v => {
+      if (!v) return;
+      frames.set(v, 0);
+      const onFrame = () => { frames.set(v, frames.get(v) + 1); v.requestVideoFrameCallback(onFrame); };
+      v.requestVideoFrameCallback(onFrame);
+    });
+    let lastV = null, lastFrames = 0, lastTime = 0, frozen = 0;
     setInterval(() => {
-      const t = iptvVideo.currentTime;
-      const playing = !driveOn && !iptvVideo.paused && iptvVideo.readyState >= 3 && iptvVideo.videoWidth > 0
-        && !movie.active && document.visibilityState === 'visible' && t - lastTime > 0.5;
-      if (playing && frames === lastFrames) frozen++; else frozen = 0;
-      lastFrames = frames; lastTime = t;
-      if (frozen >= 3 && lastLivePlay && liveChannelPlaying()) { frozen = 0; setDriveMode(true, 'otomatik'); }
+      const isMovie = movie.active;
+      const v = isMovie ? mvCtx().video : iptvVideo;
+      const eligible = !driveOn && frames.has(v) && (isMovie ? !movie.yt && movie.mode !== 'drive' : !!lastLivePlay && liveChannelPlaying());
+      const t = v.currentTime, f = frames.get(v) || 0;
+      const playing = eligible && v === lastV && !v.paused && v.readyState >= 3 && v.videoWidth > 0
+        && document.visibilityState === 'visible' && t - lastTime > 0.5;
+      if (playing && f === lastFrames) frozen++; else frozen = 0;
+      lastV = v; lastFrames = f; lastTime = t;
+      if (frozen >= 3) { frozen = 0; setDriveMode(true, 'otomatik'); }
     }, 1000);
   }
 }

@@ -21,6 +21,12 @@ hotspot'una bağlanır; Tesla tarayıcısında kutunun adresi açılınca Tesla 
 Player ayarları (M3U listeleri, Xtream hesapları, favoriler, kaldığın yer) kutuda saklanır ve
 güncellemelerde silinmez.
 
+## Sürüş modu (araç hareket halindeyken görüntü)
+
+Tesla tarayıcısı araç hareket ederken `<video>` görüntüsünü durduruyor. Kutunun ffmpeg'i bu yüzden H.264/HEVC
+görüntüyü çözüp hafif MPEG-1'e (480p) çevirebiliyor; Tesla bunu `<canvas>`'ta (JSMpeg) gösteriyor.
+Normal oynatmada (park halinde) kutu görüntüyü yine kodlamaz, yalnızca kopyalar.
+
 ## Derleme (GitHub Actions)
 
 `main` dalına push edince `.github/workflows/android-box.yml` çalışır:

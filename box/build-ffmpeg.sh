@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Tesla Player Box için Android ffmpeg/ffprobe derler (GitHub Actions'ta, NDK ile).
-# Görüntü KODLAMA yok (telefon işlemcisi canlı kodlamayı kaldırmaz): görüntü kopyalanır,
+# Normal oynatmada görüntü KODLANMAZ (telefon işlemcisi H.264 kodlamayı kaldırmaz): görüntü kopyalanır,
 # ses AAC'ye çevrilir, paket MP4/fMP4 HLS'e çevrilir, altyazılar WebVTT'ye çıkarılır.
+# Tek istisna Tesla "sürüş modu": görüntü çözülüp hafif MPEG-1'e (480p) çevrilir, ses MP2'ye
+# (Tesla araç hareketliyken <video>'yu donduruyor; MPEG-1 tarayıcıda JSMpeg ile <canvas>'a çiziliyor).
 #
 #   bash box/build-ffmpeg.sh <kaynak-klasörü> <çıktı-klasörü>
 # Çıktı: <çıktı>/<abi>/libffmpeg.so ve libffprobe.so  (APK'da yerel kütüphane gibi durur, çalıştırılabilir)
@@ -22,11 +24,11 @@ COMMON=(
   --enable-protocol=file,pipe,http,tcp,hls,httpproxy,data,concat
   --enable-demuxer=matroska,mov,mpegts,mpegtsraw,hls,avi,flv,aac,ac3,eac3,mp3,flac,ogg,wav,dts,truehd,webvtt,srt,ass,concat,data,mpegps,h264,hevc
   --enable-muxer=mp4,mov,ipod,hls,mpegts,webvtt,adts,null,segment,matroska,webm
-  --enable-decoder=aac,aac_latm,ac3,eac3,dca,mp3,mp3float,mp2,mp2float,opus,vorbis,flac,truehd,mlp,alac,pcm_s16le,pcm_s24le,pcm_s32le,pcm_s16be,pcm_f32le,pcm_dvd,pcm_bluray,subrip,ass,ssa,webvtt,mov_text,text,srt
-  --enable-encoder=aac,webvtt,mov_text,subrip,ass
+  --enable-decoder=h264,hevc,mpeg2video,mpeg4,mpeg1video,aac,aac_latm,ac3,eac3,dca,mp3,mp3float,mp2,mp2float,opus,vorbis,flac,truehd,mlp,alac,pcm_s16le,pcm_s24le,pcm_s32le,pcm_s16be,pcm_f32le,pcm_dvd,pcm_bluray,subrip,ass,ssa,webvtt,mov_text,text,srt
+  --enable-encoder=aac,webvtt,mov_text,subrip,ass,mpeg1video,mp2
   --enable-parser=h264,hevc,aac,aac_latm,ac3,mpegaudio,dca,opus,vorbis,flac,mpeg4video,mpegvideo,vp9,av1,mlp
   --enable-bsf=h264_mp4toannexb,hevc_mp4toannexb,aac_adtstoasc,extract_extradata,vp9_superframe,dts2pts,setts
-  --enable-filter=aresample,aformat,anull,null,format,abuffer,abuffersink,buffer,buffersink,copy,acopy,asetpts,setpts,volume,pan,channelmap
+  --enable-filter=scale,aresample,aformat,anull,null,format,abuffer,abuffersink,buffer,buffersink,copy,acopy,asetpts,setpts,volume,pan,channelmap
 )
 
 build() { # abi

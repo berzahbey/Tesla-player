@@ -302,6 +302,7 @@ app.get('/api/config', (req, res) => {
     box: BOX,
     ffmpeg: HAS_FFMPEG,
     videoEncode: HAS_FFMPEG && !NO_VIDEO_ENCODE,
+    drive: driveOk,
     xtreamEnabled: !!(XTREAM_SERVER && XTREAM_USERNAME && XTREAM_PASSWORD)
   });
 });
@@ -2358,55 +2359,96 @@ app.post('/api/session/stop', (req, res) => {
 });
 
 // ---- Sürüş modu (Tesla): araç hareket halindeyken Tesla tarayıcısı <video> öğesini donduruyor.
-// Görüntü <canvas>'a JSMpeg ile çizilirse etkilenmiyor. Burada kanal ffmpeg ile MPEG-1 + MP2
+// Görüntü <canvas>'a JSMpeg ile çizilirse etkilenmiyor. Burada kanal/film ffmpeg ile MPEG-1 + MP2
 // olarak MPEG-TS'e çevrilip HTTP üzerinden akıtılır (gerçek zamanlı). Diğer cihazlar bu ucu kullanmaz.
+// Kutuda da çalışır (kutunun ffmpeg'inde MPEG-1 kodlayıcı varsa); kutuda varsayılan 480p.
+let driveOk = false;
+(function testDrive() {
+  if (!HAS_FFMPEG) return;
+  const t = spawn(FFMPEG_BIN, ['-hide_banner', '-encoders']);
+  let out = '';
+  t.stdout.on('data', d => { out += d; });
+  t.on('exit', () => {
+    driveOk = /\bmpeg1video\b/.test(out) && /\bmp2\b/.test(out);
+    console.log('Sürüş modu: ' + (driveOk ? 'hazır' : 'yok (ffmpeg MPEG-1 kodlayamıyor)'));
+  });
+  t.on('error', () => {});
+})();
+const DRIVE_DEFAULT_H = BOX ? 480 : 720;
 let driveProc = null;
+const driveSubFile = id => path.join(HLS_TMP_ROOT, 'drive-' + id + '.vtt');
 app.get('/api/drive', (req, res) => {
-  if (NO_VIDEO_ENCODE) return res.status(501).json({ error: 'Bu sunucuda görüntü kodlama yok' });
+  if (!driveOk) return res.status(501).json({ error: 'Bu sunucuda sürüş modu yok' });
+  const live = req.query.live !== '0';
+  const isLocal = req.query.local === '1';
   let input;
-  try { input = resolveRemoteSrc(String(req.query.src || '')); } catch (e) { return res.status(400).json({ error: e.message }); }
-  if (!input || !/^https?:\/\//i.test(input)) return res.status(400).json({ error: 'src gerekli' });
-  const H = [360, 480, 540, 720].includes(parseInt(req.query.h, 10)) ? parseInt(req.query.h, 10) : 720;
+  try {
+    input = isLocal ? safeResolve(String(req.query.src || '')) : resolveRemoteSrc(String(req.query.src || ''));
+  } catch (e) { return res.status(400).json({ error: e.message }); }
+  if (input && !isLocal && input.startsWith('/')) input = `http://127.0.0.1:${PORT}${input}`;
+  if (!input || (!isLocal && !/^https?:\/\//i.test(input))) return res.status(400).json({ error: 'src gerekli' });
+  const reqH = parseInt(req.query.h, 10);
+  const H = [360, 480, 540, 720].includes(reqH) ? reqH : DRIVE_DEFAULT_H;
   const vb = H >= 720 ? '2500k' : H >= 540 ? '1800k' : '1200k';
+  const start = live ? 0 : Math.max(0, parseFloat(req.query.start) || 0);
+  const audio = Math.max(0, parseInt(req.query.audio, 10) || 0);
+  const sub = /^\d+$/.test(String(req.query.sub || '')) ? parseInt(req.query.sub, 10) : null;
+  const id = /^[a-z0-9]{6,32}$/i.test(String(req.query.id || '')) ? String(req.query.id) : null;
 
   // Sağlayıcı tek bağlantıya izin veriyor: önceki sürüş akışını ve canlı oturumları kapat
   if (driveProc) { try { driveProc.kill('SIGKILL'); } catch {} driveProc = null; }
-  for (const [id, s] of sessions) if (s.live) stopSession(id);
+  for (const [sid, s] of sessions) if (s.live) stopSession(sid);
 
   const args = ['-hide_banner', '-loglevel', 'warning', '-fflags', '+genpts+discardcorrupt'];
-  const isHls = /\.m3u8(\?|$)/i.test(input);
+  const isHls = !isLocal && /\.m3u8(\?|$)/i.test(input);
   if (isHls) {
-    // Canlı HLS kendi aracımız üzerinden (sağlayıcı ffmpeg'in doğrudan liste yenilemesini reddediyor)
+    // HLS kendi aracımız üzerinden (sağlayıcı ffmpeg'in doğrudan liste yenilemesini reddediyor)
     input = `http://127.0.0.1:${PORT}/api/xtream-stream?url=${encodeURIComponent(input)}`;
-    args.push('-live_start_index', '-3', '-seg_max_retry', '5', '-http_multiple', '0', '-allowed_extensions', 'ALL');
+    if (live) args.push('-live_start_index', '-3', '-seg_max_retry', '5', '-http_multiple', '0');
+    args.push('-allowed_extensions', 'ALL');
     if (hlsPickyOpt) args.push('-extension_picky', '0');
-  } else {
+  } else if (!isLocal) {
     args.push('-user_agent', uaFor(input), '-reconnect', '1', '-reconnect_streamed', '1',
       '-reconnect_on_network_error', '1', '-reconnect_delay_max', '5');
   }
   // Gerçek zamanlı oku: JSMpeg gelen her şeyi hemen oynatır, hızlı gelirse görüntü koşar
-  if (readrateOk) args.push('-readrate', '1', '-readrate_initial_burst', '2');
+  if (readrateOk) args.push('-readrate', '1', '-readrate_initial_burst', live ? '2' : '3');
   else args.push('-re');
   // Donanımla çöz (4K/HEVC kanallarda işlemciyi rahatlatır); olmazsa ffmpeg yazılıma döner
   if (vaapiOk) args.push('-hwaccel', 'vaapi', '-hwaccel_device', VAAPI_DEVICE);
+  if (start > 0) args.push('-ss', String(start));
   args.push('-analyzeduration', '2000000', '-i', input,
-    '-map', '0:v:0?', '-map', '0:a:0?',
+    '-map', '0:v:0?', '-map', `0:a:${audio}?`,
     '-vf', `scale=-2:min(${H}\\,ih),format=yuv420p`, '-r', '25',
     '-c:v', 'mpeg1video', '-b:v', vb, '-maxrate', vb, '-bufsize', '1000k', '-bf', '0', '-g', '25',
     '-c:a', 'mp2', '-b:a', '128k', '-ar', '44100', '-ac', '2',
     '-f', 'mpegts', '-muxdelay', '0.001', 'pipe:1');
+  // Film altyazısı (dosyanın içindeki yazı altyazı): akışla birlikte dosyaya yazılır, istemci okur
+  // (zamanlar akışın başından itibaren; istemci başlangıç saniyesini ekler)
+  let subPath = null;
+  if (!live && sub != null && id) {
+    subPath = driveSubFile(id);
+    try { fs.mkdirSync(HLS_TMP_ROOT, { recursive: true }); fs.rmSync(subPath, { force: true }); } catch {}
+    args.push('-map', `0:s:${sub}`, '-c:s', 'webvtt', '-flush_packets', '1', '-f', 'webvtt', subPath);
+  }
 
   const ff = spawn(FFMPEG_BIN, args);
   driveProc = ff;
-  console.log(`Sürüş modu akışı başladı (${H}p)`);
+  console.log(`Sürüş modu akışı başladı (${live ? 'canlı' : 'film ' + Math.round(start) + ' sn'}, ${H}p)`);
   res.writeHead(200, { 'Content-Type': 'video/mp2t', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
   ff.stdout.pipe(res);
   ff.stderr.on('data', d => { const s = redact(d).trim(); if (s) console.log('sürüş ffmpeg: ' + s.slice(0, 300)); });
+  const cleanSub = () => { if (subPath) setTimeout(() => { try { fs.rmSync(subPath, { force: true }); } catch {} }, 60000); };
   const stop = () => { try { ff.kill('SIGKILL'); } catch {} if (driveProc === ff) driveProc = null; };
-  ff.on('exit', () => { if (driveProc === ff) driveProc = null; try { res.end(); } catch {} });
+  ff.on('exit', () => { if (driveProc === ff) driveProc = null; try { res.end(); } catch {} cleanSub(); });
   ff.on('error', () => { try { res.end(); } catch {} });
   req.on('close', stop);
   res.on('close', stop);
+});
+app.get('/api/drive/sub/:id', (req, res) => {
+  if (!/^[a-z0-9]{6,32}$/i.test(req.params.id)) return res.status(400).end();
+  res.set('Cache-Control', 'no-store');
+  fs.readFile(driveSubFile(req.params.id), 'utf-8', (err, text) => res.type('text/vtt').send(err ? '' : text));
 });
 
 // Kimse izlemiyorsa ffmpeg'i kapat (bağlantı ve CPU sızıntısını önler)

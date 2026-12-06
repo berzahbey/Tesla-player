@@ -30,6 +30,13 @@ docker compose up -d --build
 - Intel GPU'lu sunucularda (`/dev/dri`) dönüştürme donanımla (VAAPI) yapılır; yoksa yazılımla (libx264) yapılır. Kapatmak için `DISABLE_VAAPI=1`.
 - İsteğe bağlı: `TRANSCODE_MAX_HEIGHT` (varsayılan `1080`).
 
+## Tesla: sürüş modu (araç hareket halindeyken görüntü)
+
+- Tesla tarayıcısı araç hareket ederken `<video>` görüntüsünü durduruyor (ses devam ediyor). Sürüş modunda kanal/film sunucuda ffmpeg ile hafif MPEG-1'e çevrilir ve tarayıcıda JSMpeg ile `<canvas>`'a çizilir; Tesla bunu durdurmaz.
+- Yalnızca Tesla'da etkin: görüntü donunca kendiliğinden geçer, oynatıcıdaki 🚗 düğmesiyle elle açılıp kapatılır. Telefon, tablet, PC ve TV'de oynatma değişmez.
+- Canlı TV, M3U/Xtream filmleri ve dizileri, Media Player dosyaları: sarma, durdur/oynat, kaldığın yer, ses dili ve altyazı (dosyadaki, harici ve yüklenen) çalışır. YouTube sürüş modunda yok.
+- dedplay sunucusunda 720p, kutuda (Tesla Player Box) 480p.
+
 ## Film oynatıcı (M3U ve Xtream filmleri / dizileri)
 
 - Filmler için kendi kontrolleri: durdur/oynat, 10 sn geri / 30 sn ileri, filmin tamamında sarma çubuğu, kaldığı yerden devam (her film ayrı, sunucuda saklanır).
