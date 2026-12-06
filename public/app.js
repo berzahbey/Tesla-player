@@ -4121,7 +4121,7 @@ function bkFmt(s) {
 }
 function bkSpeedText(v) { return v.toFixed(1).replace('.', ',') + '×'; }
 function bkProg(id) { return (bk.lib && bk.lib.progress && bk.lib.progress[id]) || null; }
-function bkCoverUrl(b) { return '/api/books/cover?id=' + b.id; }
+function bkCoverUrl(b) { return '/api/books/cover?id=' + b.id + '&k=2'; }  // k: eski 'kapak yok' önbelleğini atlatır
 function bkTrackName(b, i) { return b.tracks[i].split('/').pop().replace(/\.[^.]+$/, ''); }
 function bkActive() { return !!(bkAudio.getAttribute('src') && !bkAudio.paused); }
 
