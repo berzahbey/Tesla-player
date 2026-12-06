@@ -981,13 +981,212 @@ app.post('/api/state/music', (req, res) => {
   res.json({ ok: true });
 });
 
+// ---- Sesli kitaplar ----
+// Seçilen klasörler (sunucuda farklı diskler / kutuda dahili hafıza, SD kart) taranır. Bir kitap:
+//  - içinde ses dosyaları olan klasör (dosyalar bölümler; "CD1", "Disk 2", "Bölüm 3" alt klasörleri de aynı kitabın parçası)
+//  - ya da tek bir .m4b dosyası (bölümleri dosyanın içinde)
+// Kapak: klasördeki cover.jpg/folder.jpg (ya da tek resim), yoksa dosyanın içine gömülü kapak.
+// Her kitabın kaldığı yer (bölüm + saniye + hız) state.bookProgress'te: sunucuda sunucuya, kutuda kutuya kaydedilir.
+const BOOK_AUDIO_EXT = new Set([...MUSIC_AUDIO_EXT, '.m4b']);
+const BOOK_DISC_RE = /^(cd|disc|disk|part|parça|parca|kısım|kisim|bölüm|bolum|cilt)[\s._-]*\d+/i;
+const BOOK_IMG_RE = /\.(jpe?g|png|webp)$/i;
+const BOOK_INDEX_FILE = path.join(DATA_DIR, 'book-index.json');
+function bookFolders() { return Array.isArray(state.bookFolders) ? state.bookFolders : []; }
+function bookCmp(a, b) { return a.localeCompare(b, 'tr', { numeric: true, sensitivity: 'base' }); }
+function bookIdOf(p) { return require('crypto').createHash('sha1').update(musicKey(p)).digest('hex').slice(0, 16); }
+let bookIndex = (() => { try { return JSON.parse(fs.readFileSync(BOOK_INDEX_FILE, 'utf-8')); } catch { return null; } })();
+let bookScan = null, bookScanAgain = false, bookMissingRetries = 0;
+
+async function bookListDir(absDir) {
+  const dirs = [], files = [];
+  let entries;
+  try { entries = await fs.promises.readdir(absDir, { withFileTypes: true }); } catch { return { dirs, files }; }
+  for (const e of entries) {
+    if (e.name.startsWith('.')) continue;
+    let isDir = e.isDirectory(), isFile = e.isFile();
+    if (e.isSymbolicLink()) {
+      try { const st = await fs.promises.stat(path.join(absDir, e.name)); isDir = st.isDirectory(); isFile = st.isFile(); } catch { continue; }
+    }
+    if (isDir && !MUSIC_SKIP_DIRS.has(e.name.toLowerCase())) dirs.push(e.name);
+    else if (isFile) files.push(e.name);
+  }
+  dirs.sort(bookCmp); files.sort(bookCmp);
+  return { dirs, files };
+}
+const bookIsAudio = n => BOOK_AUDIO_EXT.has(path.extname(n).toLowerCase());
+const bookCoverIn = files => files.find(n => MUSIC_COVER_RE.test(n)) || (files.filter(n => BOOK_IMG_RE.test(n)).length === 1 ? files.find(n => BOOK_IMG_RE.test(n)) : '');
+
+async function bookWalk(virtDir, absDir, depth, out) {
+  if (depth > MUSIC_MAX_DEPTH) return;
+  const { dirs, files } = await bookListDir(absDir);
+  const audio = files.filter(bookIsAudio);
+  const cover = bookCoverIn(files);
+  const parent = path.posix.basename(path.posix.dirname(virtDir));
+  // Alt başlık: klasör kitabında üst klasör (çoğu zaman yazar), .m4b'de bulunduğu klasör
+  const add = (p, title, tracks, cov, sub) => {
+    out.push({ id: bookIdOf(p), path: p, dir: virtDir, title, sub: sub && sub !== '.' ? sub : '', tracks, cover: cov || '' });
+    bookScan.found++;
+  };
+  // Tek dosyalık kitaplar (.m4b): her biri ayrı kitap
+  for (const n of audio.filter(n => path.extname(n).toLowerCase() === '.m4b')) add(virtDir + '/' + n, n.replace(/\.m4b$/i, ''), [n], cover, path.posix.basename(virtDir));
+  // Diğer ses dosyaları + CD1/CD2… alt klasörleri: tek kitap
+  const tracks = audio.filter(n => path.extname(n).toLowerCase() !== '.m4b');
+  let cov = cover;
+  const others = [];
+  for (const d of dirs) {
+    if (!BOOK_DISC_RE.test(d)) { others.push(d); continue; }
+    const sub = await bookListDir(path.join(absDir, d));
+    const a = sub.files.filter(n => bookIsAudio(n) && path.extname(n).toLowerCase() !== '.m4b');
+    if (!a.length) { others.push(d); continue; }
+    tracks.push(...a.map(n => d + '/' + n));
+    if (!cov && bookCoverIn(sub.files)) cov = d + '/' + bookCoverIn(sub.files);
+  }
+  if (tracks.length) add(virtDir, path.posix.basename(virtDir), tracks, cov, parent);
+  for (const d of others) await bookWalk(virtDir + '/' + d, path.join(absDir, d), depth + 1, out);
+}
+
+async function bookRunScan() {
+  if (bookScan) { bookScanAgain = true; return; }
+  bookScan = { found: 0, startedAt: Date.now() };
+  try {
+    // SD kart / disk geç bağlanabilir: seçili klasör yoksa eski listeyi silme, sonra tekrar dene
+    const missing = bookFolders().filter(f => { try { return !fs.statSync(safeResolve(f)).isDirectory(); } catch { return true; } });
+    if (missing.length && bookMissingRetries < 20) {
+      bookMissingRetries++;
+      setTimeout(bookRunScan, 15000);
+      return;
+    }
+    bookMissingRetries = 0;
+    const out = [];
+    const seen = [];
+    for (const f of bookFolders()) {
+      const norm = String(f).split('/').filter(Boolean).join('/');
+      if (seen.some(s => norm === s || norm.startsWith(s + '/'))) continue;
+      seen.push(norm);
+      let abs;
+      try { abs = safeResolve(norm); } catch { continue; }
+      await bookWalk(norm, abs, 0, out);
+    }
+    out.sort((a, b) => bookCmp(a.title, b.title));
+    bookIndex = { version: 1, folders: bookFolders().slice(), scannedAt: Date.now(), books: out };
+    try { writeFileDurable(BOOK_INDEX_FILE, JSON.stringify(bookIndex)); } catch (e) { console.error('Sesli kitap listesi kaydedilemedi:', e.message); }
+    console.log(`Sesli kitap: ${out.length} kitap (${Math.round((Date.now() - bookScan.startedAt) / 1000)} sn)`);
+  } catch (e) {
+    console.error('Sesli kitap taraması hatası:', e.message);
+  } finally {
+    bookScan = null;
+    if (bookScanAgain) { bookScanAgain = false; setImmediate(bookRunScan); }
+  }
+}
+if (bookFolders().length) setTimeout(bookRunScan, 6000);
+function bookFind(id) { return bookIndex && bookIndex.books.find(b => b.id === id); }
+
+app.get('/api/books/library', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const idx = bookIndex && JSON.stringify(bookIndex.folders) === JSON.stringify(bookFolders()) ? bookIndex : null;
+  res.json({
+    folders: bookFolders(), scanning: bookScan ? { found: bookScan.found } : null,
+    books: idx ? idx.books : [], progress: state.bookProgress || {}, speed: state.bookSpeed || 1
+  });
+});
+app.post('/api/books/folders', (req, res) => {
+  const list = Array.isArray(req.body && req.body.folders) ? req.body.folders : [];
+  const clean = [];
+  for (const f of list) {
+    const norm = String(f || '').split('/').filter(Boolean).join('/');
+    if (!norm || clean.includes(norm)) continue;
+    try { if (fs.statSync(safeResolve(norm)).isDirectory()) clean.push(norm); } catch {}
+  }
+  state.bookFolders = clean;
+  saveState(state);
+  if (!clean.length) { bookIndex = null; try { fs.unlinkSync(BOOK_INDEX_FILE); } catch {} }
+  else bookRunScan();
+  res.json({ ok: true, folders: clean });
+});
+app.post('/api/books/rescan', (req, res) => { bookRunScan(); res.json({ ok: true }); });
+// Kaldığı yer: bölüm, saniye, hız (her kitap ayrı)
+app.post('/api/books/progress', (req, res) => {
+  const b = req.body || {};
+  const id = String(b.id || '');
+  if (!/^[0-9a-f]{16}$/.test(id)) return res.status(400).json({ error: 'id?' });
+  const speed = Math.min(3, Math.max(0.5, Math.round((Number(b.speed) || 1) * 10) / 10));
+  state.bookProgress = state.bookProgress || {};
+  state.bookProgress[id] = {
+    track: Math.max(0, parseInt(b.track, 10) || 0),
+    position: Math.max(0, Number(b.position) || 0),
+    speed, done: !!b.done, updated: Date.now()
+  };
+  state.bookSpeed = speed;
+  saveState(state);
+  res.json({ ok: true });
+});
+// Kapak: klasördeki resim, yoksa dosyalara gömülü kapak (bir kez çıkarılır, saklanır)
+app.get('/api/books/cover', async (req, res) => {
+  try {
+    const b = bookFind(String(req.query.id || ''));
+    if (!b) return res.status(404).end();
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    if (b.cover) return res.sendFile(safeResolve(b.dir + '/' + b.cover));
+    const key = 'bk-' + b.id;
+    fs.mkdirSync(COVER_DIR, { recursive: true });
+    for (const [ext, m] of [['jpg', 'image/jpeg'], ['png', 'image/png'], ['webp', 'image/webp'], ['gif', 'image/gif']]) {
+      const f = path.join(COVER_DIR, key + '.' + ext);
+      if (fs.existsSync(f)) { res.setHeader('Content-Type', m); return res.sendFile(f); }
+    }
+    if (fs.existsSync(path.join(COVER_DIR, key + '.none'))) return res.status(404).end();
+    for (const t of b.tracks.slice(0, 3)) {
+      let file;
+      try { file = safeResolve(b.dir + '/' + t); } catch { continue; }
+      const c = await extractCover(file).catch(() => null);
+      if (c) {
+        const ext = c.mime === 'image/png' ? 'png' : c.mime === 'image/webp' ? 'webp' : c.mime === 'image/gif' ? 'gif' : 'jpg';
+        const out = path.join(COVER_DIR, key + '.' + ext);
+        fs.writeFileSync(out, c.data);
+        res.setHeader('Content-Type', c.mime);
+        return res.sendFile(out);
+      }
+    }
+    fs.writeFileSync(path.join(COVER_DIR, key + '.none'), '');
+    res.status(404).end();
+  } catch { res.status(404).end(); }
+});
+// Tek dosyalık kitabın (.m4b) içindeki bölümler
+const bookChapterCache = new Map();
+app.get('/api/books/chapters', (req, res) => {
+  const b = bookFind(String(req.query.id || ''));
+  if (!b || b.tracks.length !== 1) return res.json({ chapters: [] });
+  if (bookChapterCache.has(b.id)) return res.json(bookChapterCache.get(b.id));
+  if (!HAS_FFMPEG) return res.json({ chapters: [] });
+  let file;
+  try { file = safeResolve(b.dir + '/' + b.tracks[0]); } catch { return res.json({ chapters: [] }); }
+  const p = spawn(FFPROBE_BIN, ['-v', 'error', '-show_chapters', '-show_entries', 'format=duration', '-of', 'json', file]);
+  let o = '';
+  p.stdout.on('data', d => { o += d; });
+  const timer = setTimeout(() => { try { p.kill('SIGKILL'); } catch {} }, 20000);
+  p.on('error', () => {});
+  p.on('close', () => {
+    clearTimeout(timer);
+    let j = {};
+    try { j = JSON.parse(o); } catch {}
+    const chapters = (j.chapters || []).map((c, i) => ({
+      start: parseFloat(c.start_time) || 0, end: parseFloat(c.end_time) || 0,
+      title: (c.tags && (c.tags.title || c.tags.TITLE)) || 'Bölüm ' + (i + 1)
+    }));
+    const r = { chapters, duration: parseFloat(j.format && j.format.duration) || 0 };
+    bookChapterCache.set(b.id, r);
+    res.json(r);
+  });
+});
+
 // ---- Dosyalar: uzak kaynaklar (dedplay, SMB, Google Drive), kopyalama, yükleme ----
 const srcCtx = { DATA_DIR, safeResolve, mime, isBox: BOX, mediaRoots: boxMediaRoots };
-let musicRescanTimer = null;
+let musicRescanTimer = null, bookRescanTimer = null;
 // Kopyalama/yükleme/silmeden sonra: müzik klasörlerinden birini etkilediyse kütüphaneyi yenile
 srcCtx.onCopied = dest => {
   const d = String(dest || '').split('/').filter(Boolean).join('/');
-  if (!musicFolders().some(f => d === f || d.startsWith(f + '/') || f.startsWith(d + '/'))) return;
+  const hit = list => list.some(f => d === f || d.startsWith(f + '/') || f.startsWith(d + '/'));
+  if (hit(bookFolders())) { clearTimeout(bookRescanTimer); bookRescanTimer = setTimeout(bookRunScan, 3000); }
+  if (!hit(musicFolders())) return;
   clearTimeout(musicRescanTimer);
   musicRescanTimer = setTimeout(musicRunScan, 3000);
 };
@@ -1012,7 +1211,7 @@ app.get('/api/files', async (req, res) => {
     const dirPath = safeResolve(relPath);
     const entries = fs.readdirSync(dirPath, { withFileTypes: true });
     const videoExt = ['.mp4', '.mkv', '.avi', '.mov', '.webm', '.m4v', '.ts'];
-    const audioExt = ['.mp3', '.flac', '.wav', '.aac', '.m4a', '.ogg', '.oga', '.opus'];
+    const audioExt = ['.mp3', '.flac', '.wav', '.aac', '.m4a', '.m4b', '.ogg', '.oga', '.opus'];
 
     const items = entries
       .filter(e => !e.name.startsWith('.'))
@@ -1056,7 +1255,7 @@ app.get('/stream', async (req, res) => {
     const range = req.headers.range;
     // ffmpeg yokken MKV doğrudan verilir: Chromium (Tesla tarayıcısı) H.264/VP9 + AAC/Opus içeren
     // MKV'yi "video/webm" olarak açabiliyor (Matroska ile WebM aynı kap).
-    const contentType = ext === 'mkv' ? 'video/webm' : (mime.lookup(filePath) || 'application/octet-stream');
+    const contentType = ext === 'mkv' ? 'video/webm' : ext === 'm4b' ? 'audio/mp4' : (mime.lookup(filePath) || 'application/octet-stream');
 
     if (range && /^bytes=\d*-\d*$/.test(range.trim()) && range.trim() !== 'bytes=-') {
       const parts = range.trim().replace(/bytes=/, '').split('-');

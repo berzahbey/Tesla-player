@@ -3524,10 +3524,20 @@ function muApplyResume() {
 
 // ---- Klasör seçme penceresi ----
 const muDlg = { selected: [], path: '' };
-function muOpenSetup() {
-  muDlg.selected = (mu.lib && mu.lib.folders) ? mu.lib.folders.slice() : [];
+function muOpenSetup(target) {
+  muDlg.target = target === 'books' ? 'books' : 'music';
+  const books = muDlg.target === 'books';
+  const lib = books ? bk.lib : mu.lib;
+  muDlg.selected = (lib && lib.folders) ? lib.folders.slice() : [];
   muDlg.path = '';
-  $mu('mu-dlg').classList.remove('hidden');
+  const dlg = $mu('mu-dlg');
+  document.getElementById(books ? 'books' : 'music').appendChild(dlg);
+  if (!muDlg.texts) muDlg.texts = { h: dlg.querySelector('h3').textContent, hint: dlg.querySelector('.mu-dlg-hint').textContent };
+  dlg.querySelector('h3').textContent = books ? 'Sesli kitap klasörleri' : muDlg.texts.h;
+  dlg.querySelector('.mu-dlg-hint').textContent = books
+    ? 'Sesli kitaplarının olduğu klasörleri seç (farklı disklerde olabilir). Her kitap bir klasör (bölümler içindeki dosyalar) ya da tek bir .m4b dosyası. Alt klasörler de taranır.'
+    : muDlg.texts.hint;
+  dlg.classList.remove('hidden');
   muDlgLoad('');
 }
 function muDlgRenderSelected() {
@@ -3583,10 +3593,11 @@ function muDlgRow(f, canOpen) {
 async function muDlgSave() {
   $mu('mu-dlg-save').textContent = 'Kaydediliyor…';
   try {
-    await fetch('/api/music/folders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ folders: muDlg.selected }) });
+    await fetch(muDlg.target === 'books' ? '/api/books/folders' : '/api/music/folders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ folders: muDlg.selected }) });
   } catch {}
   $mu('mu-dlg-save').textContent = 'Kaydet ve tara';
   $mu('mu-dlg').classList.add('hidden');
+  if (muDlg.target === 'books') { bk.view = 'all'; setTimeout(bkLoadLibrary, 400); return; }
   mu.folder = ''; mu.playlist = -1;
   setTimeout(muLoadLibrary, 400);
 }
@@ -3603,7 +3614,7 @@ $mu('mu-search').addEventListener('input', e => {
   clearTimeout(muSearchTimer);
   muSearchTimer = setTimeout(() => { mu.search = e.target.value; muRender(); }, 250);
 });
-$mu('mu-setup-btn').addEventListener('click', muOpenSetup);
+$mu('mu-setup-btn').addEventListener('click', () => muOpenSetup('music'));
 $mu('mu-dlg-cancel').addEventListener('click', () => $mu('mu-dlg').classList.add('hidden'));
 $mu('mu-dlg-save').addEventListener('click', muDlgSave);
 $mu('mu-play').addEventListener('click', () => {
@@ -3744,6 +3755,7 @@ async function init() {
   fxLoadSources().then(() => loadDir(appState.mediaPlayerLastPath || ''));
   fxPollJobs();
   musicInit();
+  bkInit();
   initYoutube();
 }
 
@@ -3768,14 +3780,18 @@ function steerZap(step, how) {
 function musicActive() { return !!(muAudio && muAudio.getAttribute('src') && !muAudio.paused); }
 if ('mediaSession' in navigator) {
   const set = (a, fn) => { try { navigator.mediaSession.setActionHandler(a, fn); } catch {} };
-  set('play', () => { if (musicActive() || (muAudio.getAttribute('src') && activeVideo().paused && !movie.active)) muAudio.play().catch(() => {}); else nowTarget().play().catch(() => {}); });
-  set('pause', () => { if (musicActive()) muAudio.pause(); else nowTarget().pause(); });
+  set('play', () => { if (bk.recent && bkAudio.getAttribute('src')) return bkAudio.play().catch(() => {}); if (musicActive() || (muAudio.getAttribute('src') && activeVideo().paused && !movie.active)) muAudio.play().catch(() => {}); else nowTarget().play().catch(() => {}); });
+  set('pause', () => { if (bkActive()) return bkAudio.pause(); if (musicActive()) muAudio.pause(); else nowTarget().pause(); });
+  set('seekbackward', () => { if (bkActive()) bkSkip(-30); else seekAnyBy(-10); });
+  set('seekforward', () => { if (bkActive()) bkSkip(30); else seekAnyBy(30); });
   set('nexttrack', () => {
+    if (bkActive()) return bkSkip(30);
     if (musicActive()) return muNext(false);
     if (liveChannelPlaying()) return steerZap(1, 'medya ileri');
     seekAnyBy(30);
   });
   set('previoustrack', () => {
+    if (bkActive()) return bkSkip(-30);
     if (musicActive()) return muPrev();
     if (liveChannelPlaying()) return steerZap(-1, 'medya geri');
     seekAnyBy(-10);
@@ -4090,6 +4106,252 @@ function driveInit() {
       if (frozen >= 3) { frozen = 0; setDriveMode(true, 'otomatik'); }
     }, 1000);
   }
+}
+
+// ===== Sesli kitap =====
+// Kitaplar seçilen klasörlerden (sunucuda birden çok disk, kutuda dahili hafıza / SD kart) gelir.
+// Her kitabın kaldığı yer (bölüm, saniye, hız) sunucuya (kutuda kutuya) kaydedilir; kitap açılınca oradan devam eder.
+const bk = { lib: null, view: 'continue', search: '', book: null, track: 0, chapters: [], pendingSeek: null, lastSave: 0, speed: 1, recent: false };
+const bkAudio = document.getElementById('bk-audio');
+const $bk = id => document.getElementById(id);
+function bkFmt(s) {
+  if (!isFinite(s) || s < 0) s = 0;
+  const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = Math.floor(s % 60);
+  return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0');
+}
+function bkSpeedText(v) { return v.toFixed(1).replace('.', ',') + '×'; }
+function bkProg(id) { return (bk.lib && bk.lib.progress && bk.lib.progress[id]) || null; }
+function bkCoverUrl(b) { return '/api/books/cover?id=' + b.id; }
+function bkTrackName(b, i) { return b.tracks[i].split('/').pop().replace(/\.[^.]+$/, ''); }
+function bkActive() { return !!(bkAudio.getAttribute('src') && !bkAudio.paused); }
+
+async function bkLoadLibrary() {
+  try { bk.lib = await fetch('/api/books/library').then(r => r.json()); } catch { bk.lib = null; }
+  if (bk.lib && bk.lib.scanning) setTimeout(bkLoadLibrary, 2500);
+  bkRender();
+  // Son dinlenen kitabı oynatıcıya hazırla (kendiliğinden çalmaz)
+  if (!bk.book && bk.lib && bk.lib.books.length) {
+    const last = Object.entries(bk.lib.progress || {}).filter(([, p]) => !p.done).sort((a, b) => b[1].updated - a[1].updated)
+      .map(([id]) => bk.lib.books.find(b => b.id === id)).find(Boolean);
+    if (last) bkOpen(last, false);
+  }
+}
+
+function bkRender() {
+  const list = $bk('bk-list');
+  list.innerHTML = '';
+  document.querySelectorAll('.bk-view').forEach(b => b.classList.toggle('active', b.dataset.view === bk.view));
+  if (!bk.lib || !bk.lib.folders.length) {
+    list.innerHTML = '<div class="mu-empty">Sesli kitaplarının olduğu klasörleri seç (birden fazla klasör ve disk olabilir).</div>';
+    return;
+  }
+  let books = bk.lib.books.slice();
+  const q = bk.search.trim().toLocaleLowerCase('tr');
+  if (q) books = books.filter(b => (b.title + ' ' + b.sub).toLocaleLowerCase('tr').includes(q));
+  else if (bk.view === 'continue') {
+    books = books.filter(b => { const p = bkProg(b.id); return p && !p.done; })
+      .sort((a, b) => bkProg(b.id).updated - bkProg(a.id).updated);
+  }
+  if (!books.length) {
+    list.innerHTML = `<div class="mu-empty">${bk.lib.scanning ? 'Taranıyor… (' + bk.lib.scanning.found + ' kitap)' :
+      q ? 'Bulunamadı' : bk.view === 'continue' ? 'Yarım kalan kitap yok. "Tümü"nden bir kitap seç.' : 'Seçilen klasörlerde sesli kitap bulunamadı.'}</div>`;
+    return;
+  }
+  books.forEach(b => {
+    const p = bkProg(b.id);
+    const n = b.tracks.length;
+    const card = document.createElement('button');
+    card.className = 'bk-card' + (bk.book && bk.book.id === b.id ? ' playing' : '');
+    const meta = p && p.done ? '✓ Bitti' : p ? (n > 1 ? `Bölüm ${p.track + 1}/${n}` : bkFmt(p.position)) + ' · devam' : (n > 1 ? n + ' bölüm' : 'Tek dosya');
+    const pct = p && !p.done && n > 1 ? Math.round(p.track / n * 100) : p && p.done ? 100 : 0;
+    card.innerHTML = `<div class="bk-cv">📖<img loading="lazy" alt="" src="${bkCoverUrl(b)}" onerror="this.remove()">` +
+      (pct ? `<div class="bk-bar" style="width:${pct}%"></div>` : '') + `</div>` +
+      `<div class="bk-t">${muEsc(b.title)}</div><div class="bk-m">${muEsc(b.sub ? b.sub + ' · ' + meta : meta)}</div>`;
+    card.addEventListener('click', () => bkOpen(b, true));
+    list.appendChild(card);
+  });
+}
+
+function bkOpen(b, play) {
+  if (bk.book && bk.book.id !== b.id && bkAudio.getAttribute('src')) bkSave();
+  const p = bkProg(b.id);
+  bk.book = b;
+  bk.chapters = [];
+  bk.speed = (p && p.speed) || (bk.lib && bk.lib.speed) || 1;
+  const done = p && p.done;
+  bkLoadTrack(done ? 0 : (p ? Math.min(p.track, b.tracks.length - 1) : 0), done ? 0 : (p ? p.position : 0), play);
+  if (p && !done && (p.track || p.position > 5) && play) showToast('Kaldığın yerden: ' + (b.tracks.length > 1 ? `Bölüm ${p.track + 1}, ` : '') + bkFmt(p.position));
+  const cov = $bk('bk-cover');
+  cov.style.backgroundImage = ''; cov.classList.remove('has-img');
+  const img = new Image();
+  img.onload = () => { if (bk.book === b) { cov.style.backgroundImage = `url("${img.src}")`; cov.classList.add('has-img'); } };
+  img.src = bkCoverUrl(b);
+  if (b.tracks.length === 1) {
+    fetch('/api/books/chapters?id=' + b.id).then(r => r.json()).then(j => {
+      if (bk.book !== b) return;
+      bk.chapters = j.chapters || [];
+      bkShowNow(); bkRenderChapters();
+    }).catch(() => {});
+  }
+  bkRender();
+}
+function bkLoadTrack(i, pos, play) {
+  const b = bk.book;
+  bk.track = i;
+  bk.pendingSeek = pos > 0 ? pos : null;
+  bkAudio.src = '/stream?path=' + encodeURIComponent(b.dir + '/' + b.tracks[i]);
+  bkAudio.defaultPlaybackRate = bk.speed;
+  bkAudio.playbackRate = bk.speed;
+  if (play) bkAudio.play().catch(() => {});
+  bkShowNow();
+  bkRenderChapters();
+}
+// m4b: şu anki bölüm (dosyanın içindeki)
+function bkChapterIdx() {
+  const t = bkAudio.currentTime;
+  let k = -1;
+  bk.chapters.forEach((c, i) => { if (t >= c.start - 0.5) k = i; });
+  return k;
+}
+function bkShowNow() {
+  const b = bk.book;
+  if (!b) return;
+  $bk('bk-title').textContent = b.title;
+  $bk('bk-sub').textContent = b.sub || '';
+  const ci = bkChapterIdx();
+  $bk('bk-chap').textContent = b.tracks.length > 1 ? `Bölüm ${bk.track + 1}/${b.tracks.length} · ${bkTrackName(b, bk.track)}`
+    : ci >= 0 ? `${bk.chapters[ci].title} (${ci + 1}/${bk.chapters.length})` : '';
+  $bk('bk-speed').textContent = bkSpeedText(bk.speed);
+  $bk('bk-play').textContent = bkAudio.paused ? '▶' : '⏸';
+  if ('mediaSession' in navigator && bkActive()) {
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({ title: $bk('bk-chap').textContent || b.title, artist: b.title, album: b.sub || 'Sesli kitap',
+        artwork: [{ src: new URL(bkCoverUrl(b), location.href).href }] });
+    } catch {}
+  }
+}
+let bkChapRendered = '';
+function bkRenderChapters() {
+  const box = $bk('bk-chapters');
+  const b = bk.book;
+  if (!b) { box.innerHTML = ''; return; }
+  const multi = b.tracks.length > 1;
+  const cur = multi ? bk.track : bkChapterIdx();
+  const sig = b.id + '|' + cur + '|' + bk.chapters.length;
+  if (sig === bkChapRendered) return;
+  bkChapRendered = sig;
+  box.innerHTML = '';
+  const items = multi ? b.tracks.map((t, i) => ({ text: bkTrackName(b, i), go: () => bkLoadTrack(i, 0, true) }))
+    : bk.chapters.map(c => ({ text: c.title, meta: bkFmt(c.start), go: () => { bkAudio.currentTime = c.start; bkAudio.play().catch(() => {}); } }));
+  if (!items.length) { box.innerHTML = '<div class="mu-empty">Tek parça</div>'; return; }
+  let curEl = null;
+  items.forEach((it, i) => {
+    const el = muItem(i === cur ? '▶' : String(i + 1), it.text, it.meta || '', it.go, i === cur ? 'playing' : '');
+    if (i === cur) curEl = el;
+    box.appendChild(el);
+  });
+  if (curEl) curEl.scrollIntoView({ block: 'nearest' });
+}
+function bkSave(done) {
+  const b = bk.book;
+  if (!b || bk.pendingSeek != null) return;
+  const body = { id: b.id, track: done ? 0 : bk.track, position: done ? 0 : bkAudio.currentTime || 0, speed: bk.speed, done: !!done };
+  bk.lastSave = Date.now();
+  if (bk.lib) { bk.lib.progress = bk.lib.progress || {}; bk.lib.progress[b.id] = { ...body, updated: Date.now() }; bk.lib.speed = bk.speed; }
+  fetch('/api/books/progress', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), keepalive: true }).catch(() => {});
+}
+function bkSkip(d) {
+  if (!bk.book) return;
+  const t = (bkAudio.currentTime || 0) + d;
+  if (t < 0 && bk.track > 0) return bkLoadTrack(bk.track - 1, 0, !bkAudio.paused);   // önceki bölümün başı
+  if (isFinite(bkAudio.duration) && t > bkAudio.duration - 1 && bk.track < bk.book.tracks.length - 1) return bkLoadTrack(bk.track + 1, 0, !bkAudio.paused);
+  bkAudio.currentTime = Math.max(0, isFinite(bkAudio.duration) ? Math.min(t, bkAudio.duration - 0.5) : t);
+  bkSave();
+}
+function bkStep(dir) {
+  const b = bk.book;
+  if (!b) return;
+  if (b.tracks.length > 1) {
+    if (dir < 0 && bkAudio.currentTime > 5) { bkAudio.currentTime = 0; return; }
+    const i = bk.track + dir;
+    if (i >= 0 && i < b.tracks.length) bkLoadTrack(i, 0, true);
+    return;
+  }
+  if (!bk.chapters.length) return bkSkip(dir * 300);
+  let ci = bkChapterIdx();
+  if (dir < 0 && ci >= 0 && bkAudio.currentTime - bk.chapters[ci].start > 5) { bkAudio.currentTime = bk.chapters[ci].start; return; }
+  ci = Math.max(0, Math.min(bk.chapters.length - 1, ci + dir));
+  bkAudio.currentTime = bk.chapters[ci].start;
+}
+function bkSetSpeed(v) {
+  bk.speed = Math.min(3, Math.max(0.5, Math.round(v * 10) / 10));
+  bkAudio.defaultPlaybackRate = bk.speed;
+  bkAudio.playbackRate = bk.speed;
+  $bk('bk-speed').textContent = bkSpeedText(bk.speed);
+  bkSave();
+}
+
+function bkInit() {
+  document.querySelectorAll('.bk-view').forEach(b => b.addEventListener('click', () => {
+    bk.view = b.dataset.view; bk.search = ''; $bk('bk-search').value = ''; bkRender();
+  }));
+  let st = null;
+  $bk('bk-search').addEventListener('input', e => { clearTimeout(st); st = setTimeout(() => { bk.search = e.target.value; bkRender(); }, 250); });
+  $bk('bk-setup-btn').addEventListener('click', () => muOpenSetup('books'));
+  $bk('bk-play').addEventListener('click', () => {
+    if (!bk.book) return;
+    if (bkAudio.paused) bkAudio.play().catch(() => {}); else bkAudio.pause();
+  });
+  $bk('bk-back').addEventListener('click', () => bkSkip(-30));
+  $bk('bk-fwd').addEventListener('click', () => bkSkip(30));
+  $bk('bk-prev').addEventListener('click', () => bkStep(-1));
+  $bk('bk-next').addEventListener('click', () => bkStep(1));
+  $bk('bk-slower').addEventListener('click', () => bkSetSpeed(bk.speed - 0.1));
+  $bk('bk-faster').addEventListener('click', () => bkSetSpeed(bk.speed + 0.1));
+  $bk('bk-speed').addEventListener('click', () => bkSetSpeed(1));
+  let seeking = false;
+  $bk('bk-seek').addEventListener('input', () => { seeking = true; $bk('bk-cur').textContent = bkFmt($bk('bk-seek').value / 1000 * (bkAudio.duration || 0)); });
+  $bk('bk-seek').addEventListener('change', () => {
+    seeking = false;
+    if (isFinite(bkAudio.duration)) { bkAudio.currentTime = $bk('bk-seek').value / 1000 * bkAudio.duration; bkSave(); }
+  });
+  bkAudio.addEventListener('loadedmetadata', () => {
+    if (bk.pendingSeek != null) {
+      const d = bkAudio.duration;
+      try { bkAudio.currentTime = isFinite(d) ? Math.min(bk.pendingSeek, Math.max(0, d - 2)) : bk.pendingSeek; } catch {}
+      bk.pendingSeek = null;
+    }
+    bkAudio.playbackRate = bk.speed;
+    $bk('bk-dur').textContent = bkFmt(bkAudio.duration);
+  });
+  bkAudio.addEventListener('timeupdate', () => {
+    if (!seeking && isFinite(bkAudio.duration) && bkAudio.duration > 0) {
+      $bk('bk-seek').value = String(Math.round(bkAudio.currentTime / bkAudio.duration * 1000));
+      $bk('bk-cur').textContent = bkFmt(bkAudio.currentTime);
+    }
+    if (bk.chapters.length) { bkShowNow(); bkRenderChapters(); }
+    if (!bkAudio.paused && Date.now() - bk.lastSave > 10000) bkSave();
+  });
+  bkAudio.addEventListener('play', () => {
+    bk.recent = true;
+    // Kitap çalınca diğer her şey dursun (müzik, TV, film)
+    document.querySelectorAll('video, audio').forEach(m => { if (m !== bkAudio && !m.paused) m.pause(); });
+    bkShowNow();
+  });
+  bkAudio.addEventListener('pause', () => { bkShowNow(); bkSave(); bkRender(); });
+  bkAudio.addEventListener('ended', () => {
+    const b = bk.book;
+    if (b && bk.track < b.tracks.length - 1) return bkLoadTrack(bk.track + 1, 0, true);
+    bkSave(true);
+    showToast('Kitap bitti: ' + (b ? b.title : ''));
+    bkRender();
+  });
+  // Başka bir şey çalmaya başlarsa kitap dursun
+  document.addEventListener('play', e => {
+    if (e.target !== bkAudio && e.target instanceof HTMLMediaElement) { bk.recent = false; if (!bkAudio.paused) bkAudio.pause(); }
+  }, true);
+  window.addEventListener('pagehide', () => { if (bkActive()) bkSave(); });
+  bkLoadLibrary();
 }
 
 // Sürüm etiketi (sekmelerin sağında)

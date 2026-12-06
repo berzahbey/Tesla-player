@@ -45,6 +45,14 @@ docker compose up -d --build
 - Intel GPU'lu sunucularda (`/dev/dri`) dönüştürme donanımla (VAAPI) yapılır; yoksa yazılımla (libx264) yapılır. Kapatmak için `DISABLE_VAAPI=1`.
 - İsteğe bağlı: `TRANSCODE_MAX_HEIGHT` (varsayılan `1080`).
 
+## Sesli kitap
+
+- **📚 Sesli Kitap** sekmesi: ⚙ ile sesli kitap klasörleri seçilir (birden fazla klasör, farklı disklerde olabilir; kutuda dahili hafıza / SD kart).
+- Bir kitap = içinde ses dosyaları olan klasör (dosyalar bölümler; `CD1`, `Disk 2` gibi alt klasörler aynı kitabın parçası) ya da tek bir `.m4b` dosyası (bölümleri dosyanın içinden okunur).
+- Kapak: klasördeki `cover.jpg` / `folder.jpg` (ya da tek resim), yoksa dosyanın içine gömülü kapak.
+- Oynatıcı: önceki/sonraki bölüm, 30 sn geri/ileri, hız 0,1 adımlarla (0,5×–3,0×; hıza dokununca 1,0×), bölüm listesi.
+- Her kitabın kaldığı yer (bölüm, saniye, hız) sunucuya kaydedilir (kutuda kutuya); kitap açılınca oradan devam eder. **Devam eden** listesi son dinlenenden başlar.
+
 ## Tesla: sürüş modu (araç hareket halindeyken görüntü)
 
 - Tesla tarayıcısı araç hareket ederken `<video>` görüntüsünü durduruyor (ses devam ediyor). Sürüş modunda kanal/film sunucuda ffmpeg ile hafif MPEG-1'e çevrilir ve tarayıcıda JSMpeg ile `<canvas>`'a çizilir; Tesla bunu durdurmaz.

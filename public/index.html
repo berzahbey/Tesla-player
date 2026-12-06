@@ -22,6 +22,7 @@
   <button class="tab-btn" data-tab="jellyfin">Jellyfin</button>
   <button class="tab-btn" data-tab="mediaplayer">Media Player</button>
   <button class="tab-btn" data-tab="music">🎵 Müzik</button>
+  <button class="tab-btn" data-tab="books">📚 Sesli Kitap</button>
   <span id="app-version" class="app-version"></span>
 </div>
 
@@ -192,6 +193,50 @@
     </div>
   </div>
   <audio id="mu-audio" preload="auto"></audio>
+</div>
+
+<div id="books" class="tab-content">
+  <div class="mu-layout">
+    <div class="mu-side">
+      <div class="mu-views">
+        <button class="mu-view bk-view active" data-view="continue">▶ Devam eden</button>
+        <button class="mu-view bk-view" data-view="all">📚 Tümü</button>
+      </div>
+      <input id="bk-search" type="search" placeholder="Kitap ara…" autocomplete="off">
+      <div id="bk-list"></div>
+      <button id="bk-setup-btn" class="mu-small">⚙ Sesli kitap klasörlerini seç</button>
+    </div>
+    <div class="mu-main bk-main">
+      <div class="mu-now">
+        <div id="bk-cover" class="mu-cover bk-cover">📖</div>
+        <div class="mu-info">
+          <div id="bk-title">Kitap seçilmedi</div>
+          <div id="bk-sub"></div>
+          <div id="bk-chap"></div>
+        </div>
+      </div>
+      <div class="mu-progress">
+        <span id="bk-cur">0:00</span>
+        <input id="bk-seek" type="range" min="0" max="1000" value="0">
+        <span id="bk-dur">0:00</span>
+      </div>
+      <div class="mu-controls">
+        <button id="bk-prev" class="mu-ctl" title="Önceki bölüm">⏮</button>
+        <button id="bk-back" class="mu-ctl bk-skip" title="30 sn geri">↺30</button>
+        <button id="bk-play" class="mu-ctl mu-play" title="Oynat / Durdur">▶</button>
+        <button id="bk-fwd" class="mu-ctl bk-skip" title="30 sn ileri">30↻</button>
+        <button id="bk-next" class="mu-ctl" title="Sonraki bölüm">⏭</button>
+      </div>
+      <div class="bk-speed">
+        <button id="bk-slower" class="mu-ctl" title="0,1 yavaş">−</button>
+        <button id="bk-speed" class="bk-speed-val" title="Normal hıza dön">1,0×</button>
+        <button id="bk-faster" class="mu-ctl" title="0,1 hızlı">+</button>
+      </div>
+      <div class="mu-queue-head">Bölümler</div>
+      <div id="bk-chapters"></div>
+    </div>
+  </div>
+  <audio id="bk-audio" preload="auto"></audio>
 </div>
 
 <div id="mediaplayer" class="tab-content">
