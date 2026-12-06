@@ -906,11 +906,14 @@ app.get('/api/music/art', async (req, res) => {
     const track = String(req.query.path || '');
     const dir = track ? path.posix.dirname(track) : String(req.query.dir || '');
     if (!musicIndex || !dir) return res.status(404).end();
-    const key = crypto.createHash('sha1').update(track ? 't|' + track : dir).digest('hex');
+    // Şarkının kapağı dosyanın değiştirilme zamanına bağlı: sonradan kapak gömülürse yeniden okunur
+    let ver = '';
+    if (track) { try { const st = fs.statSync(safeResolve(track)); ver = '|' + st.mtimeMs + '|' + st.size; } catch {} }
+    const key = crypto.createHash('sha1').update((track ? 't|' + track : dir) + ver).digest('hex');
     fs.mkdirSync(COVER_DIR, { recursive: true });
+    res.setHeader('Cache-Control', 'no-cache');
     const send = (file, mime) => {
       res.setHeader('Content-Type', mime);
-      res.setHeader('Cache-Control', 'public, max-age=86400');
       return res.sendFile(file);
     };
     for (const [ext, mime] of [['jpg', 'image/jpeg'], ['png', 'image/png'], ['webp', 'image/webp'], ['gif', 'image/gif']]) {
@@ -1125,9 +1128,13 @@ app.get('/api/books/cover', async (req, res) => {
   try {
     const b = bookFind(String(req.query.id || ''));
     if (!b) return res.status(404).end();
-    res.setHeader('Cache-Control', 'public, max-age=86400');
+    // "Yok" cevabı tarayıcıda saklanmasın: kapak sonradan dosyaya eklenebilir (Dedplay Stüdyo kapak ekliyor)
+    res.setHeader('Cache-Control', 'no-cache');
     if (b.cover) return res.sendFile(safeResolve(b.dir + '/' + b.cover));
-    const key = 'bk-' + b.id;
+    // Saklanan kapak dosyanın değiştirilme zamanına bağlı: dosyaya kapak gömülünce yeniden okunur
+    let ver = '';
+    try { const st = fs.statSync(safeResolve(b.dir + '/' + b.tracks[0])); ver = '-' + Math.floor(st.mtimeMs).toString(36) + st.size.toString(36); } catch {}
+    const key = 'bk-' + b.id + ver;
     fs.mkdirSync(COVER_DIR, { recursive: true });
     for (const [ext, m] of [['jpg', 'image/jpeg'], ['png', 'image/png'], ['webp', 'image/webp'], ['gif', 'image/gif']]) {
       const f = path.join(COVER_DIR, key + '.' + ext);
