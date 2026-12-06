@@ -15,6 +15,21 @@ docker compose up -d
 
 Uygulama `http://SUNUCU_IP:8098` adresinde açılır.
 
+## Birden fazla medya klasörü / disk
+
+Media Player ve Müzik sekmeleri konteynerdeki `/media` klasörünü gösterir. Birden fazla klasörü (farklı
+disklerde bile) göstermek için her birini `/media` altına ayrı bir adla bağlayın:
+
+```yaml
+    volumes:
+      - /DATA/Media:/media/Filmler:ro
+      - /media/IKINCI-DISK/Muzik:/media/Muzik:ro
+```
+
+Media Player'da en üstte **Filmler** ve **Muzik** klasörleri görünür; Müzik sekmesinin klasör seçiminde
+ikisinden de klasör seçilebilir. CasaOS'ta: uygulamanın **Ayarlar → Volumes** bölümünden satır ekleyin
+(Container tarafı `/media/<ad>`).
+
 ## Kaynak koddan build etmek isterseniz
 
 ```bash

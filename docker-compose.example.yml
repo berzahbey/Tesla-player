@@ -19,8 +19,11 @@ services:
     devices:
       - /dev/dri:/dev/dri
     volumes:
-      # Video/müzik klasörünüz (Media Player sekmesi)
-      - /DATA/Media:/media:ro
+      # Video/müzik klasörleriniz (Media Player ve Müzik sekmeleri).
+      # Her klasör /media altında ayrı bir ad alır; Media Player'da en üstte bu adlarla görünür.
+      # Farklı disklerdeki klasörler de olur (ZimaOS'ta ek diskler /media/<disk-adı> altındadır).
+      - /DATA/Media:/media/Filmler:ro
+      # - /media/IKINCI-DISK/Muzik:/media/Muzik:ro
       # Ayarlar ve kayıtlar (silinmez, güncellemede korunur)
       - /DATA/AppData/tesla-player/data:/app/data
 
