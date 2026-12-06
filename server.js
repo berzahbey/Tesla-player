@@ -2357,6 +2357,58 @@ app.post('/api/session/stop', (req, res) => {
   res.json({ ok: true });
 });
 
+// ---- Sürüş modu (Tesla): araç hareket halindeyken Tesla tarayıcısı <video> öğesini donduruyor.
+// Görüntü <canvas>'a JSMpeg ile çizilirse etkilenmiyor. Burada kanal ffmpeg ile MPEG-1 + MP2
+// olarak MPEG-TS'e çevrilip HTTP üzerinden akıtılır (gerçek zamanlı). Diğer cihazlar bu ucu kullanmaz.
+let driveProc = null;
+app.get('/api/drive', (req, res) => {
+  if (NO_VIDEO_ENCODE) return res.status(501).json({ error: 'Bu sunucuda görüntü kodlama yok' });
+  let input;
+  try { input = resolveRemoteSrc(String(req.query.src || '')); } catch (e) { return res.status(400).json({ error: e.message }); }
+  if (!input || !/^https?:\/\//i.test(input)) return res.status(400).json({ error: 'src gerekli' });
+  const H = [360, 480, 540, 720].includes(parseInt(req.query.h, 10)) ? parseInt(req.query.h, 10) : 720;
+  const vb = H >= 720 ? '2500k' : H >= 540 ? '1800k' : '1200k';
+
+  // Sağlayıcı tek bağlantıya izin veriyor: önceki sürüş akışını ve canlı oturumları kapat
+  if (driveProc) { try { driveProc.kill('SIGKILL'); } catch {} driveProc = null; }
+  for (const [id, s] of sessions) if (s.live) stopSession(id);
+
+  const args = ['-hide_banner', '-loglevel', 'warning', '-fflags', '+genpts+discardcorrupt'];
+  const isHls = /\.m3u8(\?|$)/i.test(input);
+  if (isHls) {
+    // Canlı HLS kendi aracımız üzerinden (sağlayıcı ffmpeg'in doğrudan liste yenilemesini reddediyor)
+    input = `http://127.0.0.1:${PORT}/api/xtream-stream?url=${encodeURIComponent(input)}`;
+    args.push('-live_start_index', '-3', '-seg_max_retry', '5', '-http_multiple', '0', '-allowed_extensions', 'ALL');
+    if (hlsPickyOpt) args.push('-extension_picky', '0');
+  } else {
+    args.push('-user_agent', uaFor(input), '-reconnect', '1', '-reconnect_streamed', '1',
+      '-reconnect_on_network_error', '1', '-reconnect_delay_max', '5');
+  }
+  // Gerçek zamanlı oku: JSMpeg gelen her şeyi hemen oynatır, hızlı gelirse görüntü koşar
+  if (readrateOk) args.push('-readrate', '1', '-readrate_initial_burst', '2');
+  else args.push('-re');
+  // Donanımla çöz (4K/HEVC kanallarda işlemciyi rahatlatır); olmazsa ffmpeg yazılıma döner
+  if (vaapiOk) args.push('-hwaccel', 'vaapi', '-hwaccel_device', VAAPI_DEVICE);
+  args.push('-analyzeduration', '2000000', '-i', input,
+    '-map', '0:v:0?', '-map', '0:a:0?',
+    '-vf', `scale=-2:min(${H}\\,ih),format=yuv420p`, '-r', '25',
+    '-c:v', 'mpeg1video', '-b:v', vb, '-maxrate', vb, '-bufsize', '1000k', '-bf', '0', '-g', '25',
+    '-c:a', 'mp2', '-b:a', '128k', '-ar', '44100', '-ac', '2',
+    '-f', 'mpegts', '-muxdelay', '0.001', 'pipe:1');
+
+  const ff = spawn(FFMPEG_BIN, args);
+  driveProc = ff;
+  console.log(`Sürüş modu akışı başladı (${H}p)`);
+  res.writeHead(200, { 'Content-Type': 'video/mp2t', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
+  ff.stdout.pipe(res);
+  ff.stderr.on('data', d => { const s = redact(d).trim(); if (s) console.log('sürüş ffmpeg: ' + s.slice(0, 300)); });
+  const stop = () => { try { ff.kill('SIGKILL'); } catch {} if (driveProc === ff) driveProc = null; };
+  ff.on('exit', () => { if (driveProc === ff) driveProc = null; try { res.end(); } catch {} });
+  ff.on('error', () => { try { res.end(); } catch {} });
+  req.on('close', stop);
+  res.on('close', stop);
+});
+
 // Kimse izlemiyorsa ffmpeg'i kapat (bağlantı ve CPU sızıntısını önler)
 setInterval(() => {
   const now = Date.now();
