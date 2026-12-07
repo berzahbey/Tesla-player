@@ -4027,7 +4027,31 @@ async function bkLoadLibrary() {
   }
 }
 
+// Büyük ekranda sağdaki ince sütun: kitap klasörlerinin yolları, kaldırma, yeni klasör ekleme
+function bkRenderFolders() {
+  const box = $bk('bk-folder-list');
+  if (!box) return;
+  box.innerHTML = '';
+  const folders = (bk.lib && bk.lib.folders) || [];
+  if (!folders.length) { box.innerHTML = '<div class="mu-empty">Henüz klasör seçilmedi.</div>'; return; }
+  folders.forEach(f => {
+    const row = document.createElement('div');
+    row.className = 'bk-frow';
+    row.innerHTML = `<span class="bk-fic">📁</span><span class="bk-fpath" title="${muEsc(f)}"><bdi>${muEsc(f)}</bdi></span>`;
+    const x = document.createElement('button');
+    x.className = 'bk-fdel'; x.title = 'Bu klasörü listeden çıkar (dosyalar silinmez)'; x.textContent = '✕';
+    x.addEventListener('click', async () => {
+      if (!confirm('Bu klasör sesli kitap listesinden çıkarılsın mı? (Dosyalar silinmez)\n\n' + f)) return;
+      await fetch('/api/books/folders', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ folders: folders.filter(x => x !== f) }) }).catch(() => {});
+      bkLoadLibrary();
+    });
+    row.appendChild(x);
+    box.appendChild(row);
+  });
+}
 function bkRender() {
+  bkRenderFolders();
   const list = $bk('bk-list');
   list.innerHTML = '';
   document.querySelectorAll('.bk-view').forEach(b => b.classList.toggle('active', b.dataset.view === bk.view));
@@ -4188,6 +4212,7 @@ function bkInit() {
   let st = null;
   $bk('bk-search').addEventListener('input', e => { clearTimeout(st); st = setTimeout(() => { bk.search = e.target.value; bkRender(); }, 250); });
   $bk('bk-setup-btn').addEventListener('click', () => muOpenSetup('books'));
+  $bk('bk-folder-add').addEventListener('click', () => muOpenSetup('books'));
   $bk('bk-play').addEventListener('click', () => {
     if (!bk.book) return;
     if (bkAudio.paused) bkAudio.play().catch(() => {}); else bkAudio.pause();
