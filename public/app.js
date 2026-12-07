@@ -3232,12 +3232,41 @@ function muSave(force) {
   });
 }
 
+// ===== Oynatıcı simgeleri (SVG, her ekranda keskin) =====
+const ICO = (() => {
+  const f = d => `<svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">${d}</svg>`;
+  const l = d => `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+  const nextP = '<path d="M3.5 6.6v10.8c0 .7.8 1.1 1.3.7l7.2-5.2v4.5c0 .7.8 1.1 1.3.7l7.6-5.4a.9.9 0 0 0 0-1.4l-7.6-5.4c-.5-.4-1.3 0-1.3.7v4.5L4.8 5.9c-.5-.4-1.3 0-1.3.7z"/>';
+  const num = (t, x) => `<text x="${x}" y="15.3" font-size="7.2" font-weight="700" text-anchor="middle" fill="currentColor" stroke="none" font-family="-apple-system,Arial,sans-serif">${t}</text>`;
+  const star = '<path d="M12 3.2l2.7 5.5 6 .9-4.35 4.25 1 6L12 17l-5.35 2.85 1-6L3.3 9.6l6-.9z"/>';
+  return {
+    play: f('<path d="M8 5.4v13.2c0 .8.9 1.3 1.6.9l10.3-6.6a1 1 0 0 0 0-1.8L9.6 4.5C8.9 4.1 8 4.6 8 5.4z"/>'),
+    pause: f('<rect x="6" y="4.5" width="4.2" height="15" rx="1.3"/><rect x="13.8" y="4.5" width="4.2" height="15" rx="1.3"/>'),
+    stop: f('<rect x="6" y="6" width="12" height="12" rx="2.2"/>'),
+    next: f(nextP),
+    prev: f(`<g transform="matrix(-1 0 0 1 24 0)">${nextP}</g>`),
+    shuffle: l('<path d="M16 4h4v4"/><path d="M4 19 20 4"/><path d="M20 16v4h-4"/><path d="M14.5 14.5 20 20"/><path d="M4 5l5 5"/>'),
+    repeat: l('<path d="M17 2.5 20.5 6 17 9.5"/><path d="M3.5 11.5V10a4 4 0 0 1 4-4h13"/><path d="M7 21.5 3.5 18 7 14.5"/><path d="M20.5 12.5V14a4 4 0 0 1-4 4h-13"/>'),
+    repeat1: l('<path d="M17 2.5 20.5 6 17 9.5"/><path d="M3.5 11.5V10a4 4 0 0 1 4-4h13"/><path d="M7 21.5 3.5 18 7 14.5"/><path d="M20.5 12.5V14a4 4 0 0 1-4 4h-13"/>' + num('1', 12)),
+    back30: l('<path d="M4.2 12a8 8 0 1 0 2.4-5.7"/><path d="M6.6 2.6v3.7H2.9"/>' + num('30', 12.2)),
+    fwd30: l('<path d="M19.8 12a8 8 0 1 1-2.4-5.7"/><path d="M17.4 2.6v3.7h3.7"/>' + num('30', 11.8)),
+    star: l(star),
+    starOn: f(star),
+    plus: l('<path d="M12 5v14M5 12h14"/>'),
+    minus: l('<path d="M5 12h14"/>')
+  };
+})();
+function setIco(id, name) { const el = document.getElementById(id); if (el && el.dataset.ico !== name) { el.innerHTML = ICO[name]; el.dataset.ico = name; } }
+[['mu-prev', 'prev'], ['mu-next', 'next'], ['mu-shuffle', 'shuffle'], ['mu-play', 'play'], ['mu-repeat', 'repeat'],
+ ['bk-prev', 'prev'], ['bk-next', 'next'], ['bk-back', 'back30'], ['bk-fwd', 'fwd30'], ['bk-play', 'play'], ['bk-slower', 'minus'], ['bk-faster', 'plus'],
+ ['rd-prev', 'prev'], ['rd-next', 'next'], ['rd-play', 'play'], ['rd-fav', 'star']].forEach(([id, n]) => setIco(id, n));
+
 function muSyncButtons() {
-  $mu('mu-play').textContent = muAudio.paused ? '▶' : '⏸';
+  setIco('mu-play', muAudio.paused ? 'play' : 'pause');
   $mu('mu-shuffle').classList.toggle('on', mu.shuffle);
   const r = $mu('mu-repeat');
   r.classList.toggle('on', mu.repeat !== 'off');
-  r.innerHTML = mu.repeat === 'one' ? '🔂' : '🔁';
+  setIco('mu-repeat', mu.repeat === 'one' ? 'repeat1' : 'repeat');
   r.title = mu.repeat === 'off' ? 'Tekrarlama kapalı' : mu.repeat === 'one' ? 'Bu şarkıyı tekrarla' : 'Listeyi tekrarla';
 }
 
@@ -3980,7 +4009,7 @@ function bkShowNow() {
   $bk('bk-chap').textContent = b.tracks.length > 1 ? `Bölüm ${bk.track + 1}/${b.tracks.length} · ${bkTrackName(b, bk.track)}`
     : ci >= 0 ? `${bk.chapters[ci].title} (${ci + 1}/${bk.chapters.length})` : '';
   $bk('bk-speed').textContent = bkSpeedText(bk.speed);
-  $bk('bk-play').textContent = bkAudio.paused ? '▶' : '⏸';
+  setIco('bk-play', bkAudio.paused ? 'play' : 'pause');
   if ('mediaSession' in navigator && bkActive()) {
     try {
       navigator.mediaSession.metadata = new MediaMetadata({ title: $bk('bk-chap').textContent || b.title, artist: b.title, album: b.sub || 'Sesli kitap',
@@ -4392,10 +4421,10 @@ function rdStep(dir) {
 }
 function rdStatus(t) { $rd('rd-status').textContent = t || ''; }
 function rdSyncButtons() {
-  $rd('rd-play').textContent = rdActive() || (rd.want && rd.cur) ? '⏹' : '▶';
+  setIco('rd-play', rdActive() || (rd.want && rd.cur) ? 'stop' : 'play');
   const fav = $rd('rd-fav');
   const on = rdIsFav(rd.cur);
-  fav.textContent = on ? '★' : '☆';
+  setIco('rd-fav', on ? 'starOn' : 'star');
   fav.classList.toggle('on', on);
 }
 async function rdPollNow() {

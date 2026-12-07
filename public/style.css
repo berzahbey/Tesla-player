@@ -775,3 +775,23 @@ body.platform-tesla .rd-tx .rd-m { font-size: 14px; }
   body.platform-mobile .bk-cv { font-size: 30px; }
   body.platform-mobile .bk-t { font-size: 12px; }
 }
+/* ===== Modern oynatıcı düğmeleri ===== */
+.mu-ctl { background: transparent; color: #f2f2f2; display: inline-flex; align-items: center; justify-content: center; padding: 0;
+  transition: background-color .15s, transform .1s, color .15s; -webkit-tap-highlight-color: transparent; }
+.mu-ctl svg { width: 46%; height: 46%; display: block; }
+.mu-ctl:hover { background: #ffffff12; }
+.mu-ctl:active { transform: scale(.92); background: #ffffff1c; }
+.mu-ctl.mu-play { background: #fff; color: #0d0d0d; box-shadow: 0 6px 20px #0008; }
+.mu-ctl.mu-play svg { width: 42%; height: 42%; }
+.mu-ctl.mu-play:hover { background: #e9e9e9; }
+.mu-ctl.on { background: transparent; box-shadow: none; color: #4c93ff; position: relative; }
+.mu-ctl.on::after { content: ''; position: absolute; bottom: 14%; left: 50%; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: #4c93ff; }
+.mu-ctl.bk-skip svg { width: 52%; height: 52%; }
+#mu-shuffle svg, #mu-repeat svg { width: 40%; height: 40%; }
+#rd-fav svg { width: 42%; height: 42%; }
+#rd-fav.on { color: #ffcc00; }
+#rd-fav.on::after { display: none; }
+.bk-speed .mu-ctl { background: #ffffff10; }
+.bk-speed .mu-ctl svg { width: 40%; height: 40%; }
+.bk-speed-val { background: #ffffff10; color: #fff; font-weight: 600; }
+body.platform-tv .mu-ctl:focus svg { color: #000; }
