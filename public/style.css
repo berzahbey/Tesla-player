@@ -612,7 +612,7 @@ body.platform-mobile:not(.fs-on) .tab-bar #box-settings-btn { min-width: 64px; f
 .drive-play > .drive-sub.show { display: block; }
 .drive-btn {
   position: absolute; top: 12px; right: 76px; z-index: 10;
-  width: 52px; height: 52px; border-radius: 8px; font-size: 22px; cursor: pointer;
+  height: 52px; padding: 0 14px; border-radius: 8px; font-size: 16px; font-weight: 700; cursor: pointer;
   background: rgba(0,0,0,0.55); color: #fff; border: 1px solid #555; opacity: 0.6;
 }
 .drive-btn.active { opacity: 1; background: rgba(0,150,80,0.75); border-color: #2c6; }

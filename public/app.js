@@ -6,7 +6,11 @@ function supportsNativeHls() {
 function detectPlatform() {
   const ua = navigator.userAgent || "";
   let platform;
-  if (/Tesla|QtCarBrowser/i.test(ua) && !/TeslaPlayerTV/.test(ua)) {
+  // ?tesla=1 bu tarayıcıyı kalıcı olarak Tesla say (araç tarayıcısının kimliği tanınmazsa); ?tesla=0 geri alır
+  const forceQ = new URLSearchParams(location.search).get('tesla');
+  try { if (forceQ === '1') localStorage.setItem('tp-force-tesla', '1'); else if (forceQ === '0') localStorage.removeItem('tp-force-tesla'); } catch {}
+  let forced = false; try { forced = localStorage.getItem('tp-force-tesla') === '1'; } catch {}
+  if (forced || (/Tesla|QtCarBrowser/i.test(ua) && !/TeslaPlayerTV/.test(ua))) {
     platform = "tesla";
   } else if (/TeslaPlayerTV/.test(ua) || (/Android/i.test(ua) && /\bTV\b|AFT|BRAVIA|MiBOX|MIBOX|Google ?TV|SMART-TV|AndroidTV|Chromecast/i.test(ua))) {
     platform = "tv";
@@ -4078,7 +4082,7 @@ function driveInit() {
     const b = document.createElement('button');
     b.className = 'drive-btn';
     b.title = 'Sürüş modu';
-    b.textContent = '🚗';
+    b.textContent = 'SÜRÜŞ';  // emoji değil: Tesla tarayıcısında emoji yazı tipi olmayabilir
     b.addEventListener('pointerdown', e => e.stopPropagation());
     b.addEventListener('click', e => { e.stopPropagation(); setDriveMode(!driveOn, 'düğme'); });
     panel.appendChild(b);
