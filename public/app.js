@@ -4484,6 +4484,19 @@ function rdInit() {
   rdLoadState();
 }
 
+// iPhone: "Sıradaki" / "Bölümler" düğmesi listeyi açar-kapatır (ekran küçük: liste ile kitaplar/şarkılar yer değiştirir)
+document.querySelectorAll('.mq-toggle').forEach(h => h.addEventListener('click', () => {
+  const lay = h.closest('.mu-layout');
+  lay.classList.toggle('mq-open');
+  const cur = lay.querySelector('#bk-chapters .playing, #mu-queue .playing');
+  if (cur && lay.classList.contains('mq-open')) cur.scrollIntoView({ block: 'center' });
+}));
+// Başka bir kitap/şarkı seçilince liste görünümüne dön
+document.addEventListener('click', e => {
+  const card = e.target.closest('.bk-card, #mu-list .mu-item');
+  if (card) { const lay = card.closest('.mu-layout'); if (lay) lay.classList.remove('mq-open'); }
+});
+
 // Sürüm etiketi (sekmelerin sağında)
 fetch('/api/version').then(r => r.json()).then(d => {
   const el = document.getElementById('app-version');

@@ -17,12 +17,12 @@
 </head>
 <body>
 <div class="tab-bar">
-  <button class="tab-btn active" data-tab="iptv">IPTV / M3U</button>
-  <button class="tab-btn" data-tab="jellyfin">Jellyfin</button>
-  <button class="tab-btn" data-tab="mediaplayer">Media Player</button>
-  <button class="tab-btn" data-tab="music">🎵 Müzik</button>
-  <button class="tab-btn" data-tab="radio">📻 Radyo</button>
-  <button class="tab-btn" data-tab="books">📚 Sesli Kitap</button>
+  <button class="tab-btn active" data-ic="📺" data-short="Canlı TV" data-tab="iptv">IPTV / M3U</button>
+  <button class="tab-btn" data-ic="🎬" data-short="Jellyfin" data-tab="jellyfin">Jellyfin</button>
+  <button class="tab-btn" data-ic="📁" data-short="Dosyalar" data-tab="mediaplayer">Media Player</button>
+  <button class="tab-btn" data-ic="🎵" data-short="Müzik" data-tab="music">🎵 Müzik</button>
+  <button class="tab-btn" data-ic="📻" data-short="Radyo" data-tab="radio">📻 Radyo</button>
+  <button class="tab-btn" data-ic="📚" data-short="Kitap" data-tab="books">📚 Sesli Kitap</button>
   <span id="app-version" class="app-version"></span>
 </div>
 
@@ -142,7 +142,7 @@
         <button id="mu-repeat" class="mu-ctl" title="Tekrarla">🔁</button>
       </div>
       <div class="mu-vol">🔈 <input id="mu-volume" type="range" min="0" max="100" value="100"> 🔊</div>
-      <div class="mu-queue-head">Sıradaki</div>
+      <button type="button" class="mu-queue-head mq-toggle">Sıradaki</button>
       <div id="mu-queue"></div>
     </div>
   </div>
@@ -251,7 +251,7 @@
         <button id="bk-speed" class="bk-speed-val" title="Normal hıza dön">1,0×</button>
         <button id="bk-faster" class="mu-ctl" title="0,1 hızlı">+</button>
       </div>
-      <div class="mu-queue-head">Bölümler</div>
+      <button type="button" class="mu-queue-head mq-toggle">Bölümler</button>
       <div id="bk-chapters"></div>
     </div>
   </div>
