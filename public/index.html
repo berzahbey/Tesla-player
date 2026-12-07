@@ -22,6 +22,7 @@
   <button class="tab-btn" data-tab="jellyfin">Jellyfin</button>
   <button class="tab-btn" data-tab="mediaplayer">Media Player</button>
   <button class="tab-btn" data-tab="music">🎵 Müzik</button>
+  <button class="tab-btn" data-tab="radio">📻 Radyo</button>
   <button class="tab-btn" data-tab="books">📚 Sesli Kitap</button>
   <span id="app-version" class="app-version"></span>
 </div>
@@ -193,6 +194,58 @@
     </div>
   </div>
   <audio id="mu-audio" preload="auto"></audio>
+</div>
+
+<div id="radio" class="tab-content">
+  <div class="mu-layout">
+    <div class="mu-side">
+      <div class="mu-views">
+        <button class="mu-view rd-view active" data-view="fav">★ Favoriler</button>
+        <button class="mu-view rd-view" data-view="top">🔥 Popüler</button>
+        <button class="mu-view rd-view" data-view="tags">🏷 Türler</button>
+      </div>
+      <div class="rd-searchrow">
+        <input id="rd-search" type="search" placeholder="Radyo ara…" autocomplete="off" enterkeyhint="search">
+        <button id="rd-scope" class="rd-scope" title="Türkiye / Dünya">🇹🇷 Türkiye</button>
+      </div>
+      <div id="rd-crumb"></div>
+      <div id="rd-list"></div>
+      <button id="rd-add-btn" class="mu-small">＋ Kendi radyo adresini ekle</button>
+    </div>
+    <div class="mu-main">
+      <div class="mu-now">
+        <div id="rd-logo" class="mu-cover rd-logo">📻</div>
+        <div class="mu-info">
+          <div id="rd-title">Radyo seçilmedi</div>
+          <div id="rd-sub"></div>
+          <div id="rd-song"></div>
+        </div>
+      </div>
+      <div class="mu-controls">
+        <button id="rd-prev" class="mu-ctl" title="Önceki favori">⏮</button>
+        <button id="rd-play" class="mu-ctl mu-play" title="Çal / Durdur">▶</button>
+        <button id="rd-next" class="mu-ctl" title="Sonraki favori">⏭</button>
+        <button id="rd-fav" class="mu-ctl" title="Favorilere ekle / çıkar">☆</button>
+      </div>
+      <div class="mu-vol">🔈 <input id="rd-volume" type="range" min="0" max="100" value="100"> 🔊</div>
+      <div id="rd-status" class="rd-status"></div>
+      <div class="mu-queue-head">Favori radyolar</div>
+      <div id="rd-tiles"></div>
+    </div>
+  </div>
+  <div id="rd-dlg" class="mu-dlg hidden">
+    <div class="mu-dlg-box rd-dlg-box">
+      <h3>Radyo ekle</h3>
+      <div class="mu-dlg-hint">Listede olmayan bir radyonun yayın adresini yapıştır (.mp3, .aac, .pls, .m3u ya da .m3u8). Favorilere eklenir.</div>
+      <input id="rd-add-name" placeholder="Radyo adı">
+      <input id="rd-add-url" placeholder="https://…/stream" autocomplete="off" inputmode="url">
+      <div class="mu-dlg-actions">
+        <button id="rd-add-save" class="mu-primary">Ekle</button>
+        <button id="rd-add-cancel">Vazgeç</button>
+      </div>
+    </div>
+  </div>
+  <audio id="rd-audio" preload="none"></audio>
 </div>
 
 <div id="books" class="tab-content">

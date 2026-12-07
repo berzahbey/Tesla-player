@@ -3760,6 +3760,7 @@ async function init() {
   fxPollJobs();
   musicInit();
   bkInit();
+  rdInit();
   initYoutube();
 }
 
@@ -3784,17 +3785,19 @@ function steerZap(step, how) {
 function musicActive() { return !!(muAudio && muAudio.getAttribute('src') && !muAudio.paused); }
 if ('mediaSession' in navigator) {
   const set = (a, fn) => { try { navigator.mediaSession.setActionHandler(a, fn); } catch {} };
-  set('play', () => { if (bk.recent && bkAudio.getAttribute('src')) return bkAudio.play().catch(() => {}); if (musicActive() || (muAudio.getAttribute('src') && activeVideo().paused && !movie.active)) muAudio.play().catch(() => {}); else nowTarget().play().catch(() => {}); });
-  set('pause', () => { if (bkActive()) return bkAudio.pause(); if (musicActive()) muAudio.pause(); else nowTarget().pause(); });
+  set('play', () => { if (rd.want && rd.cur && !rdActive()) return rdPlay(rd.cur); if (bk.recent && bkAudio.getAttribute('src')) return bkAudio.play().catch(() => {}); if (musicActive() || (muAudio.getAttribute('src') && activeVideo().paused && !movie.active)) muAudio.play().catch(() => {}); else nowTarget().play().catch(() => {}); });
+  set('pause', () => { if (rdActive()) return rdStop(); if (bkActive()) return bkAudio.pause(); if (musicActive()) muAudio.pause(); else nowTarget().pause(); });
   set('seekbackward', () => { if (bkActive()) bkSkip(-30); else seekAnyBy(-10); });
   set('seekforward', () => { if (bkActive()) bkSkip(30); else seekAnyBy(30); });
   set('nexttrack', () => {
+    if (rdActive()) return rdStep(1);
     if (bkActive()) return bkSkip(30);
     if (musicActive()) return muNext(false);
     if (liveChannelPlaying()) return steerZap(1, 'medya ileri');
     seekAnyBy(30);
   });
   set('previoustrack', () => {
+    if (rdActive()) return rdStep(-1);
     if (bkActive()) return bkSkip(-30);
     if (musicActive()) return muPrev();
     if (liveChannelPlaying()) return steerZap(-1, 'medya geri');
@@ -4364,6 +4367,372 @@ function bkInit() {
   }, true);
   window.addEventListener('pagehide', () => { if (bkActive()) bkSave(); });
   bkLoadLibrary();
+}
+
+// ===== Radyo =====
+// İstasyonlar sunucudan (Radio Browser, Türkiye listesi önbellekte), favoriler / son radyo / ses seviyesi sunucuda.
+// Yayın sunucu üzerinden çalınır (/api/radio/stream): http yayınlar da çalar, şu an çalan şarkı okunur.
+// Bağlantı koparsa (tünel, kapsama dışı) kendiliğinden yeniden bağlanır.
+const rd = { view: 'fav', scope: 'tr', q: '', tag: '', list: [], offset: 0, more: false, favs: [], cur: null, want: false,
+  sid: '', retries: 0, retryTimer: null, nowTimer: null, hls: null, direct: false, loadSeq: 0 };
+const rdAudio = document.getElementById('rd-audio');
+const $rd = id => document.getElementById(id);
+function rdLogoUrl(s) { return s && s.favicon ? '/api/radio/logo?u=' + encodeURIComponent(s.favicon) : ''; }
+function rdIsFav(s) { return !!s && rd.favs.some(f => f.id === s.id || f.url === s.url); }
+function rdActive() { return !!(rdAudio.getAttribute('src') || rd.hls) && !rdAudio.paused; }
+function rdIcon(s) {
+  const el = document.createElement('span');
+  el.className = 'rd-ico';
+  el.textContent = '📻';
+  const u = rdLogoUrl(s);
+  if (u) {
+    const img = new Image();
+    img.loading = 'lazy'; img.alt = '';
+    img.onload = () => { el.textContent = ''; el.appendChild(img); };
+    img.src = u;
+  }
+  return el;
+}
+function rdMeta(s) {
+  const bits = [];
+  if (s.custom) bits.push('kendi adresin');
+  else if (s.tags && s.tags.length) bits.push(s.tags.slice(0, 2).join(', '));
+  if (rd.scope === 'world' && s.country && rd.view !== 'fav') bits.push(s.country);
+  if (s.bitrate) bits.push(s.bitrate + ' kbps');
+  return bits.join(' · ');
+}
+
+async function rdLoadState() {
+  try {
+    const j = await fetch('/api/radio/state').then(r => r.json());
+    rd.favs = j.favorites || [];
+    rdAudio.volume = j.volume == null ? 1 : j.volume;
+    $rd('rd-volume').value = Math.round(rdAudio.volume * 100);
+    if (!rd.cur && j.last) rdSelect(j.last, false);
+  } catch {}
+  if (!rd.favs.length && rd.view === 'fav') rd.view = 'top';
+  rdRenderTiles();
+  rdShowView();
+}
+
+function rdRow(s, opts = {}) {
+  const row = document.createElement('div');
+  row.className = 'rd-row';
+  const b = document.createElement('button');
+  b.className = 'mu-item' + (rd.cur && (rd.cur.id === s.id || rd.cur.url === s.url) ? ' playing' : '');
+  b.appendChild(rdIcon(s));
+  const tx = document.createElement('span'); tx.className = 'mu-tx rd-tx';
+  const nm = document.createElement('span'); nm.className = 'rd-name'; nm.textContent = s.name; tx.appendChild(nm);
+  const m = rdMeta(s);
+  if (m) { const me = document.createElement('span'); me.className = 'rd-m'; me.textContent = m; tx.appendChild(me); }
+  b.appendChild(tx);
+  b.addEventListener('click', () => rdPlay(s));
+  row.appendChild(b);
+  if (opts.up) {
+    const up = document.createElement('button');
+    up.className = 'rd-btn rd-up'; up.title = 'Yukarı taşı'; up.textContent = '▲';
+    up.addEventListener('click', () => rdMoveUp(s));
+    row.appendChild(up);
+  }
+  const star = document.createElement('button');
+  star.className = 'rd-btn'; star.title = 'Favori';
+  star.textContent = rdIsFav(s) ? '★' : '☆';
+  star.addEventListener('click', async () => { await rdToggleFav(s); });
+  row.appendChild(star);
+  return row;
+}
+
+function rdShowView() {
+  document.querySelectorAll('.rd-view').forEach(b => b.classList.toggle('active', b.dataset.view === rd.view && !rd.q));
+  const sc = $rd('rd-scope');
+  sc.textContent = rd.scope === 'world' ? '🌍 Dünya' : '🇹🇷 Türkiye';
+  sc.classList.toggle('world', rd.scope === 'world');
+  if (rd.q || rd.view === 'top' || (rd.view === 'tags' && rd.tag)) return rdFetch(true);
+  if (rd.view === 'tags') return rdRenderTags();
+  rdRenderList();
+}
+
+function rdRenderList() {
+  const list = $rd('rd-list');
+  const crumb = $rd('rd-crumb');
+  list.innerHTML = '';
+  if (rd.view === 'fav' && !rd.q) {
+    crumb.textContent = rd.favs.length ? rd.favs.length + ' favori' : '';
+    if (!rd.favs.length) {
+      list.innerHTML = '<div class="mu-empty">Henüz favori radyo yok. "Popüler"den ya da aramadan bir radyonun yanındaki ☆ işaretine dokun.</div>';
+      return;
+    }
+    rd.favs.forEach((s, i) => list.appendChild(rdRow(s, { up: i > 0 })));
+    return;
+  }
+  const where = rd.scope === 'world' ? 'Dünya' : 'Türkiye';
+  crumb.textContent = rd.q ? `"${rd.q}" · ${where}` : rd.tag ? `🏷 ${rd.tag} · ${where}` : `En çok dinlenenler · ${where}`;
+  if (rd.tag && !rd.q) {
+    const back = muItem('←', 'Türler', '', () => { rd.tag = ''; rdShowView(); }, 'mu-action');
+    list.appendChild(back);
+  }
+  if (!rd.list.length) {
+    list.insertAdjacentHTML('beforeend', '<div class="mu-empty">Bulunamadı</div>');
+    return;
+  }
+  rd.list.forEach(s => list.appendChild(rdRow(s)));
+  if (rd.more) list.appendChild(muItem('', 'Daha fazla göster', '', () => rdFetch(false), 'mu-more'));
+}
+
+async function rdFetch(reset) {
+  const seq = ++rd.loadSeq;
+  if (reset) { rd.offset = 0; rd.list = []; $rd('rd-list').innerHTML = '<div class="mu-empty">Yükleniyor…</div>'; }
+  const p = new URLSearchParams({ scope: rd.scope, offset: String(rd.offset), limit: '80' });
+  if (rd.q) p.set('q', rd.q);
+  else if (rd.view === 'tags' && rd.tag) p.set('tag', rd.tag);
+  try {
+    const r = await fetch('/api/radio/stations?' + p);
+    const j = await r.json();
+    if (seq !== rd.loadSeq) return;
+    if (!r.ok) throw new Error(j.error || r.status);
+    rd.list = rd.list.concat(j.stations || []);
+    rd.offset = rd.list.length;
+    rd.more = !!j.more;
+    rdRenderList();
+  } catch (e) {
+    if (seq !== rd.loadSeq) return;
+    $rd('rd-list').innerHTML = '<div class="mu-empty">Radyo listesi alınamadı. İnternet bağlantısını kontrol et.</div>';
+  }
+}
+
+async function rdRenderTags() {
+  const list = $rd('rd-list');
+  $rd('rd-crumb').textContent = 'Türler · Türkiye';
+  list.innerHTML = '<div class="mu-empty">Yükleniyor…</div>';
+  if (rd.scope === 'world') {
+    // Dünya için sık kullanılan türler
+    list.innerHTML = '';
+    ['pop', 'rock', 'jazz', 'classical', 'news', 'talk', 'dance', 'chillout', 'lounge', 'arabic', 'quran', 'oldies', '80s', '90s', 'electronic', 'hip hop', 'country', 'blues']
+      .forEach(t => list.appendChild(muItem('🏷', t, '', () => { rd.tag = t; rdShowView(); })));
+    return;
+  }
+  try {
+    const j = await fetch('/api/radio/tags').then(r => r.json());
+    if (rd.view !== 'tags' || rd.tag || rd.q) return;
+    list.innerHTML = '';
+    (j.tags || []).forEach(t => list.appendChild(muItem('🏷', t.name, String(t.n), () => { rd.tag = t.name; rdShowView(); })));
+    if (!(j.tags || []).length) list.innerHTML = '<div class="mu-empty">Tür bulunamadı</div>';
+  } catch {
+    list.innerHTML = '<div class="mu-empty">Türler alınamadı.</div>';
+  }
+}
+
+function rdRenderTiles() {
+  const box = $rd('rd-tiles');
+  box.innerHTML = '';
+  if (!rd.favs.length) { box.innerHTML = '<div class="mu-empty">Favori radyoların burada büyük düğmeler olarak görünür.</div>'; return; }
+  rd.favs.forEach(s => {
+    const b = document.createElement('button');
+    b.className = 'rd-tile' + (rd.cur && (rd.cur.id === s.id || rd.cur.url === s.url) ? ' playing' : '');
+    b.appendChild(rdIcon(s));
+    const n = document.createElement('span'); n.textContent = s.name; b.appendChild(n);
+    b.addEventListener('click', () => {
+      if (rd.cur && rd.cur.id === s.id && rdActive()) rdStop(); else rdPlay(s);
+    });
+    box.appendChild(b);
+  });
+}
+
+async function rdToggleFav(s) {
+  if (!s) return;
+  try {
+    const r = await fetch('/api/radio/favorite-toggle', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ station: s }) });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error);
+    rd.favs = j.favorites;
+    showToast(j.added ? '★ Favorilere eklendi' : 'Favorilerden çıkarıldı');
+  } catch (e) { showToast('Favori kaydedilemedi' + (e.message ? ': ' + e.message : '')); }
+  rdRenderTiles(); rdSyncButtons(); rdRefreshList();
+}
+// Tür adları listesi açıkken onun üstüne istasyon listesi çizme
+function rdRefreshList() { if (rd.view === 'tags' && !rd.tag && !rd.q) return; rdRenderList(); }
+async function rdMoveUp(s) {
+  const i = rd.favs.findIndex(f => f.id === s.id);
+  if (i <= 0) return;
+  const ids = rd.favs.map(f => f.id);
+  [ids[i - 1], ids[i]] = [ids[i], ids[i - 1]];
+  try {
+    const j = await fetch('/api/radio/favorites-order', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids }) }).then(r => r.json());
+    rd.favs = j.favorites || rd.favs;
+  } catch {}
+  rdRenderList(); rdRenderTiles();
+}
+
+// Oynatma
+function rdSelect(s, play) {
+  rd.cur = s;
+  $rd('rd-title').textContent = s.name;
+  $rd('rd-sub').textContent = [s.tags && s.tags.slice(0, 3).join(', '), s.bitrate ? s.bitrate + ' kbps' : ''].filter(Boolean).join(' · ');
+  $rd('rd-song').textContent = '';
+  const logo = $rd('rd-logo');
+  logo.style.backgroundImage = ''; logo.classList.remove('has-img');
+  const u = rdLogoUrl(s);
+  if (u) {
+    const img = new Image();
+    img.onload = () => { if (rd.cur === s) { logo.style.backgroundImage = `url("${u}")`; logo.classList.add('has-img'); } };
+    img.src = u;
+  }
+  rdSyncButtons();
+  if (play) rdPlay(s);
+}
+function rdTeardown() {
+  clearTimeout(rd.retryTimer);
+  if (rd.hls) { try { rd.hls.destroy(); } catch {} rd.hls = null; }
+  rdAudio.pause();
+  rdAudio.removeAttribute('src');
+  rdAudio.load();
+}
+function rdPlay(s, isRetry) {
+  if (!s) return;
+  if (!isRetry) { rd.retries = 0; rd.direct = false; }
+  const changed = !rd.cur || rd.cur.id !== s.id || rd.cur.url !== s.url;
+  if (changed) rdSelect(s, false);
+  rd.want = true;
+  rdTeardown();
+  rd.sid = Math.random().toString(36).slice(2, 12);
+  rdStatus('Bağlanıyor…');
+  const hls = s.hls || /\.m3u8(\?|$)/i.test(s.url);
+  if (hls && window.Hls && Hls.isSupported()) {
+    rd.hls = new Hls({ liveSyncDurationCount: 3 });
+    rd.hls.on(Hls.Events.ERROR, (e, d) => { if (d && d.fatal) rdFail(); });
+    rd.hls.loadSource(s.url);
+    rd.hls.attachMedia(rdAudio);
+  } else if (hls) {
+    rdAudio.src = s.url;                       // Safari: HLS'i kendisi çalar
+  } else if (rd.direct) {
+    rdAudio.src = s.url;
+  } else {
+    rdAudio.src = '/api/radio/stream?u=' + encodeURIComponent(s.url) + '&sid=' + rd.sid;
+  }
+  rdAudio.play().catch(err => { if (err && err.name === 'NotAllowedError') { rd.want = false; rdStatus('Çalmak için ▶ düğmesine dokun'); } });
+  if (!isRetry) {
+    fetch('/api/radio/last', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ station: s }) }).catch(() => {});
+    if (!s.custom) fetch('/api/radio/click', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: s.id }) }).catch(() => {});
+  }
+  rdRenderTiles();
+  rdRefreshList();
+}
+function rdStop() {
+  rd.want = false;
+  rdTeardown();
+  rdStatus('');
+  rdSyncButtons();
+}
+function rdFail() {
+  if (!rd.want || !rd.cur) return;
+  const s = rd.cur;
+  // Sunucu üzerinden olmadıysa https yayını doğrudan dene
+  if (!rd.direct && !rd.hls && /^https:/i.test(s.url) && rd.retries === 0) { rd.direct = true; rd.retries++; return rdPlay(s, true); }
+  if (rd.retries >= 6) { rd.want = false; rdTeardown(); rdStatus('Yayın açılamadı. Başka bir radyo dene.'); rdSyncButtons(); return; }
+  rd.retries++;
+  rdStatus(`Bağlantı koptu, yeniden bağlanılıyor (${rd.retries})…`);
+  clearTimeout(rd.retryTimer);
+  rd.retryTimer = setTimeout(() => { if (rd.want && rd.cur === s) rdPlay(s, true); }, Math.min(10000, 1500 * rd.retries));
+}
+function rdStep(dir) {
+  const list = rd.favs.length ? rd.favs : rd.list;
+  if (!list.length) return;
+  let i = rd.cur ? list.findIndex(f => f.id === rd.cur.id || f.url === rd.cur.url) : -1;
+  i = i < 0 ? 0 : (i + dir + list.length) % list.length;
+  rdPlay(list[i]);
+}
+function rdStatus(t) { $rd('rd-status').textContent = t || ''; }
+function rdSyncButtons() {
+  $rd('rd-play').textContent = rdActive() || (rd.want && rd.cur) ? '⏹' : '▶';
+  const fav = $rd('rd-fav');
+  const on = rdIsFav(rd.cur);
+  fav.textContent = on ? '★' : '☆';
+  fav.classList.toggle('on', on);
+}
+async function rdPollNow() {
+  if (!rdActive() || rd.hls || rd.direct || !rd.sid) return;
+  try {
+    const j = await fetch('/api/radio/now?sid=' + rd.sid).then(r => r.json());
+    const t = (j && j.title) || '';
+    if ($rd('rd-song').textContent !== (t ? '♪ ' + t : '')) {
+      $rd('rd-song').textContent = t ? '♪ ' + t : '';
+      rdMediaSession();
+    }
+  } catch {}
+}
+function rdMediaSession() {
+  if (!('mediaSession' in navigator) || !rd.cur) return;
+  try {
+    const song = $rd('rd-song').textContent.replace(/^♪\s*/, '');
+    const art = rdLogoUrl(rd.cur);
+    navigator.mediaSession.metadata = new MediaMetadata({ title: song || rd.cur.name, artist: song ? rd.cur.name : 'Radyo', album: 'Radyo',
+      artwork: art ? [{ src: new URL(art, location.href).href }] : [] });
+  } catch {}
+}
+
+function rdInit() {
+  document.querySelectorAll('.rd-view').forEach(b => b.addEventListener('click', () => {
+    rd.view = b.dataset.view; rd.q = ''; rd.tag = ''; $rd('rd-search').value = ''; rdShowView();
+  }));
+  let st = null;
+  $rd('rd-search').addEventListener('input', e => {
+    clearTimeout(st);
+    st = setTimeout(() => { rd.q = e.target.value.trim(); if (!rd.q && rd.view === 'fav') rdRenderList(); rdShowView(); }, 400);
+  });
+  $rd('rd-scope').addEventListener('click', () => {
+    rd.scope = rd.scope === 'world' ? 'tr' : 'world';
+    rd.tag = '';
+    if (rd.view === 'fav' && !rd.q) rd.view = 'top';
+    rdShowView();
+  });
+  $rd('rd-play').addEventListener('click', () => {
+    if (rdActive() || rd.want) return rdStop();
+    if (rd.cur) rdPlay(rd.cur); else if (rd.favs.length) rdPlay(rd.favs[0]); else if (rd.list.length) rdPlay(rd.list[0]);
+  });
+  $rd('rd-prev').addEventListener('click', () => rdStep(-1));
+  $rd('rd-next').addEventListener('click', () => rdStep(1));
+  $rd('rd-fav').addEventListener('click', () => rdToggleFav(rd.cur));
+  let vt = null;
+  $rd('rd-volume').addEventListener('input', e => {
+    rdAudio.volume = e.target.value / 100;
+    clearTimeout(vt);
+    vt = setTimeout(() => fetch('/api/radio/last', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ volume: rdAudio.volume }) }).catch(() => {}), 600);
+  });
+  // Kendi adresini ekle
+  const dlg = $rd('rd-dlg');
+  $rd('rd-add-btn').addEventListener('click', () => { $rd('rd-add-name').value = ''; $rd('rd-add-url').value = ''; dlg.classList.remove('hidden'); $rd('rd-add-url').focus(); });
+  $rd('rd-add-cancel').addEventListener('click', () => dlg.classList.add('hidden'));
+  $rd('rd-add-save').addEventListener('click', async () => {
+    const url = $rd('rd-add-url').value.trim();
+    const name = $rd('rd-add-name').value.trim() || url.replace(/^https?:\/\//, '').split('/')[0];
+    try {
+      const r = await fetch('/api/radio/custom', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, url }) });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || r.status);
+      rd.favs = j.favorites;
+      dlg.classList.add('hidden');
+      rd.view = 'fav'; rd.q = ''; $rd('rd-search').value = '';
+      rdShowView(); rdRenderTiles();
+      rdPlay(j.station);
+    } catch (e) { showToast('Eklenemedi: ' + e.message); }
+  });
+
+  rdAudio.addEventListener('playing', () => { rd.retries = rd.direct ? rd.retries : 0; rdStatus(''); rdSyncButtons(); rdMediaSession(); rdPollNow(); });
+  rdAudio.addEventListener('waiting', () => { if (rd.want) rdStatus('Arabelleğe alınıyor…'); });
+  rdAudio.addEventListener('pause', rdSyncButtons);
+  rdAudio.addEventListener('error', () => { if (rdAudio.getAttribute('src')) rdFail(); });
+  rdAudio.addEventListener('ended', () => rdFail());   // canlı yayında "bitti" = bağlantı koptu
+  rdAudio.addEventListener('stalled', () => { if (rd.want) rdStatus('Yayın bekleniyor…'); });
+  rdAudio.addEventListener('play', () => {
+    rdSyncButtons();
+    document.querySelectorAll('video, audio').forEach(m => { if (m !== rdAudio && !m.paused) m.pause(); });
+  });
+  // Başka bir şey çalmaya başlarsa radyo dursun
+  document.addEventListener('play', e => {
+    if (e.target !== rdAudio && e.target instanceof HTMLMediaElement && (rd.want || !rdAudio.paused)) rdStop();
+  }, true);
+  rd.nowTimer = setInterval(rdPollNow, 8000);
+  rdLoadState();
 }
 
 // Sürüm etiketi (sekmelerin sağında)

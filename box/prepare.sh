@@ -49,7 +49,7 @@ echo "   işlemci türleri: $TP_ABIS"
 echo "== Sunucu paketleniyor"
 P="$WORK/nodejs-project"
 mkdir -p "$P"
-cp "$ROOT/server.js" "$ROOT/sources.js" "$ROOT/smb-ntlmv2.js" "$ROOT/cover-art.js" "$ROOT/package.json" "$ROOT/package-lock.json" "$P/"
+cp "$ROOT/server.js" "$ROOT/sources.js" "$ROOT/smb-ntlmv2.js" "$ROOT/cover-art.js" "$ROOT/radio.js" "$ROOT/package.json" "$ROOT/package-lock.json" "$P/"
 cp -R "$ROOT/public" "$P/public"
 cp "$ROOT/box/node/main.js" "$P/main.js"
 (cd "$P" && npm ci --omit=dev --no-audit --no-fund --loglevel=error)

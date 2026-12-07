@@ -12,6 +12,7 @@ on:
       - 'sources.js'
       - 'smb-ntlmv2.js'
       - 'cover-art.js'
+      - 'radio.js'
       - 'public/**'
       - 'package.json'
       - 'package-lock.json'
