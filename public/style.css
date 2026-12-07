@@ -942,3 +942,87 @@ body.platform-tesla .bk-card { grid-template-columns: 64px 1fr; padding: 12px; }
 body.platform-tesla .bk-cv { width: 64px; height: 64px; }
 body.platform-tesla .bk-t { font-size: 18px; }
 body.platform-tesla .bk-m { font-size: 14px; }
+/* ===== TV (Android TV uygulaması, Mi Box): sade, modern, kumandayla =====
+   Sayfa TV'de 1280×720 mantıksal ekrana göre çizilir ve JS ile ekrana ölçeklenir (tvFit), böylece her TV'de aynı oran.
+   Tesla'nın kalabalık düzeni yerine: tek satır sekmeler, kutucuk radyolar/kitaplar, satırlarda fazladan düğme ve yazı yok. */
+body.platform-tv { background: #0b0b0d; }
+body.platform-tv .app-version { display: none; }
+/* Sekmeler: tek satır, simge + kısa ad */
+body.platform-tv .tab-bar { background: #111114; border-bottom: 1px solid #222; }
+body.platform-tv.platform-tesla .tab-btn[data-ic] { font-size: 0; padding: 0 10px; height: 56px; display: flex; align-items: center; justify-content: center;
+  gap: 8px; white-space: nowrap; color: #9a9aa2; background: transparent; border-bottom: 3px solid transparent; }
+body.platform-tv .tab-btn[data-ic]::before { content: attr(data-ic); font-size: 20px; }
+body.platform-tv .tab-btn[data-ic]::after { content: attr(data-short); font-size: 17px; font-weight: 500; }
+body.platform-tv .tab-btn.active { color: #fff; border-bottom-color: #4c93ff; background: transparent; }
+body.platform-tv .tab-btn:focus { background: #ffcc00 !important; color: #000 !important; border-bottom-color: #ffcc00; }
+body.platform-tv .tab-btn.tv-settings { flex: 0 0 64px; height: 56px; font-size: 22px; padding: 0; }
+
+/* Canlı TV / Dosyalar: dar ve sade liste */
+body.platform-tv.platform-tesla .side-panel, body.platform-tv.platform-tesla .mp-browser { width: 380px; padding: 12px; }
+body.platform-tv.platform-tesla .mode-btn,
+body.platform-tv.platform-tesla .channel-item,
+body.platform-tv.platform-tesla .mp-item,
+body.platform-tv.platform-tesla .xt-item { padding: 11px 14px; font-size: 17px; margin-bottom: 6px; border-radius: 10px; }
+body.platform-tv.platform-tesla .side-panel input,
+body.platform-tv.platform-tesla .side-panel button { padding: 10px; font-size: 15px; }
+body.platform-tv.platform-tesla .side-panel .list-picker button { padding: 0 14px; font-size: 16px; }
+body.platform-tv.platform-tesla .mp-item .fx-act { min-width: 40px; height: 34px; font-size: 15px; }
+
+/* Müzik / Radyo / Sesli Kitap: ince oynatıcı çubuğu */
+body.platform-tv.platform-tesla .mu-main { padding: 14px 28px 10px; column-gap: 22px; row-gap: 8px; grid-template-columns: minmax(220px, 1fr) auto auto auto;
+  background: #111114; border-bottom: 1px solid #222; }
+body.platform-tv.platform-tesla .mu-cover, body.platform-tv.platform-tesla .rd-logo { width: 68px; height: 68px; font-size: 30px; border-radius: 10px; }
+body.platform-tv.platform-tesla .mu-cover.has-img { font-size: 0; }
+body.platform-tv.platform-tesla #mu-title, body.platform-tv.platform-tesla #bk-title, body.platform-tv.platform-tesla #rd-title { font-size: 21px; }
+body.platform-tv.platform-tesla #mu-sub, body.platform-tv.platform-tesla #bk-sub, body.platform-tv.platform-tesla #rd-sub,
+body.platform-tv.platform-tesla #bk-chap, body.platform-tv.platform-tesla #rd-song { font-size: 15px; }
+body.platform-tv.platform-tesla .mu-controls { gap: 8px; flex-wrap: nowrap; }
+body.platform-tv.platform-tesla .mu-ctl { width: 48px; height: 48px; flex-shrink: 0; }
+body.platform-tv.platform-tesla .mu-ctl.mu-play { width: 62px; height: 62px; }
+body.platform-tv.platform-tesla .bk-speed { gap: 8px; }
+body.platform-tv.platform-tesla .bk-speed .mu-ctl { width: 40px; height: 40px; }
+body.platform-tv.platform-tesla .bk-speed-val { min-width: 64px; padding: 8px 10px; font-size: 16px; }
+body.platform-tv.platform-tesla .mu-queue-head.mq-toggle { padding: 9px 16px; font-size: 14px; }
+body.platform-tv .mu-vol { display: none; }          /* ses kumandadan */
+body.platform-tv .mu-progress { font-size: 13px; }
+
+/* Liste alanı */
+body.platform-tv.platform-tesla .mu-side { padding: 14px 28px 10px; grid-template-columns: minmax(300px, 460px) 1fr; background: #0b0b0d; }
+body.platform-tv.platform-tesla .mu-view { padding: 10px 6px; font-size: 16px; }
+body.platform-tv.platform-tesla #mu-search, body.platform-tv.platform-tesla #bk-search, body.platform-tv.platform-tesla #rd-search { padding: 10px 16px; font-size: 16px; }
+body.platform-tv.platform-tesla .rd-scope { font-size: 15px; }
+body.platform-tv #mu-crumb, body.platform-tv #rd-crumb { font-size: 14px; color: #777; }
+body.platform-tv.platform-tesla .mu-small { padding: 8px 14px; font-size: 14px; }
+/* Müzik: 2 sütun sade satırlar (klasör yolu gibi ek yazılar yok) */
+body.platform-tv #mu-list, body.platform-tv .mq-open #mu-queue, body.platform-tv .mq-open #bk-chapters {
+  grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); column-gap: 12px; }
+body.platform-tv.platform-tesla .mu-item { padding: 10px 14px; font-size: 17px; margin-bottom: 8px; border-radius: 10px; background: #18181c; }
+body.platform-tv #mu-list .mu-meta, body.platform-tv #mu-queue .mu-meta { display: none; }
+body.platform-tv #mu-list .mu-item.mu-more .mu-meta { display: inline; }
+body.platform-tv.platform-tesla .mu-ic.mu-th { width: 42px; height: 42px; }
+/* Radyo: kapaklı kutucuklar (favori ★ ve sıralama ▲ oynatıcıdaki ★ ile) */
+body.platform-tv #rd-list { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 14px; }
+body.platform-tv .rd-row { display: block; margin: 0; }
+body.platform-tv .rd-row .rd-btn { display: none; }
+body.platform-tv.platform-tesla .rd-row .mu-item { flex-direction: column; justify-content: center; text-align: center; gap: 10px; padding: 16px 10px 12px;
+  margin: 0; height: 100%; width: 100%; background: #18181c; }
+body.platform-tv.platform-tesla .rd-row .rd-ico { width: 76px; height: 76px; border-radius: 12px; font-size: 34px; }
+body.platform-tv .rd-row .rd-tx { width: 100%; align-items: center; }
+body.platform-tv .rd-row .rd-name { font-size: 16px; max-width: 100%; }
+body.platform-tv .rd-row .rd-m { display: none; }
+body.platform-tv #rd-list > .mu-item { grid-column: auto; }
+/* Sesli kitap: kapaklı kutucuklar; klasör sütunu TV'de yok ("Sesli kitap klasörlerini seç" altta) */
+body.platform-tv #books .mu-layout { grid-template-columns: 1fr; }
+body.platform-tv .bk-folders { display: none; }
+body.platform-tv #bk-setup-btn { display: block; }
+body.platform-tv #bk-list { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 14px; }
+body.platform-tv.platform-tesla .bk-card { display: flex; flex-direction: column; align-items: stretch; gap: 6px; padding: 10px; background: #18181c; border-radius: 12px; }
+body.platform-tv.platform-tesla .bk-cv { width: 100%; height: auto; aspect-ratio: 1; font-size: 44px; border-radius: 8px; }
+body.platform-tv.platform-tesla .bk-t { font-size: 15px; -webkit-line-clamp: 2; }
+body.platform-tv.platform-tesla .bk-m { font-size: 12px; }
+/* Kumanda odağı: sarı */
+body.platform-tv .mu-ctl.mu-play:focus { background: #ffcc00 !important; color: #000; }
+body.platform-tv .mq-toggle:focus { outline: 3px solid #fff; outline-offset: -3px; background: #ffcc00 !important; color: #000 !important; }
+body.platform-tv .rd-row .mu-item:focus, body.platform-tv .bk-card:focus { outline: 3px solid #fff; outline-offset: -3px; background: #ffcc00 !important; color: #000 !important; }
+body.platform-tv .rd-row .mu-item:focus .rd-m, body.platform-tv .bk-card:focus .bk-m { color: #333; }
+body.platform-tv.platform-tesla .bk-card .bk-t, body.platform-tv.platform-tesla .bk-card .bk-m { align-self: stretch; text-align: left; }

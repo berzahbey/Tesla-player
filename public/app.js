@@ -2901,8 +2901,17 @@ function tvKey(e) {
   if (isOk && ae && ae !== document.body && !/^(BUTTON|INPUT|SELECT|TEXTAREA|A)$/.test(ae.tagName)) { e.preventDefault(); tvActivate(ae); }
   else if (isOk && ae && ae.tagName === 'BUTTON') { e.preventDefault(); ae.click(); }
 }
+// TV: sayfa 1280×720 mantıksal ekrana göre çizilir, ekranın gerçek boyuna ölçeklenir (her TV'de aynı oran).
+// Jellyfin kendi ölçeklemesini yapıyor (fitJellyfinForTv), ona dokunulmaz.
+function tvFit() {
+  const z = Math.max(0.5, Math.min(2, window.innerWidth / 1280));
+  document.querySelectorAll('.tab-bar, .tab-content:not(#jellyfin)').forEach(el => { el.style.zoom = z; });
+  dbg(`TV ekran ${window.innerWidth}x${window.innerHeight} dpr=${window.devicePixelRatio} ölçek=${z.toFixed(2)}`);
+}
 if (isTV) {
   document.body.classList.add('platform-tv', 'platform-tesla');
+  tvFit();
+  window.addEventListener('resize', tvFit);
   allVideos().forEach(v => { v.controls = false; v.addEventListener('playing', () => {
     // Listeden bir şey seçilip oynamaya başlayınca tam ekrana geç
     if (tvWantFs && Date.now() - tvWantFs < 20000 && v.closest('.tab-content.active')) { tvWantFs = 0; tvEnterFs(); }

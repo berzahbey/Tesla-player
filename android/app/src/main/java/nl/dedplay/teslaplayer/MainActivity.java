@@ -64,6 +64,8 @@ public class MainActivity extends Activity {
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
         s.setLoadWithOverviewMode(true);
         s.setUseWideViewPort(true);
+        // Android'in yazı boyutu ayarı sayfadaki bütün yazıları büyütüp taşırıyordu: sayfa kendi boyutlarını kullansın
+        s.setTextZoom(100);
         // Web uygulaması bu işaretten TV olduğunu anlar (kumanda modu)
         s.setUserAgentString(s.getUserAgentString() + " TeslaPlayerTV/" + BuildConfig.VERSION_NAME);
         CookieManager.getInstance().setAcceptCookie(true);
