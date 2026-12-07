@@ -4120,7 +4120,10 @@ const rd = { view: 'fav', scope: 'tr', q: '', tag: '', list: [], offset: 0, more
   sid: '', retries: 0, retryTimer: null, nowTimer: null, hls: null, direct: false, loadSeq: 0 };
 const rdAudio = document.getElementById('rd-audio');
 const $rd = id => document.getElementById(id);
-function rdLogoUrl(s) { return s && s.favicon ? '/api/radio/logo?u=' + encodeURIComponent(s.favicon) : ''; }
+function rdLogoUrl(s) {
+  if (!s || (!s.favicon && !s.homepage && s.custom)) return '';
+  return '/api/radio/logo?' + new URLSearchParams({ id: s.id || '', u: s.favicon || '', h: s.homepage || '' });
+}
 function rdIsFav(s) { return !!s && rd.favs.some(f => f.id === s.id || f.url === s.url); }
 function rdActive() { return !!(rdAudio.getAttribute('src') || rd.hls) && !rdAudio.paused; }
 function rdIcon(s) {

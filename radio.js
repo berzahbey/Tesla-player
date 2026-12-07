@@ -10,6 +10,9 @@ const net = require('net');
 const tls = require('tls');
 const { PassThrough } = require('stream');
 const dns = require('dns').promises;
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
 
 const UA = 'TeslaPlayer/1.0 (+https://github.com/berzahbey/Tesla-player)';
 const FALLBACK_HOSTS = ['de1.api.radio-browser.info', 'de2.api.radio-browser.info', 'fi1.api.radio-browser.info', 'at1.api.radio-browser.info'];
@@ -49,7 +52,7 @@ module.exports = function registerRadio(app, ctx) {
     const tags = String(s.tags || '').split(',').map(t => t.trim()).filter(Boolean);
     return {
       id: s.stationuuid, name: String(s.name || '').trim() || 'İsimsiz', url: s.url_resolved || s.url,
-      favicon: s.favicon || '', tags: tags.slice(0, 4), country: s.countrycode || '',
+      favicon: s.favicon || '', homepage: s.homepage || '', tags: tags.slice(0, 4), country: s.countrycode || '',
       bitrate: s.bitrate || 0, codec: s.codec || '', hls: !!s.hls, votes: s.votes || 0, clicks: s.clickcount || 0
     };
   }
@@ -140,6 +143,7 @@ module.exports = function registerRadio(app, ctx) {
       name: String(s.name || '').trim().slice(0, 120) || 'İsimsiz',
       url: url.slice(0, 2000),
       favicon: /^https?:\/\//i.test(s.favicon || '') ? String(s.favicon).slice(0, 2000) : '',
+      homepage: /^https?:\/\//i.test(s.homepage || '') ? String(s.homepage).slice(0, 500) : '',
       tags: Array.isArray(s.tags) ? s.tags.slice(0, 4).map(t => String(t).slice(0, 40)) : [],
       country: String(s.country || '').slice(0, 4), bitrate: Number(s.bitrate) || 0,
       codec: String(s.codec || '').slice(0, 16), hls: !!s.hls, custom: !!s.custom
@@ -191,20 +195,71 @@ module.exports = function registerRadio(app, ctx) {
     res.json({ ok: true });
   });
 
-  // ---- Logo (http logolar HTTPS sayfada görünsün diye sunucudan geçer) ----
-  app.get('/api/radio/logo', (req, res) => {
-    const u = String(req.query.u || '');
-    if (!/^https?:\/\//i.test(u)) return res.status(400).end();
-    openUrl(u, {}, 0, (err, up) => {
-      if (err) return res.status(404).end();
-      const ct = String(up.headers['content-type'] || '');
-      if (up.statusCode !== 200 || !/^image\//i.test(ct)) { up.destroy(); return res.status(404).end(); }
-      res.setHeader('Content-Type', ct);
+  // ---- Logo ----
+  // Sırayla denenir: istasyonun kendi logosu, sonra radyonun web sitesinin simgesi (Google simge servisi).
+  // Bulunan logo DATA_DIR/radio-logos'ta saklanır (her seferinde internetten çekilmez); bulunamayan 1 gün tekrar denenmez.
+  // Logolar normal tarayıcı isteğiyle çekilir (yayınlar için kullanılan eski usul istemci birçok sitede reddediliyordu).
+  const LOGO_DIR = path.join(ctx.DATA_DIR, 'radio-logos');
+  try { fs.mkdirSync(LOGO_DIR, { recursive: true }); } catch {}
+  const BROWSER = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36';
+  const logoMiss = new Map();      // anahtar -> zaman (bulunamadı)
+  const logoBusy = new Map();      // aynı logo için aynı anda tek indirme
+  function sniffImage(b) {
+    if (b.length < 4) return null;
+    if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return 'image/png';
+    if (b[0] === 0xff && b[1] === 0xd8) return 'image/jpeg';
+    if (b.subarray(0, 3).toString('latin1') === 'GIF') return 'image/gif';
+    if (b.subarray(0, 4).toString('latin1') === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WEBP') return 'image/webp';
+    if (b[0] === 0 && b[1] === 0 && (b[2] === 1 || b[2] === 2) && b[3] === 0) return 'image/x-icon';
+    const head = b.subarray(0, 512).toString('utf8').trimStart().toLowerCase();
+    if (head.startsWith('<svg') || (head.startsWith('<?xml') && head.includes('<svg'))) return 'image/svg+xml';
+    return null;
+  }
+  async function fetchImage(u) {
+    const r = await fetch(u, { headers: { 'User-Agent': BROWSER, Accept: 'image/avif,image/webp,image/png,image/svg+xml,image/*,*/*;q=0.8' },
+      redirect: 'follow', signal: AbortSignal.timeout(10000) });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const buf = Buffer.from(await r.arrayBuffer());
+    if (buf.length < 60 || buf.length > 2 * 1024 * 1024) throw new Error('boyut');
+    const type = sniffImage(buf);
+    if (!type) throw new Error('resim değil');
+    return { buf, type };
+  }
+  function hostOf(u) { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } }
+  async function findLogo(fav, home) {
+    const tries = [];
+    if (/^https?:\/\//i.test(fav)) {
+      tries.push(fav);
+      if (/^http:/i.test(fav)) tries.push(fav.replace(/^http:/i, 'https:'));
+    }
+    const host = hostOf(home) || '';
+    if (host) tries.push(`https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=128`);
+    for (const u of tries) { try { return await fetchImage(u); } catch {} }
+    return null;
+  }
+  app.get('/api/radio/logo', async (req, res) => {
+    let fav = String(req.query.u || ''), home = String(req.query.h || '');
+    const id = String(req.query.id || '');
+    // Eski kayıtlı favorilerde web sitesi adresi yok: Türkiye listesinden bul
+    if (!home && id && tr) { const s = tr.find(x => x.id === id); if (s) { home = s.homepage || ''; if (!fav) fav = s.favicon || ''; } }
+    if (!fav && !home) return res.status(404).end();
+    const key = crypto.createHash('sha1').update(fav + '|' + hostOf(home)).digest('hex').slice(0, 20);
+    const file = path.join(LOGO_DIR, key);
+    const send = (buf, type) => {
+      res.setHeader('Content-Type', type);
       res.setHeader('Cache-Control', 'public, max-age=604800');
-      let n = 0;
-      up.on('data', c => { n += c.length; if (n > 1024 * 1024) { up.destroy(); res.destroy(); } });
-      up.pipe(res);
-    });
+      if (type === 'image/svg+xml') res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'");
+      res.end(buf);
+    };
+    try { const type = fs.readFileSync(file + '.type', 'utf8'); return send(fs.readFileSync(file), type); } catch {}
+    const miss = logoMiss.get(key);
+    if (miss && Date.now() - miss < 24 * 3600e3) return res.status(404).end();
+    let job = logoBusy.get(key);
+    if (!job) { job = findLogo(fav, home).finally(() => logoBusy.delete(key)); logoBusy.set(key, job); }
+    const img = await job;
+    if (!img) { logoMiss.set(key, Date.now()); return res.status(404).end(); }
+    try { fs.writeFileSync(file, img.buf); fs.writeFileSync(file + '.type', img.type); } catch {}
+    send(img.buf, img.type);
   });
 
   // ---- Yayın aktarımı ----

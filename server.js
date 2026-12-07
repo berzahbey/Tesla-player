@@ -1186,7 +1186,7 @@ app.get('/api/books/chapters', (req, res) => {
 });
 
 // ---- İnternet radyosu (radio.js) ----
-require('./radio')(app, { getState: () => state, saveState: () => saveState(state), newId });
+require('./radio')(app, { getState: () => state, saveState: () => saveState(state), newId, DATA_DIR });
 
 // ---- Dosyalar: uzak kaynaklar (dedplay, SMB, Google Drive), kopyalama, yükleme ----
 const srcCtx = { DATA_DIR, safeResolve, mime, isBox: BOX, mediaRoots: boxMediaRoots };
