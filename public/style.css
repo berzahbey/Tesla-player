@@ -815,3 +815,95 @@ body.platform-tesla .mu-ic.mu-th { width: 52px; height: 52px; }
   body.platform-mobile.pseudo-fs #iptv-video,
   body.platform-mobile.pseudo-fs #mp-video { width: 100%; height: 100%; object-fit: cover; }
 }
+/* ===== Büyük ekran (Mac, PC, Tesla, TV): Müzik / Radyo / Sesli Kitap — üstte ince oynatıcı çubuğu, altında tam boy liste ===== */
+body:not(.platform-mobile) .mu-layout { flex-direction: column; }
+body:not(.platform-mobile) .mu-main {
+  order: 1; flex: 0 0 auto; width: 100%; padding: 14px 24px 12px; overflow: visible;
+  display: grid; grid-template-columns: minmax(260px, 1fr) auto auto auto; grid-template-areas: "now ctl extra tog" "prog prog prog prog";
+  align-items: center; column-gap: 22px; row-gap: 8px; background: #121212; border-bottom: 1px solid #262626;
+}
+body:not(.platform-mobile) .mu-main > * { min-width: 0; }
+body:not(.platform-mobile) .mu-now { grid-area: now; gap: 16px; }
+body:not(.platform-mobile) .mu-controls { grid-area: ctl; margin: 0; gap: 10px; }
+body:not(.platform-mobile) .bk-speed, body:not(.platform-mobile) .mu-vol { grid-area: extra; margin: 0; }
+body:not(.platform-mobile) .mu-progress { grid-area: prog; margin: 0; }
+body:not(.platform-mobile) .mu-main > .mu-queue-head.mq-toggle { grid-area: tog; }
+body:not(.platform-mobile) .rd-status { grid-column: 1 / -1; margin: 0; min-height: 0; }
+body:not(.platform-mobile) .rd-status:empty { display: none; }
+body:not(.platform-mobile) .mu-cover, body:not(.platform-mobile) .rd-logo { width: 76px; height: 76px; font-size: 34px; border-radius: 10px; }
+body:not(.platform-mobile) .mu-cover.has-img { font-size: 0; }
+body:not(.platform-mobile) #mu-title, body:not(.platform-mobile) #bk-title, body:not(.platform-mobile) #rd-title {
+  font-size: 20px; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body:not(.platform-mobile) #mu-sub, body:not(.platform-mobile) #bk-sub, body:not(.platform-mobile) #rd-sub { font-size: 14px; margin-top: 3px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body:not(.platform-mobile) #bk-chap, body:not(.platform-mobile) #rd-song { font-size: 14px; margin-top: 3px; min-height: 0;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body:not(.platform-mobile) .mu-ctl { width: 44px; height: 44px; font-size: 18px; }
+body:not(.platform-mobile) .mu-ctl.mu-play { width: 58px; height: 58px; }
+body:not(.platform-mobile) .bk-speed { gap: 8px; }
+body:not(.platform-mobile) .bk-speed .mu-ctl { width: 36px; height: 36px; }
+body:not(.platform-mobile) .bk-speed-val { min-width: 64px; padding: 7px 10px; font-size: 15px; border-radius: 8px; }
+body:not(.platform-mobile) .mu-vol { gap: 8px; }
+body:not(.platform-mobile) #mu-volume, body:not(.platform-mobile) #rd-volume { width: 120px; }
+body:not(.platform-mobile) #mu-seek, body:not(.platform-mobile) #bk-seek { height: 20px; }
+body:not(.platform-mobile) .mu-progress { font-size: 12px; gap: 10px; }
+/* Radyo: favori kutucukları yerine listedeki Favoriler */
+body:not(.platform-mobile) #rd-tiles, body:not(.platform-mobile) #radio .mu-queue-head { display: none; }
+/* "Sıradaki" / "Bölümler" düğmesi: açılınca liste yerine geçer */
+body:not(.platform-mobile) .mu-queue-head.mq-toggle { display: block; margin: 0; padding: 8px 14px; border-radius: 16px; background: #1f1f1f; color: #bbb;
+  font-size: 13px; letter-spacing: .03em; cursor: pointer; white-space: nowrap; }
+body:not(.platform-mobile) .mu-queue-head.mq-toggle::after { content: ' ▾'; }
+body:not(.platform-mobile) .mq-open .mu-queue-head.mq-toggle { background: #1a2b45; color: #fff; }
+body:not(.platform-mobile) .mq-open .mu-queue-head.mq-toggle::after { content: ' ▴'; }
+body:not(.platform-mobile) #mu-queue, body:not(.platform-mobile) #bk-chapters { display: none; }
+body:not(.platform-mobile) .mq-open .mu-side { display: none; }
+body:not(.platform-mobile) .mq-open .mu-main { flex: 1; min-height: 0; grid-template-rows: auto auto 1fr; align-content: start; }
+body:not(.platform-mobile) .mq-open #mu-queue, body:not(.platform-mobile) .mq-open #bk-chapters {
+  display: grid; grid-column: 1 / -1; align-content: start; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); column-gap: 8px;
+  overflow-y: auto; min-height: 0; margin-top: 6px; align-self: stretch; }
+/* Liste: tam genişlik; üstte görünüm düğmeleri ve arama yan yana; satırlar geniş ekranda 2-3 sütun */
+body:not(.platform-mobile) .mu-side { order: 2; flex: 1; width: 100%; height: auto; min-height: 0; border: none; padding: 12px 24px 10px;
+  display: grid; grid-template-columns: minmax(300px, 460px) 1fr; column-gap: 12px; align-content: stretch; background: #0d0d0d; }
+body:not(.platform-mobile) #music .mu-side, body:not(.platform-mobile) #radio .mu-side { grid-template-rows: auto auto 1fr auto; }
+body:not(.platform-mobile) #books .mu-side { grid-template-rows: auto 1fr auto; }
+body:not(.platform-mobile) .mu-side > * { grid-column: 1 / -1; min-width: 0; }
+body:not(.platform-mobile) .mu-side > .mu-views { grid-column: 1; margin-bottom: 8px; }
+body:not(.platform-mobile) .mu-side > #mu-search, body:not(.platform-mobile) .mu-side > #bk-search,
+body:not(.platform-mobile) .mu-side > .rd-searchrow { grid-column: 2; margin-bottom: 8px; align-self: stretch; }
+body:not(.platform-mobile) .mu-view { padding: 9px 6px; font-size: 14px; border-radius: 18px; }
+body:not(.platform-mobile) #mu-search, body:not(.platform-mobile) #bk-search, body:not(.platform-mobile) #rd-search { padding: 9px 14px; font-size: 15px; border-radius: 18px; }
+body:not(.platform-mobile) .rd-scope { border-radius: 18px; }
+body:not(.platform-mobile) #mu-crumb, body:not(.platform-mobile) #rd-crumb { margin: 0 0 8px; font-size: 13px; }
+body:not(.platform-mobile) #mu-list, body:not(.platform-mobile) #rd-list {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); column-gap: 8px; align-content: start; overflow-y: auto; min-height: 0; }
+body:not(.platform-mobile) #mu-list > .mu-empty, body:not(.platform-mobile) #rd-list > .mu-empty { grid-column: 1 / -1; }
+body:not(.platform-mobile) .mu-item { padding: 8px 10px; margin-bottom: 6px; font-size: 15px; border-radius: 10px; }
+body:not(.platform-mobile) .mu-small { justify-self: start; margin-top: 6px; padding: 8px 14px; font-size: 13px; border-radius: 16px; }
+body:not(.platform-mobile) .rd-row { margin-bottom: 6px; }
+body:not(.platform-mobile) .rd-row .rd-btn { flex-basis: 46px; font-size: 18px; border-radius: 10px; }
+/* Sesli kitaplar: kapaklı satırlar */
+body:not(.platform-mobile) #bk-list { grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 8px; }
+body:not(.platform-mobile) .bk-card { display: grid; grid-template-columns: 60px 1fr; grid-template-rows: auto auto; column-gap: 12px; row-gap: 2px;
+  align-items: center; align-content: center; padding: 8px 10px; border-radius: 10px; }
+body:not(.platform-mobile) .bk-cv { grid-row: 1 / 3; width: 60px; height: 60px; font-size: 26px; border-radius: 6px; }
+body:not(.platform-mobile) .bk-cv .bk-bar { height: 3px; }
+body:not(.platform-mobile) .bk-t { font-size: 15px; -webkit-line-clamp: 1; align-self: end; }
+body:not(.platform-mobile) .bk-m { font-size: 13px; align-self: start; }
+/* Tesla: aynı düzen, dokunmak için daha büyük */
+body.platform-tesla .mu-main { padding: 14px 24px; column-gap: 26px; }
+body.platform-tesla .mu-cover, body.platform-tesla .rd-logo { width: 92px; height: 92px; }
+body.platform-tesla #mu-title, body.platform-tesla #bk-title, body.platform-tesla #rd-title { font-size: 24px; }
+body.platform-tesla #mu-sub, body.platform-tesla #bk-sub, body.platform-tesla #rd-sub, body.platform-tesla #bk-chap, body.platform-tesla #rd-song { font-size: 16px; }
+body.platform-tesla .mu-ctl { width: 58px; height: 58px; }
+body.platform-tesla .mu-ctl.mu-play { width: 76px; height: 76px; }
+body.platform-tesla .bk-speed .mu-ctl { width: 50px; height: 50px; }
+body.platform-tesla .bk-speed-val { min-width: 84px; padding: 11px 12px; font-size: 19px; }
+body.platform-tesla .mu-queue-head.mq-toggle { padding: 12px 18px; font-size: 15px; }
+body.platform-tesla .mu-view { padding: 13px 6px; font-size: 16px; }
+body.platform-tesla #mu-search, body.platform-tesla #bk-search, body.platform-tesla #rd-search { padding: 12px 16px; font-size: 17px; }
+body.platform-tesla .mu-item { padding: 12px 12px; font-size: 17px; }
+body.platform-tesla .rd-row .rd-btn { flex-basis: 58px; font-size: 22px; }
+body.platform-tesla .bk-card { grid-template-columns: 72px 1fr; }
+body.platform-tesla .bk-cv { width: 72px; height: 72px; }
+body.platform-tesla .bk-t { font-size: 17px; }
+body.platform-tesla #mu-volume, body.platform-tesla #rd-volume { width: 150px; }
