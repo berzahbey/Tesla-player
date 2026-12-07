@@ -4046,6 +4046,7 @@ function driveShowCue() {
 function setDriveMode(on, why) {
   if (!driveAvailable() || driveOn === on) return;
   driveOn = on;
+  lsSet('tp-drive-on', on);
   document.body.classList.toggle('drive-on', on);
   document.querySelectorAll('.drive-btn').forEach(b => b.classList.toggle('active', on));
   dbg(`sürüş modu ${on ? 'AÇIK' : 'KAPALI'} (${why})`);
@@ -4083,6 +4084,13 @@ function driveInit() {
     panel.appendChild(b);
   });
   document.addEventListener('pointerdown', driveResumeAudio, true);
+  // Tesla'da sürüş modu varsayılan olarak açık ve hatırlanır: dondu mu diye beklemeye gerek kalmaz,
+  // kanal/film baştan <canvas> ile açılır. 🚗 ile kapatılırsa o da hatırlanır (park halinde tam kalite).
+  if (lsGet('tp-drive-on', true)) {
+    driveOn = true;
+    document.body.classList.add('drive-on');
+    document.querySelectorAll('.drive-btn').forEach(b => b.classList.add('active'));
+  }
 
   // Otomatik algılama: ses/zaman ilerliyor ama ekrana yeni kare gelmiyorsa (araç hareket etti) sürüş moduna geç
   if ('requestVideoFrameCallback' in HTMLVideoElement.prototype) {
