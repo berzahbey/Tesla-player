@@ -3151,10 +3151,34 @@ function muTrackList(list, ids, ctx, keepOrder, limit) {
   }
 }
 
-function muShuffleOrder(n, first) {
+// Karıştırma: deste gibi bir kez karıştırılır (turda her şarkı bir kez çalar), sonra aynı klasörden
+// (albümden) şarkılar mümkün olduğunca aralıklı dağıtılır. first: ilk çalacak şarkı; avoid: ilk sıraya
+// gelmesin (tur yenilenince az önce biten şarkı hemen tekrar çalmasın).
+function muShuffleOrder(n, first, avoid) {
   const a = [...Array(n).keys()].filter(i => i !== first);
   for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
-  return first >= 0 ? [first, ...a] : a;
+  const out = first >= 0 ? [first, ...a] : a;
+  const dirOf = k => { const id = mu.queue[k]; return mu.lib && mu.lib.tracks[id] ? mu.lib.tracks[id][0] : -1; };
+  // Art arda aynı klasör gelirse ileriden farklı klasörlü bir şarkıyla yer değiştir
+  for (let i = 1; i < out.length - 1; i++) {
+    const prev = dirOf(out[i - 1]);
+    if (dirOf(out[i]) !== prev) continue;
+    for (let j = i + 1; j < out.length; j++) {
+      if (dirOf(out[j]) !== prev) { [out[i], out[j]] = [out[j], out[i]]; break; }
+    }
+  }
+  if (first < 0 && avoid != null && avoid >= 0 && out.length > 1 && out[0] === avoid) {
+    const j = 1 + Math.floor(Math.random() * (out.length - 1));
+    [out[0], out[j]] = [out[j], out[0]];
+  }
+  mu.orderDirty = true;
+  return out;
+}
+// Kuyruğun kimliği: kayıtlı karışık sıra ancak aynı şarkı listesine uygulanır
+function muQueueSig(ids) {
+  let h = 5381;
+  for (const id of ids) { const p = muPath(id); for (let i = 0; i < p.length; i++) h = ((h * 33) ^ p.charCodeAt(i)) >>> 0; }
+  return ids.length + ':' + h.toString(36);
 }
 
 function muPlayList(ids, start, ctx, shuffle) {
@@ -3242,7 +3266,7 @@ function muNext(auto) {
   if (mu.pos + 1 < mu.order.length) mu.pos++;
   else if (mu.repeat === 'all' || !auto) {
     mu.pos = 0;
-    if (mu.shuffle) mu.order = muShuffleOrder(mu.queue.length, -1);
+    if (mu.shuffle) mu.order = muShuffleOrder(mu.queue.length, -1, mu.order[mu.order.length - 1]);
   } else { muAudio.pause(); return; }
   muStart(0, true);
 }
@@ -3259,10 +3283,15 @@ function muSave(force) {
   const now = Date.now();
   if (!force && now - mu.lastSave < 5000) return;
   mu.lastSave = now;
-  saveStateField('/api/state/music', {
-    path: muPath(id), position: muAudio.currentTime || 0, ctx: mu.ctx,
-    shuffle: mu.shuffle, repeat: mu.repeat, volume: muAudio.volume
-  });
+  const body = { path: muPath(id), position: muAudio.currentTime || 0, ctx: mu.ctx,
+    shuffle: mu.shuffle, repeat: mu.repeat, volume: muAudio.volume, pos: mu.pos };
+  // Karışık sıra yalnızca değişince gönderilir (binlerce şarkılık liste her 5 sn'de gitmesin)
+  if (mu.orderDirty) {
+    body.order = mu.shuffle ? mu.order : null;
+    body.qsig = mu.shuffle ? muQueueSig(mu.queue) : '';
+    mu.orderDirty = false;
+  }
+  saveStateField('/api/state/music', body);
 }
 
 // ===== Oynatıcı simgeleri (SVG, her ekranda keskin) =====
@@ -3327,8 +3356,14 @@ function muApplyResume() {
   mu.ctx = c.type ? c : null;
   mu.shuffle = !!r.shuffle;
   mu.repeat = r.repeat || 'all';
-  mu.order = mu.shuffle ? muShuffleOrder(ids.length, k) : [...ids.keys()];
-  mu.pos = mu.shuffle ? 0 : k;
+  // Kayıtlı karışık sıra aynı listeye aitse onunla devam et (yolculuklar arası: turda şarkı tekrar etmesin)
+  const saved = mu.shuffle && Array.isArray(r.order) && r.order.length === ids.length && r.qsig === muQueueSig(ids) ? r.order : null;
+  const sp = saved ? saved.indexOf(k) : -1;
+  if (saved && sp >= 0 && new Set(saved).size === saved.length) { mu.order = saved.slice(); mu.pos = sp; mu.orderDirty = false; }
+  else {
+    mu.order = mu.shuffle ? muShuffleOrder(ids.length, k) : [...ids.keys()];
+    mu.pos = mu.shuffle ? 0 : k;
+  }
   muAudio.volume = r.volume == null ? 1 : r.volume;
   $mu('mu-volume').value = Math.round(muAudio.volume * 100);
   muStart(r.position || 0, false);

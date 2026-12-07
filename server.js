@@ -185,7 +185,7 @@ process.on('uncaughtException', err => console.error('Beklenmeyen hata (uygulama
 process.on('unhandledRejection', err => console.error('Beklenmeyen hata (uygulama çalışmaya devam ediyor):', err && err.message));
 
 // JSON gövdesini sadece kendi /api isteklerimizde çöz; diğerleri (Jellyfin) olduğu gibi aktarılır
-const jsonBody = express.json();
+const jsonBody = express.json({ limit: '2mb' });   // karışık müzik sırası binlerce şarkı olabilir
 app.use((req, res, next) => (req.path.startsWith('/api/') ? jsonBody(req, res, next) : next()));
 // index.html: dosya adlarına sürüm ekle, böylece güncellemeden sonra tarayıcı/Cloudflare eski app.js'i kullanmaz
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -972,14 +972,25 @@ app.post('/api/music/rescan', (req, res) => { musicRunScan(); res.json({ ok: tru
 // Çalan şarkı, konum, karıştır/tekrarla, hangi listeden çalındığı (kaldığı yerden devam)
 app.post('/api/state/music', (req, res) => {
   const b = req.body || {};
+  const prev = state.musicNow || {};
   state.musicNow = {
     path: String(b.path || ''),
     position: Math.max(0, Number(b.position) || 0),
     ctx: b.ctx && typeof b.ctx === 'object' ? { type: String(b.ctx.type || ''), key: String(b.ctx.key || '') } : null,
     shuffle: !!b.shuffle,
     repeat: ['off', 'all', 'one'].includes(b.repeat) ? b.repeat : 'all',
-    volume: Math.min(1, Math.max(0, Number(b.volume == null ? 1 : b.volume)))
+    volume: Math.min(1, Math.max(0, Number(b.volume == null ? 1 : b.volume))),
+    pos: Math.max(0, parseInt(b.pos, 10) || 0)
   };
+  // Karışık sıra: gönderildiyse sakla, gönderilmediyse öncekini koru (yalnızca değişince gelir)
+  if (b.order !== undefined) {
+    const ok = Array.isArray(b.order) && b.order.length <= 50000 && b.order.every(n => Number.isInteger(n) && n >= 0);
+    state.musicNow.order = b.shuffle && ok ? b.order : null;
+    state.musicNow.qsig = b.shuffle && ok ? String(b.qsig || '').slice(0, 64) : '';
+  } else if (b.shuffle && prev.order) {
+    state.musicNow.order = prev.order;
+    state.musicNow.qsig = prev.qsig;
+  }
   saveState(state);
   res.json({ ok: true });
 });
