@@ -806,3 +806,14 @@ body.platform-tv .mu-ctl:focus svg { color: #000; }
 body.platform-tesla .mu-ic.mu-th { width: 52px; height: 52px; }
 @media (max-width: 820px) { body.platform-mobile .mu-ic.mu-th { width: 38px; height: 38px; } }
 @media (max-width: 820px) { body.platform-mobile .mu-cover.has-img { font-size: 0; } }
+/* iPhone dik tutulurken ⛶: sekme 90° döner ve bütün ekranı kaplar (döndürme kilidi açıkken de).
+   Telefon gerçekten yan çevrilirse normal yatay tam ekran geçerli olur. */
+@media (orientation: portrait) and (max-width: 600px) {
+  body.platform-mobile.pseudo-fs .tab-content.active {
+    position: fixed; top: 50%; left: 50%; width: 100vh; width: 100dvh; height: 100vw;
+    transform: translate(-50%, -50%) rotate(90deg); flex: none; z-index: 30; background: #000;
+  }
+  body.platform-mobile.pseudo-fs .tab-content.active .player-panel,
+  body.platform-mobile.pseudo-fs .tab-content.active .mp-player { aspect-ratio: auto; max-height: none; height: 100%; flex: 1; }
+  body.platform-mobile.pseudo-fs .tab-content.active .mp-layout { flex-direction: row; height: 100%; width: 100%; }
+}
