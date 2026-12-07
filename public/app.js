@@ -4132,10 +4132,13 @@ function rdIcon(s) {
   el.textContent = '📻';
   const u = rdLogoUrl(s);
   if (u) {
-    const img = new Image();
+    // Resim hemen sayfaya eklenir (yüklenene kadar görünmez, 📻 altta kalır): sayfada olmayan "lazy" resmi tarayıcı hiç yüklemiyor
+    const img = document.createElement('img');
     img.loading = 'lazy'; img.alt = '';
-    img.onload = () => { el.textContent = ''; el.appendChild(img); };
+    img.onload = () => { el.classList.add('has-img'); };
+    img.onerror = () => img.remove();
     img.src = u;
+    el.appendChild(img);
   }
   return el;
 }
