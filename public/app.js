@@ -2965,6 +2965,38 @@ function muFmt(s) {
 function muEsc(s) { return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]); }
 function muCmp(a, b) { return a.localeCompare(b, 'tr', { numeric: true, sensitivity: 'base' }); }
 
+// Listede küçük kapak: adaylar sırayla denenir, hiçbiri yoksa simge kalır.
+// Resim hemen sayfaya eklenir: sayfada olmayan "lazy" resmi tarayıcı hiç yüklemiyor.
+function muThumb(btn, cands) {
+  const ic = btn.querySelector('.mu-ic');
+  if (!ic || !cands.length) return btn;
+  ic.classList.add('mu-th');
+  const img = document.createElement('img');
+  img.alt = ''; img.loading = 'lazy'; img.decoding = 'async';
+  let k = 0;
+  img.onload = () => ic.classList.add('has-img');
+  img.onerror = () => { k++; if (k < cands.length) img.src = cands[k]; else img.remove(); };
+  img.src = cands[0];
+  ic.appendChild(img);
+  return btn;
+}
+// Şarkı: klasördeki cover.jpg (bütün albüm için tek resim, hızlı), yoksa şarkının gömülü kapağı
+function muThumbCands(i) {
+  const c = mu.lib.covers[mu.lib.tracks[i][0]];
+  const art = '/api/music/art?path=' + encodeURIComponent(muPath(i));
+  return c ? ['/stream?path=' + encodeURIComponent(mu.lib.dirs[mu.lib.tracks[i][0]] + '/' + c), art] : [art];
+}
+// Klasör: kendi cover.jpg'si, yoksa içindeki ilk kapaklı şarkı
+function muFolderCands(f) {
+  const L = mu.lib;
+  const di = L.dirs.indexOf(f);
+  if (di >= 0 && L.covers[di]) return ['/stream?path=' + encodeURIComponent(f + '/' + L.covers[di])];
+  if (di >= 0) return ['/api/music/art?dir=' + encodeURIComponent(f)];
+  // Alt klasörleri olan klasör: ilk alt klasörün kapağı
+  const sub = L.dirs.findIndex(d => d.startsWith(f + '/'));
+  if (sub < 0) return [];
+  return L.covers[sub] ? ['/stream?path=' + encodeURIComponent(L.dirs[sub] + '/' + L.covers[sub])] : ['/api/music/art?dir=' + encodeURIComponent(L.dirs[sub])];
+}
 function muItem(icon, text, meta, onClick, cls) {
   const b = document.createElement('button');
   b.className = 'mu-item' + (cls ? ' ' + cls : '');
@@ -3034,7 +3066,7 @@ function muRenderFolders(list, crumb) {
     crumb.textContent = 'Seçilen klasörler';
     L.folders.forEach(f => {
       const n = muTracksUnder(f).length;
-      list.appendChild(muItem('📁', f.split('/').pop() || f, n + ' şarkı', () => { mu.folder = f; muRender(); }));
+      list.appendChild(muThumb(muItem('📁', f.split('/').pop() || f, n + ' şarkı', () => { mu.folder = f; muRender(); }), muFolderCands(f)));
     });
     return;
   }
@@ -3059,7 +3091,7 @@ function muRenderFolders(list, crumb) {
     if (d.startsWith(pre)) { const name = d.slice(pre.length).split('/')[0]; subs.set(name, subs.get(name) + 1); }
   });
   [...subs.keys()].sort(muCmp).forEach(name => {
-    list.appendChild(muItem('📁', name, subs.get(name) + ' şarkı', () => { mu.folder = pre + name; muRender(); }));
+    list.appendChild(muThumb(muItem('📁', name, subs.get(name) + ' şarkı', () => { mu.folder = pre + name; muRender(); }), muFolderCands(pre + name)));
   });
   const here = [];
   L.tracks.forEach((t, i) => { if (L.dirs[t[0]] === mu.folder) here.push(i); });
@@ -3095,7 +3127,7 @@ function muTrackList(list, ids, ctx, keepOrder, limit) {
     const showDir = ctx.type !== 'folder';
     const b = muItem(id === cur ? '🔊' : '🎵', muTitle(id), showDir ? muDirLabel(muDir(id)) : '', () => muPlayList(ids, k, ctx, mu.shuffle), id === cur ? 'playing' : '');
     b.dataset.track = id;
-    list.appendChild(b);
+    list.appendChild(muThumb(b, muThumbCands(id)));
   });
   if (ids.length > limit) {
     const more = muItem('⬇', `Daha fazla göster (${ids.length - limit} şarkı daha)`, '', () => {
@@ -3177,7 +3209,8 @@ function muShowNow() {
   document.querySelectorAll('#mu-list .mu-item[data-track]').forEach(b => {
     const on = Number(b.dataset.track) === id;
     b.classList.toggle('playing', on);
-    const ic = b.querySelector('.mu-ic'); if (ic) ic.textContent = on ? '🔊' : '🎵';
+    const ic = b.querySelector('.mu-ic');
+    if (ic && ic.firstChild && ic.firstChild.nodeType === 3) ic.firstChild.textContent = on ? '🔊' : '🎵';
   });
   muRenderQueue();
   if ('mediaSession' in navigator) {
@@ -3199,7 +3232,7 @@ function muRenderQueue() {
     let p = mu.pos + k;
     if (p >= n) { if (mu.repeat !== 'all') break; p %= n; }
     const id = mu.queue[mu.order[p]];
-    q.appendChild(muItem(String(k), muTitle(id), muDirLabel(muDir(id)), () => { mu.pos = p; muStart(0, true); }));
+    q.appendChild(muThumb(muItem(String(k), muTitle(id), muDirLabel(muDir(id)), () => { mu.pos = p; muStart(0, true); }), muThumbCands(id)));
   }
 }
 
