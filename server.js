@@ -500,9 +500,25 @@ app.post('/api/state/xtream-delete', (req, res) => {
   xtreamAccountsReply(res);
 });
 
+// Arayüz durumu: son açık sekme, radyo görünümü (sayfa yeniden açılınca kaldığı yerden)
+app.post('/api/state/ui', (req, res) => {
+  const b = req.body || {};
+  state.ui = state.ui && typeof state.ui === 'object' ? state.ui : {};
+  if (typeof b.tab === 'string' && /^[a-z]{2,20}$/.test(b.tab)) state.ui.tab = b.tab;
+  if (b.radio && typeof b.radio === 'object') {
+    state.ui.radio = { view: ['fav', 'top', 'tags'].includes(b.radio.view) ? b.radio.view : 'fav',
+      tag: String(b.radio.tag || '').slice(0, 60), scope: b.radio.scope === 'world' ? 'world' : 'tr' };
+  }
+  saveState(state);
+  res.json({ ok: true });
+});
+
 app.post('/api/state/last-channel', (req, res) => {
   const b = req.body || {};
-  state.lastChannel = { name: b.name || '', url: b.url || '' };
+  const prev = state.lastChannel || {};
+  // Hangi listeden izlendi (fav / all / g:grup); gönderilmezse aynı kanal için öncekini koru
+  const list = typeof b.list === 'string' ? b.list.slice(0, 200) : (prev.url === b.url ? prev.list || '' : '');
+  state.lastChannel = { name: b.name || '', url: b.url || '', list };
   if (b.xtream) Object.assign(state.lastChannel, { xtream: true, tsUrl: b.tsUrl || '', key: b.key || '' });
   saveState(state);
   res.json({ ok: true });

@@ -55,8 +55,18 @@ document.querySelectorAll('.tab-btn').forEach(btn => {
     document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
     btn.classList.add('active');
     document.getElementById(btn.dataset.tab).classList.add('active');
+    // Son açık sekme sunucuda: sayfa yeniden açılınca oradan devam
+    if (!restoringTab) saveStateField('/api/state/ui', { tab: btn.dataset.tab });
   });
 });
+let restoringTab = false;
+function restoreTab() {
+  const t = appState.ui && appState.ui.tab;
+  const btn = t && document.querySelector(`.tab-btn[data-tab="${t}"]`);
+  if (!btn || btn.style.display === 'none' || btn.classList.contains('active')) return;
+  restoringTab = true; btn.click(); restoringTab = false;
+}
+function startTab() { return (appState.ui && appState.ui.tab) || 'iptv'; }
 
 document.querySelectorAll('.drawer-toggle').forEach(btn => {
   btn.addEventListener('click', () => {
@@ -132,7 +142,7 @@ function setIptvMode(mode) {
       return;
     }
     const lastCat = appState.xtreamCategory;
-    if (currentXtSection === 'fav' || (favList('xtream').length && !setIptvMode.opened)) showXtreamFavorites();
+    if (currentXtSection === 'fav' || (!lastCat && favList('xtream').length && !setIptvMode.opened)) showXtreamFavorites();
     else if (lastCat && lastCat.section === currentXtSection) loadXtreamItems(currentXtSection, lastCat.id, lastCat.name);
     else loadXtreamCategories(currentXtSection);
     setIptvMode.opened = true;
@@ -393,7 +403,7 @@ function playChannel(name, url) {
   lastLivePlay = () => playChannel(name, url);
   if (driveWanted()) {
     playDrive(url, name);
-    saveStateField('/api/state/last-channel', { name, url });
+    saveStateField('/api/state/last-channel', { name, url, list: m3uView });
     document.querySelectorAll('.channel-item, .xt-item').forEach(el => el.classList.remove('playing'));
     return;
   }
@@ -422,7 +432,7 @@ function playChannel(name, url) {
     }, { once: true });
   }
   iptvVideo.play().catch(() => {});
-  saveStateField('/api/state/last-channel', { name, url });
+  saveStateField('/api/state/last-channel', { name, url, list: m3uView });
   document.querySelectorAll('.channel-item, .xt-item').forEach(el => el.classList.remove('playing'));
 }
 
@@ -933,18 +943,21 @@ function m3uMarkPlaying(el) {
   el.classList.add('playing');
 }
 
+// Açık liste: 'fav' | 'all' | 'g:<grup>' (kanal açılınca kaydedilir; yeniden açılınca o liste gösterilir)
+let m3uView = null;
 function showM3uGroups() {
   const list = document.getElementById('m3u-channel-list');
   list.innerHTML = '';
   list.appendChild(m3uItem('★ Favoriler (' + favList('m3u').length + ')', showM3uFavorites));
-  list.appendChild(m3uItem('📺 Tüm Kanallar (' + m3uAllChannels.length + ')', () => showM3uChannels(m3uAllChannels, true)));
+  list.appendChild(m3uItem('📺 Tüm Kanallar (' + m3uAllChannels.length + ')', () => { m3uView = 'all'; showM3uChannels(m3uAllChannels, true); }));
   Object.keys(m3uGroups).forEach(g => {
-    list.appendChild(m3uItem('📁 ' + g + ' (' + m3uGroups[g].length + ')', () => showM3uChannels(m3uGroups[g], true)));
+    list.appendChild(m3uItem('📁 ' + g + ' (' + m3uGroups[g].length + ')', () => { m3uView = 'g:' + g; showM3uChannels(m3uGroups[g], true); }));
   });
 }
 
 // Favoriler: dokun = oynat; basılı tut + sürükle = sırala; basılı tutup bırak (Mac'te sağ tık) = favoriden çıkar
 function showM3uFavorites() {
+  m3uView = 'fav';
   const list = document.getElementById('m3u-channel-list');
   list.innerHTML = '';
   list.appendChild(m3uItem('⬅ Gruplar', showM3uGroups));
@@ -1026,11 +1039,13 @@ function renderChannels(channels, autoSelectUrl, listId) {
   });
   fixM3uFavs(channels, listId);
   const last = autoSelectUrl ? channels.find(c => c.url === autoSelectUrl) : null;
-  if (last) {
-    showM3uChannels(m3uGroups[last.group], true);
-  } else {
-    showM3uGroups();
-  }
+  // Son kanal hangi listeden izlendiyse o liste açılsın (favoriler / tüm kanallar / grup)
+  const lv = appState.lastChannel && appState.lastChannel.url === autoSelectUrl ? appState.lastChannel.list : null;
+  if (last && lv === 'fav' && favList('m3u').some(f => f.url === last.url)) showM3uFavorites();
+  else if (last && lv === 'all') { m3uView = 'all'; showM3uChannels(m3uAllChannels, true); }
+  else if (last) { m3uView = 'g:' + last.group; showM3uChannels(m3uGroups[last.group], true); }
+  else showM3uGroups();
+  if (last) setTimeout(() => { const el = document.querySelector('#m3u-channel-list .channel-item.playing'); if (el) el.scrollIntoView({ block: 'center' }); }, 50);
 }
 
 function loadM3UFromUrl(url, autoSelectUrl, listId) {
@@ -1523,6 +1538,15 @@ function renderList(items, data) {
   }
   if (data.error) {
     const h = document.createElement('div'); h.className = 'hint'; h.textContent = data.error; list.appendChild(h);
+  }
+  // Bu klasörde yarım kalan son film: en üstte "Kaldığın yerden"
+  const rm = appState.resumeMovies || {};
+  const half = items.filter(it => it.type === 'video').map(it => ({ it, r: rm['/stream?path=' + encodeURIComponent(it.path)] }))
+    .filter(x => x.r && x.r.position > 0).sort((a, b) => (b.r.t || 0) - (a.r.t || 0))[0];
+  if (half) {
+    const r = half.r;
+    list.appendChild(fxRow('▶', `Kaldığın yerden: ${half.it.name} · ${fmtTime(r.position)}${r.duration ? ' / ' + fmtTime(r.duration) : ''}`,
+      () => playVideo(half.it.path), null, 'fx-tool fx-resume'));
   }
   items.forEach(item => {
     const isSrc = String(item.path).startsWith('@') && !String(item.path).includes('/');
@@ -2490,7 +2514,7 @@ function saveMovieResume(done) {
   const position = movieNow(), duration = movieDuration();
   appState.resumeMovies = appState.resumeMovies || {};
   if (done) delete appState.resumeMovies[movie.url];
-  else appState.resumeMovies[movie.url] = { position, duration };
+  else appState.resumeMovies[movie.url] = { position, duration, t: Date.now() };
   saveStateField('/api/state/resume-movie', { url: movie.url, position, duration, label: movie.label, done: !!done });
 }
 let mvUiAt = 0;
@@ -3368,6 +3392,14 @@ function muApplyResume() {
   $mu('mu-volume').value = Math.round(muAudio.volume * 100);
   muStart(r.position || 0, false);
   muSyncButtons();
+  // Listede de son çalınan klasör / çalma listesi / tümü açılsın, çalan şarkı görünsün
+  if (c.type === 'folder' && c.key) { mu.view = 'folders'; mu.folder = c.key; }
+  else if (c.type === 'playlist') { mu.view = 'playlists'; mu.playlist = L.playlists.findIndex(x => x.path === c.key); }
+  else if (c.type === 'all') mu.view = 'all';
+  muRender();
+  setTimeout(() => { const el = document.querySelector('#mu-list .mu-item.playing'); if (el) el.scrollIntoView({ block: 'center' }); }, 50);
+  // Sayfa müzik sekmesinde açıldıysa çalmaya devam et (tarayıcı izin vermezse ▶ ile başlar)
+  if (startTab() === 'music') muAudio.play().catch(() => {});
 }
 
 // ---- Klasör seçme penceresi ----
@@ -3582,7 +3614,8 @@ async function init() {
 
   // Son kanalı hemen başlat (liste yüklenmesini bekleme)
   const lc = appState.lastChannel;
-  if (lc && lc.url) {
+  restoreTab();
+  if (lc && lc.url && startTab() === 'iptv') {
     if (lc.xtream) playXtreamLive({ name: lc.name, url: lc.url, tsUrl: lc.tsUrl, key: lc.key });
     else playChannel(lc.name, lc.url);
   }
@@ -3989,6 +4022,8 @@ async function bkLoadLibrary() {
     const last = Object.entries(bk.lib.progress || {}).filter(([, p]) => !p.done).sort((a, b) => b[1].updated - a[1].updated)
       .map(([id]) => bk.lib.books.find(b => b.id === id)).find(Boolean);
     if (last) bkOpen(last, false);
+    // Sayfa sesli kitap sekmesinde açıldıysa kaldığı yerden çalmaya devam et
+    if (last && startTab() === 'books') bkAudio.play().catch(() => {});
   }
 }
 
@@ -4256,7 +4291,12 @@ async function rdLoadState() {
     $rd('rd-volume').value = Math.round(rdAudio.volume * 100);
     if (!rd.cur && j.last) rdSelect(j.last, false);
   } catch {}
+  // Son açık radyo görünümü (favoriler / popüler / tür, Türkiye / dünya)
+  const ru = appState.ui && appState.ui.radio;
+  if (ru) { rd.view = ru.view || 'fav'; rd.tag = ru.tag || ''; rd.scope = ru.scope || 'tr'; }
   if (!rd.favs.length && rd.view === 'fav') rd.view = 'top';
+  // Sayfa radyo sekmesinde açıldıysa son radyoyu çal (tarayıcı izin vermezse ▶ ile başlar)
+  if (rd.cur && startTab() === 'radio') { restoringRadio = true; rdPlay(rd.cur); restoringRadio = false; }
   rdRenderTiles();
   rdShowView();
 }
@@ -4288,6 +4328,8 @@ function rdRow(s, opts = {}) {
   return row;
 }
 
+let restoringRadio = false;
+function rdSaveUi() { saveStateField('/api/state/ui', { radio: { view: rd.view, tag: rd.tag, scope: rd.scope } }); }
 function rdShowView() {
   document.querySelectorAll('.rd-view').forEach(b => b.classList.toggle('active', b.dataset.view === rd.view && !rd.q));
   const sc = $rd('rd-scope');
@@ -4457,6 +4499,7 @@ function rdPlay(s, isRetry) {
   }
   rdAudio.play().catch(err => { if (err && err.name === 'NotAllowedError') { rd.want = false; rdStatus('Çalmak için ▶ düğmesine dokun'); } });
   if (!isRetry) {
+    if (!restoringRadio) rdSaveUi();   // radyo hangi listeden açıldıysa sayfa yeniden açılınca o liste
     fetch('/api/radio/last', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ station: s }) }).catch(() => {});
     if (!s.custom) fetch('/api/radio/click', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: s.id }) }).catch(() => {});
   }
