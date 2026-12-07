@@ -1794,7 +1794,7 @@ function needsTranscode(streams) {
   return (v.height || 0) > TRANSCODE_MAX_HEIGHT;
 }
 
-function buildArgs({ input, input2, ua, isRemote, live, transcode, hw, dir, lowres, start, audio, subs, hlsInput, fmp4, hvc1 }) {
+function buildArgs({ input, ua, isRemote, live, transcode, hw, dir, lowres, start, audio, subs, hlsInput, fmp4, hvc1 }) {
   // 720p ve altı: Main profil, seviye 3.1 (en eski cihazların bile çözebildiği biçim)
   const H = lowres ? Math.min(720, TRANSCODE_MAX_HEIGHT) : TRANSCODE_MAX_HEIGHT;
   lowres = H <= 720;
@@ -1829,19 +1829,11 @@ function buildArgs({ input, input2, ua, isRemote, live, transcode, hw, dir, lowr
   // -copyts: altyazılar filmin gerçek saatiyle yazılır (atlanan kısmın altyazıları yanlış yere düşmesin)
   if (!live && start > 0) args.push('-ss', String(start), '-copyts');
   const aIdx = Number.isInteger(audio) && audio >= 0 ? audio : 0;
-  // YouTube dosyalarının başlığı her şeyi söylüyor: uzun tanıma okumasına gerek yok (açılış hızlanır)
-  const quickProbe = input2 ? ['-probesize', '500000', '-analyzeduration', '300000'] : ['-analyzeduration', '2000000'];
+  const quickProbe = ['-analyzeduration', '2000000'];
   // Film HLS'i kendi aracımız üzerinden: parça adreslerinin uzantısı yok
   if (hlsInput && !live) { args.push('-allowed_extensions', 'ALL'); if (hlsPickyOpt) args.push('-extension_picky', '0'); }
   args.push(...quickProbe, '-i', input);
-  if (input2) {
-    // YouTube: görüntü ve ses ayrı dosyalar
-    args.push(...remoteOpts);
-    if (!live && start > 0) args.push('-ss', String(start));
-    args.push(...quickProbe, '-i', input2, '-map', '0:v:0', '-map', '1:a:0');
-  } else {
-    args.push('-map', '0:v:0?', '-map', `0:a:${aIdx}?`);
-  }
+  args.push('-map', '0:v:0?', '-map', `0:a:${aIdx}?`);
 
   if (!transcode) {
     args.push('-c:v', 'copy');
@@ -1866,7 +1858,7 @@ function buildArgs({ input, input2, ua, isRemote, live, transcode, hw, dir, lowr
     args.push('-hls_time', transcode ? '1' : '6', '-hls_list_size', transcode ? '40' : '15', '-hls_delete_threshold', '10',
       '-hls_flags', 'delete_segments+independent_segments+omit_endlist');
   } else {
-    args.push('-hls_time', input2 ? '2' : '6', '-hls_list_size', '0', '-hls_playlist_type', 'event',
+    args.push('-hls_time', '6', '-hls_list_size', '0', '-hls_playlist_type', 'event',
       '-hls_flags', 'independent_segments');
   }
   args.push(path.join(dir, 'index.m3u8'));
@@ -1940,447 +1932,11 @@ async function runFfmpeg(session, opts) {
     }
     if (session.exited) return false;
     if (session.cancelled) return false;
-    await new Promise(r => setTimeout(r, opts.input2 ? 100 : 200));
+    await new Promise(r => setTimeout(r, 200));
   }
   session.dumpTail('zaman aşımı: yeterli çıktı üretilemedi');
   return false;
 }
-
-// ---- YouTube (yt-dlp ile; YouTube'un gömülü oynatıcısı kullanılmaz) ----
-const YTDLP = process.env.YTDLP_BIN || 'yt-dlp';
-// yt-dlp YouTube için bir JavaScript motoru istiyor: konteynerdeki node kullanılır
-const YTDLP_BASE = ['--no-warnings', '--js-runtimes', 'node'];
-// Kendi YouTube hesabı: tarayıcıdan alınan çerez dosyası (yt-dlp şifreyle giriş yapamıyor)
-const YT_COOKIES = path.join(DATA_DIR, 'yt-cookies.txt');
-function ytHasAccount() { try { return fs.statSync(YT_COOKIES).size > 0; } catch { return false; } }
-function runYtdlp(args, timeoutMs = 45000, opts = {}) {
-  return new Promise((resolve, reject) => {
-    const extra = [...(opts.playlist ? [] : ['--no-playlist']), ...(ytHasAccount() && !opts.noCookies ? ['--cookies', YT_COOKIES] : [])];
-    const p = spawn(YTDLP, [...YTDLP_BASE, ...extra, ...args]);
-    let out = '', err = '';
-    p.stdout.on('data', d => { out += d; });
-    p.stderr.on('data', d => { err += d; if (err.length > 4000) err = err.slice(-4000); });
-    const timer = setTimeout(() => { try { p.kill('SIGKILL'); } catch {} }, timeoutMs);
-    p.on('error', e => { clearTimeout(timer); reject(new Error(e.code === 'ENOENT' ? 'yt-dlp kurulu değil (image yeniden derlenmeli)' : e.message)); });
-    p.on('exit', code => {
-      clearTimeout(timer);
-      if (code === 0) return resolve(out);
-      const last = err.split('\n').filter(l => /ERROR/.test(l)).pop() || err.trim().split('\n').pop() || ('kod ' + code);
-      console.error('yt-dlp hata:', last);
-      reject(new Error(last.replace(/^ERROR:\s*(\[[^\]]+\]\s*)?(\S+:\s*)?/, '').slice(0, 200)));
-    });
-  });
-}
-// Açılışta yt-dlp'yi arka planda güncelle (YouTube değiştikçe eski sürüm bozulabiliyor)
-if (process.env.YTDLP_AUTO_UPDATE !== '0') {
-  const up = spawn('pip', ['install', '-q', '-U', '--break-system-packages', '--no-cache-dir', 'yt-dlp', 'yt-dlp-ejs']);
-  up.on('exit', code => {
-    console.log('yt-dlp güncelleme: ' + (code === 0 ? 'tamam' : 'yapılamadı (kod ' + code + ')'));
-    if (code === 0) setTimeout(() => { ytdRestart(); ytdWorker(); }, 500);
-  });
-  up.on('error', () => {});
-}
-
-// Sürekli açık yt-dlp yardımcıları (ytd.py): her istekte Python/yt-dlp yüklenmez, bağlantı açık kalır.
-// İki tane: biri önceden hazırlamayla meşgulken tıklanan video beklemesin.
-const YTD_PY = process.env.YTDLP_PYTHON || 'python3';
-const YTD_SCRIPT = path.join(__dirname, 'ytd.py');
-const ytdPool = [];
-let ytdRid = 0;
-function ytdStart() {
-  const w = { proc: null, ready: false, busy: 0, pending: new Map(), buf: '', dead: false };
-  let p;
-  try { p = spawn(YTD_PY, [YTD_SCRIPT]); } catch { w.dead = true; return w; }
-  w.proc = p;
-  p.stdout.on('data', d => {
-    w.buf += d;
-    let i;
-    while ((i = w.buf.indexOf('\n')) >= 0) {
-      const line = w.buf.slice(0, i); w.buf = w.buf.slice(i + 1);
-      let m; try { m = JSON.parse(line); } catch { continue; }
-      if (m.ready) { w.ready = true; continue; }
-      const cb = w.pending.get(m.rid);
-      if (cb) { w.pending.delete(m.rid); w.busy--; cb(m); }
-    }
-  });
-  p.stderr.on('data', () => {});
-  const die = () => {
-    w.dead = true;
-    for (const cb of w.pending.values()) cb({ ok: false, error: 'yardımcı kapandı' });
-    w.pending.clear();
-  };
-  p.on('exit', die);
-  p.on('error', die);
-  return w;
-}
-function ytdWorker() {
-  for (let i = 0; i < 2; i++) if (!ytdPool[i] || ytdPool[i].dead) ytdPool[i] = ytdStart();
-  return ytdPool.filter(w => !w.dead).sort((a, b) => a.busy - b.busy)[0];
-}
-function ytdRestart() { ytdPool.splice(0).forEach(w => { try { w.proc.kill(); } catch {} }); }
-function ytdExtract(url, client, timeoutMs = 25000) {
-  return new Promise((resolve, reject) => {
-    const w = ytdWorker();
-    if (!w || !w.proc) return reject(new Error('yardımcı yok'));
-    const rid = ++ytdRid;
-    const timer = setTimeout(() => {
-      if (!w.pending.has(rid)) return;
-      w.pending.delete(rid); w.busy--;
-      try { w.proc.kill('SIGKILL'); } catch {}
-      reject(new Error('zaman aşımı'));
-    }, timeoutMs);
-    w.busy++;
-    w.pending.set(rid, m => { clearTimeout(timer); m.ok ? resolve(m.info) : reject(new Error(m.error)); });
-    w.proc.stdin.write(JSON.stringify({ rid, url, client }) + '\n');
-  });
-}
-if (process.env.YT_DAEMON !== '0') ytdWorker();
-
-const YT_ID = /^[A-Za-z0-9_-]{11}$/;
-function ytIdFrom(q) {
-  q = String(q || '').trim();
-  if (YT_ID.test(q)) return q;
-  const m = q.match(/(?:youtu\.be\/|[?&]v=|\/shorts\/|\/live\/|\/embed\/)([A-Za-z0-9_-]{11})/);
-  return m ? m[1] : null;
-}
-function ytThumb(id) { return `https://i.ytimg.com/vi/${id}/mqdefault.jpg`; }
-
-app.get('/api/yt/search', async (req, res) => {
-  const q = String(req.query.q || '').trim();
-  if (!q) return res.json([]);
-  const direct = ytIdFrom(q);
-  if (direct) return res.json([{ id: direct, title: 'YouTube videosu', channel: '', duration: 0, thumb: ytThumb(direct), link: true }]);
-  try {
-    const out = await runYtdlp(['--flat-playlist', '-J', `ytsearch30:${q}`], 30000, { playlist: true });
-    const j = JSON.parse(out);
-    res.json((j.entries || []).filter(e => e && YT_ID.test(e.id || '')).map(e => ({
-      id: e.id, title: e.title || '', channel: e.channel || e.uploader || '',
-      duration: e.duration || 0, live: e.live_status === 'is_live', thumb: ytThumb(e.id)
-    })));
-  } catch (e) { res.status(502).json({ error: 'Arama yapılamadı: ' + e.message }); }
-});
-
-
-// ---- YouTube hesabı: abonelikler, sonra izle, beğenilenler, geçmiş, oynatma listeleri ----
-const YT_FEEDS = {
-  subs: { src: ':ytsubs', title: 'Abonelikler' },
-  wl: { src: ':ytwatchlater', title: 'Sonra izle' },
-  liked: { src: ':ytfav', title: 'Beğenilenler' },
-  history: { src: ':ythis', title: 'Geçmiş' },
-  rec: { src: ':ytrec', title: 'Önerilenler' },
-  playlists: { src: 'https://www.youtube.com/feed/playlists', title: 'Oynatma listelerim' },
-  channels: { src: 'https://www.youtube.com/feed/channels', title: 'Kanallarım' }
-};
-app.get('/api/yt/account', (req, res) => res.json({ connected: ytHasAccount() }));
-app.post('/api/yt/account', async (req, res) => {
-  const b = req.body || {};
-  if (b.remove) { try { fs.unlinkSync(YT_COOKIES); } catch {} ytListCache.clear(); return res.json({ ok: true, connected: false }); }
-  const text = String(b.text || '');
-  if (!/youtube\.com/.test(text) || !/\t/.test(text)) return res.status(400).json({ error: 'Bu bir YouTube cookies.txt dosyası değil' });
-  const tmp = YT_COOKIES + '.new';
-  fs.writeFileSync(tmp, text.startsWith('# Netscape') ? text : '# Netscape HTTP Cookie File\n' + text, { mode: 0o600 });
-  try {
-    // Gerçekten giriş yapılmış mı: "Sonra izle" listesine bakmayı dene
-    await new Promise((resolve, reject) => {
-      const p = spawn(YTDLP, [...YTDLP_BASE, '--cookies', tmp, '--flat-playlist', '-J', '--playlist-end', '1', ':ytwatchlater']);
-      let err = '';
-      p.stderr.on('data', d => { err += d; });
-      const t = setTimeout(() => { try { p.kill('SIGKILL'); } catch {} }, 45000);
-      p.on('exit', code => { clearTimeout(t); code === 0 ? resolve() : reject(new Error(err)); });
-      p.on('error', e => { clearTimeout(t); reject(e); });
-    });
-    fs.renameSync(tmp, YT_COOKIES);
-    ytListCache.clear();
-    res.json({ ok: true, connected: true });
-  } catch (e) {
-    try { fs.unlinkSync(tmp); } catch {}
-    console.error('YouTube çerez denemesi başarısız:', String(e.message).split('\n').filter(l => /ERROR/.test(l)).pop() || e.message);
-    res.status(400).json({ error: 'Bu çerezlerle YouTube\'a giriş yapılamadı (süresi dolmuş olabilir). Yeniden dışa aktarıp tekrar dene.' });
-  }
-});
-const ytListCache = new Map();
-function ytEntry(e) {
-  const thumbs = e.thumbnails || [];
-  const thumb = thumbs.length ? thumbs[thumbs.length - 1].url : '';
-  const isVideo = YT_ID.test(e.id || '') && (!e.ie_key || e.ie_key === 'Youtube') && !/[?&]list=|\/playlist|\/channel\/|\/@/.test(e.url || '');
-  if (isVideo) return { type: 'video', id: e.id, title: e.title || '', channel: e.channel || e.uploader || '', duration: e.duration || 0,
-    live: e.live_status === 'is_live', thumb: `https://i.ytimg.com/vi/${e.id}/mqdefault.jpg` };
-  const url = e.url || (e.id && /^(PL|LL|WL|UU|FL|RD|OL)/.test(e.id) ? 'https://www.youtube.com/playlist?list=' + e.id : '');
-  if (!url) return null;
-  return { type: 'list', title: e.title || e.channel || 'Liste', channel: e.channel || e.uploader || '', count: e.playlist_count || 0, thumb, url };
-}
-// GET /api/yt/list?feed=subs|wl|liked|history|rec|playlists|channels  ya da  ?url=<youtube oynatma listesi/kanal>
-app.get('/api/yt/list', async (req, res) => {
-  let src, title;
-  if (req.query.feed) {
-    const f = YT_FEEDS[req.query.feed];
-    if (!f) return res.status(400).json({ error: 'Bilinmeyen liste' });
-    if (!ytHasAccount()) return res.status(400).json({ error: 'YouTube hesabı bağlı değil' });
-    src = f.src; title = f.title;
-  } else {
-    const u = String(req.query.url || '');
-    if (!/^https:\/\/(www\.|m\.)?youtube\.com\//.test(u)) return res.status(400).json({ error: 'Geçersiz adres' });
-    src = /\/(@[^/]+|channel\/[^/]+|c\/[^/]+)\/?$/.test(u) ? u.replace(/\/?$/, '/videos') : u;
-    title = String(req.query.title || '');
-  }
-  const c = ytListCache.get(src);
-  if (c && Date.now() - c.t < 120000) return res.json(c.data);
-  try {
-    const out = await runYtdlp(['--flat-playlist', '-J', '--playlist-end', '80', src], 60000, { playlist: true });
-    const j = JSON.parse(out);
-    const data = { title: title || j.title || '', items: (j.entries || []).map(ytEntry).filter(Boolean) };
-    ytListCache.set(src, { t: Date.now(), data });
-    res.json(data);
-  } catch (e) { res.status(502).json({ error: 'Liste alınamadı: ' + e.message }); }
-});
-
-// Video bilgisi ve en uygun biçimler (H.264 görüntü + AAC ses). 1 saat saklanır (adresler ~6 saat geçerli)
-const ytCache = new Map();
-const ytInflight = new Map();
-// Aynı video aynı anda iki kez hazırlanmasın (önceden hazırlama + tıklama)
-function ytRaw(id) {
-  const c = ytCache.get(id);
-  if (c && Date.now() - c.t < 3600000) return Promise.resolve(c.j);
-  if (ytInflight.has(id)) return ytInflight.get(id);
-  const p = ytRawFetch(id).finally(() => ytInflight.delete(id));
-  ytInflight.set(id, p);
-  return p;
-}
-// Önceden hazırlama: listedeki ilk videolar arka planda (sırayla, sunucuyu yormadan)
-const ytPrefetchQueue = [];
-let ytPrefetching = false;
-function ytPrefetch(ids, front) {
-  ids = ids.filter(id => YT_ID.test(id) && !ytCache.has(id) && !ytInflight.has(id) && !ytPrefetchQueue.includes(id));
-  if (front) ytPrefetchQueue.unshift(...ids); else ytPrefetchQueue.push(...ids);
-  ytPrefetchQueue.splice(12);
-  if (ytPrefetching) return;
-  ytPrefetching = true;
-  (async () => {
-    while (ytPrefetchQueue.length) {
-      const id = ytPrefetchQueue.shift();
-      try { await ytRaw(id); } catch {}
-    }
-    ytPrefetching = false;
-  })();
-}
-app.post('/api/yt/prefetch', (req, res) => {
-  const ids = (Array.isArray(req.body && req.body.ids) ? req.body.ids : []).map(String).slice(0, 8);
-  ytPrefetch(ids, !!(req.body && req.body.now));
-  res.json({ ok: true });
-});
-async function ytRawFetch(id) {
-  // Videoyu hesapsız al: giriş yapılmış istekte YouTube biçimleri farklı veriyor ve çoğu zaman
-  // oynatılabilir biçim çıkmıyor ("Requested format is not available"). Hesap sadece yedek (yaş sınırı vb.)
-  const url = `https://www.youtube.com/watch?v=${id}`;
-  const args = ['-J', '--ignore-no-formats-error', url];
-  const usable = j => (j.formats || []).some(f => f.url && f.vcodec && f.vcodec !== 'none');
-  const t0 = Date.now();
-  // Hızlı yol: visionos istemcisi — JavaScript bulmacası ve ek anahtar (PO token) gerektirmiyor.
-  // H.264 görüntü çıkmazsa normal (yavaş) yola geç.
-  if (process.env.YT_FAST !== '0') {
-    try {
-      let jf;
-      if (process.env.YT_DAEMON !== '0') { try { jf = await ytdExtract(url, 'visionos'); } catch (e) { console.error(`yt-dlp yardımcı [${id}]: ${e.message}`); } }
-      if (!jf) jf = JSON.parse(await runYtdlp(['-J', '--ignore-no-formats-error', '--extractor-args', 'youtube:player_client=visionos', url], 25000, { noCookies: true }));
-      const avc = (jf.formats || []).some(f => f.url && /^avc1/.test(f.vcodec || '') && !/m3u8/.test(f.protocol || ''));
-      if (avc && !jf.is_live) {
-        console.log(`yt-dlp [${id}] hızlı yol: ${((Date.now() - t0) / 1000).toFixed(1)}sn`);
-        ytCache.set(id, { t: Date.now(), j: jf });
-        if (ytCache.size > 100) ytCache.delete(ytCache.keys().next().value);
-        return jf;
-      }
-    } catch {}
-  }
-  let j = null, firstErr = null;
-  try { j = JSON.parse(await runYtdlp(args, 45000, { noCookies: true })); } catch (e) { firstErr = e; }
-  if ((!j || !usable(j)) && ytHasAccount()) {
-    try { const j2 = JSON.parse(await runYtdlp(args)); if (usable(j2) || !j) j = j2; } catch (e) { if (!j) throw firstErr || e; }
-  }
-  if (!j) throw firstErr || new Error('Video bilgisi alınamadı');
-  console.log(`yt-dlp [${id}] normal yol: ${((Date.now() - t0) / 1000).toFixed(1)}sn`);
-  ytCache.set(id, { t: Date.now(), j });
-  if (ytCache.size > 100) ytCache.delete(ytCache.keys().next().value);
-  return j;
-}
-async function ytResolve(id, maxH) {
-  if (!YT_ID.test(id)) throw new Error('Geçersiz video');
-  const j = await ytRaw(id);
-  const fm = (j.formats || []).filter(f => f.url);
-  const ua = (j.http_headers && j.http_headers['User-Agent']) || undefined;
-  if (j.is_live) {
-    const hlsF = fm.filter(f => /m3u8/.test(f.protocol || '') && f.vcodec && f.vcodec !== 'none' && (f.height || 0) <= maxH)
-      .sort((a, b) => (b.height || 0) - (a.height || 0) || (b.tbr || 0) - (a.tbr || 0))[0];
-    if (!hlsF) throw new Error('Canlı yayın açılamadı');
-    return { live: true, v: hlsF, a: null, ua, h264: /^avc1/.test(hlsF.vcodec || '') };
-  }
-  const isHttp = f => /^https?$/.test(f.protocol || "https");
-  const vids = fm.filter(f => isHttp(f) && /^avc1/.test(f.vcodec || '') && (!f.acodec || f.acodec === 'none') && (f.height || 0) <= maxH)
-    .sort((a, b) => (b.height || 0) - (a.height || 0) || (b.tbr || 0) - (a.tbr || 0));
-  const auds = fm.filter(f => isHttp(f) && /^mp4a/.test(f.acodec || '') && (!f.vcodec || f.vcodec === 'none'))
-    .sort((a, b) => ((/original|default/i.test(b.format_note || '') ? 1 : 0) - (/original|default/i.test(a.format_note || '') ? 1 : 0)) || (b.abr || 0) - (a.abr || 0));
-  const fua = f => (f && f.http_headers && f.http_headers['User-Agent']) || ua;
-  if (vids[0] && auds[0]) return { live: false, v: vids[0], a: auds[0], ua: fua(vids[0]), h264: true };
-  // Yedek: görüntü+ses birlikte olan biçim (genelde 360p)
-  const both = fm.filter(f => isHttp(f) && f.vcodec && f.vcodec !== 'none' && f.acodec && f.acodec !== 'none')
-    .sort((a, b) => (b.height || 0) - (a.height || 0))[0];
-  if (both) return { live: false, v: both, a: null, ua: fua(both), h264: /^avc1/.test(both.vcodec || '') };
-  throw new Error('Uygun biçim bulunamadı');
-}
-
-// ---- YouTube HLS: ffmpeg'siz, YouTube'un kendi parçalarıyla oynatma ----
-// Ana listeyi (master) biz kurarız; parça listeleri ve parçalar sunucu üzerinden aktarılır
-// (Tesla tarayıcısı YouTube sunucularından doğrudan çekemiyor). Başlama ve sarma anında olur.
-function ytHlsPlan(j, maxH) {
-  if (!j || j.is_live) return null;
-  const fm = j.formats || [];
-  const isHls = f => f.url && /m3u8/.test(f.protocol || '');
-  const vids = fm.filter(f => isHls(f) && /^avc1/.test(f.vcodec || '') && (!f.acodec || f.acodec === 'none') && (f.height || 0) <= maxH)
-    .sort((a, b) => (b.height || 0) - (a.height || 0));
-  const auds = fm.filter(f => isHls(f) && (!f.vcodec || f.vcodec === 'none'))
-    .sort((a, b) => ((/default/i.test(b.format_note || '') ? 1 : 0) - (/default/i.test(a.format_note || '') ? 1 : 0)) || (b.tbr || b.abr || 0) - (a.tbr || a.abr || 0));
-  if (!vids.length || !auds.length) return null;
-  // Aynı dilden tek ses (en iyisi)
-  const seen = new Set();
-  const audios = auds.filter(a => { const k = a.language || '?'; if (seen.has(k)) return false; seen.add(k); return true; });
-  return { vids, audios };
-}
-const YT_HOST_OK = h => process.env.YT_HLS_ANY_HOST === '1' || /(^|\.)(googlevideo\.com|youtube\.com|ytimg\.com)$/i.test(h);
-function ytFmt(j, fid) { return (j.formats || []).find(f => String(f.format_id) === String(fid)); }
-function ytUaFor(f, j) { return (f && f.http_headers && f.http_headers['User-Agent']) || (j && j.http_headers && j.http_headers['User-Agent']) || FF_UA; }
-
-app.get('/api/yt/hls/:id/master.m3u8', async (req, res) => {
-  const id = req.params.id;
-  try {
-    const plan = ytHlsPlan(await ytRaw(id), req.query.q === '720' ? 720 : 1080);
-    if (!plan) return res.status(404).send('HLS yok');
-    const lines = ['#EXTM3U', '#EXT-X-INDEPENDENT-SEGMENTS'];
-    plan.audios.forEach((a, i) => {
-      const name = String(a.language || 'Ses ' + (i + 1)).replace(/"/g, '');
-      lines.push(`#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="${name}",LANGUAGE="${name}",DEFAULT=${i === 0 ? 'YES' : 'NO'},AUTOSELECT=YES,URI="/api/yt/hls/${id}/${a.format_id}.m3u8"`);
-    });
-    plan.vids.forEach(v => {
-      const bw = Math.round(((v.tbr || 1000) + 130) * 1000);
-      lines.push(`#EXT-X-STREAM-INF:BANDWIDTH=${bw},CODECS="${v.vcodec},mp4a.40.2",RESOLUTION=${v.width || 0}x${v.height || 0},AUDIO="a"`);
-      lines.push(`/api/yt/hls/${id}/${v.format_id}.m3u8`);
-    });
-    res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
-    res.setHeader('Cache-Control', 'no-store');
-    res.send(lines.join('\n') + '\n');
-  } catch (e) { res.status(502).send(e.message); }
-});
-app.get('/api/yt/hls/:id/:fid.m3u8', async (req, res) => {
-  const { id, fid } = req.params;
-  try {
-    const j = await ytRaw(id);
-    const f = ytFmt(j, fid);
-    if (!f) return res.status(404).send('Biçim yok');
-    const up = await upstreamGet(f.url, { 'User-Agent': ytUaFor(f, j) });
-    if (up.statusCode >= 400) { up.resume(); return res.status(502).send('YouTube ' + up.statusCode); }
-    let text = '';
-    up.setEncoding('utf8');
-    up.on('data', c => { text += c; });
-    up.on('end', () => {
-      const seg = u => `/api/yt/seg?id=${id}&f=${encodeURIComponent(fid)}&u=${encodeURIComponent(new URL(u, up.finalUrl).href)}`;
-      const out = text.split('\n').map(line => {
-        const t = line.trim();
-        if (!t) return line;
-        if (t.startsWith('#')) return line.replace(/URI="([^"]+)"/g, (m, u) => `URI="${seg(u)}"`);
-        return seg(t);
-      }).join('\n');
-      res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
-      res.setHeader('Cache-Control', 'no-store');
-      res.send(out);
-    });
-    up.on('error', e => { if (!res.headersSent) res.status(502).send(e.message); });
-  } catch (e) { res.status(502).send(e.message); }
-});
-app.get('/api/yt/seg', async (req, res) => {
-  let u;
-  try { u = new URL(String(req.query.u || '')); } catch { return res.status(400).end(); }
-  if (!/^https?:$/.test(u.protocol) || !YT_HOST_OK(u.hostname)) return res.status(403).end();
-  try {
-    const j = ytCache.has(req.query.id) ? ytCache.get(req.query.id).j : null;
-    const headers = { 'User-Agent': ytUaFor(j && ytFmt(j, req.query.f), j) };
-    if (req.headers.range) headers.Range = req.headers.range;
-    const up = await upstreamGet(u.href, headers);
-    res.status(up.statusCode);
-    ['content-type', 'content-length', 'content-range', 'accept-ranges'].forEach(h => { if (up.headers[h]) res.setHeader(h, up.headers[h]); });
-    res.setHeader('Cache-Control', 'no-store');
-    res.on('close', () => { if (!up.complete) up.destroy(); });
-    up.on('error', () => { try { res.end(); } catch {} });
-    up.pipe(res);
-  } catch (e) { if (!res.headersSent) res.status(502).end(); }
-});
-
-app.get('/api/yt/info', async (req, res) => {
-  const id = String(req.query.id || '');
-  try {
-    const j = await ytRaw(id);
-    const r = await ytResolve(id, 1080);
-    const subs = [];
-    const add = (lang, list, auto) => {
-      const v = (list || []).find(x => x.ext === 'vtt');
-      if (!v) return;
-      subs.push({ n: subs.length, lang, title: auto ? 'otomatik' : '', codec: 'webvtt', text: true, ext: true, auto,
-        url: `/api/yt/sub?id=${id}&lang=${encodeURIComponent(lang)}&auto=${auto ? 1 : 0}` });
-    };
-    Object.keys(j.subtitles || {}).filter(l => l !== 'live_chat').forEach(l => add(l, j.subtitles[l], false));
-    // Otomatik altyazılardan: Türkçe, İngilizce ve videonun kendi dili
-    const autoC = j.automatic_captions || {};
-    const orig = Object.keys(autoC).find(l => /-orig$/.test(l));
-    [...new Set(['tr', 'en', orig, j.language].filter(Boolean))].forEach(l => { if (autoC[l] && !(j.subtitles || {})[l]) add(l.replace(/-orig$/, ''), autoC[l], true); });
-    const hlsPlan = !r.live && process.env.YT_HLS !== '0' ? ytHlsPlan(j, 1080) : null;
-    res.json({
-      hls: hlsPlan ? `/api/yt/hls/${id}/master.m3u8` : null,
-      title: j.title || '', channel: j.channel || j.uploader || '', duration: r.live ? 0 : (j.duration || 0), live: r.live, container: 'youtube',
-      video: { codec: r.h264 ? 'h264' : (r.v.vcodec || ''), height: r.v.height || 0 },
-      audio: [{ n: 0, codec: 'aac', channels: (r.a && r.a.audio_channels) || 2, lang: (r.a && r.a.language) || j.language || '', title: '' }],
-      subs
-    });
-  } catch (e) { res.status(502).json({ error: e.message }); }
-});
-
-// Otomatik altyazılar kayan yazı gibi her satırı iki kez veriyor: tekrarları ayıkla
-function cleanYtVtt(text) {
-  const cues = [];
-  const blocks = String(text).replace(/\r/g, '').split(/\n\s*\n/);
-  let prevLast = '';
-  for (const b of blocks) {
-    const lines = b.split('\n');
-    const i = lines.findIndex(l => l.includes('-->'));
-    if (i < 0) continue;
-    const time = lines[i].replace(/\s+(align|position|line|size):\S+/g, '');
-    const txt = lines.slice(i + 1).map(l => l.replace(/<[^>]+>/g, '').trim()).filter(Boolean);
-    const fresh = txt.filter(l => l !== prevLast);
-    if (txt.length) prevLast = txt[txt.length - 1];
-    const [a, z] = time.split('-->').map(x => x.trim());
-    if (!fresh.length || a === z) continue;
-    cues.push(`${a} --> ${z}\n${fresh.join('\n')}`);
-  }
-  return 'WEBVTT\n\n' + cues.join('\n\n') + '\n';
-}
-app.get('/api/yt/sub', async (req, res) => {
-  const id = String(req.query.id || '');
-  const lang = String(req.query.lang || '');
-  const auto = req.query.auto === '1';
-  try {
-    const j = await ytRaw(id);
-    const src = auto ? (j.automatic_captions || {}) : (j.subtitles || {});
-    const list = src[lang] || src[lang + '-orig'] || [];
-    const v = list.find(x => x.ext === 'vtt');
-    if (!v) return res.status(404).send('Altyazı yok');
-    const up = await upstreamGet(v.url, { 'User-Agent': (j.http_headers && j.http_headers['User-Agent']) || FF_UA });
-    let body = '';
-    up.setEncoding('utf8');
-    up.on('data', c => { body += c; });
-    up.on('end', () => {
-      res.setHeader('Content-Type', 'text/vtt; charset=utf-8');
-      res.setHeader('Cache-Control', 'no-store');
-      res.send(auto ? cleanYtVtt(body) : body);
-    });
-    up.on('error', e => { if (!res.headersSent) res.status(502).send(e.message); });
-  } catch (e) { res.status(502).send(e.message); }
-});
 
 // ---- Film bilgisi: süre, ses dilleri, altyazılar ----
 const TEXT_SUBS = new Set(['subrip', 'srt', 'ass', 'ssa', 'webvtt', 'mov_text', 'text']);
@@ -2445,24 +2001,16 @@ app.get('/api/session/start', async (req, res) => {
   const start = Math.max(0, parseFloat(req.query.start) || 0);
   const audio = req.query.audio != null && req.query.audio !== '' ? parseInt(req.query.audio, 10) : 0;
   const subs = String(req.query.subs || '').split(',').filter(x => /^\d+$/.test(x)).map(Number).slice(0, 12);
-  let input, input2 = null, ytUa = null, ytTranscode = null;
-  let live = req.query.live === '1';
-  if (req.query.yt) {
-    // YouTube: adresleri yt-dlp ile çöz
-    const yt = await ytResolve(String(req.query.yt), lowres ? 720 : 1080).catch(e => ({ error: e.message }));
-    if (!yt || yt.error) return res.status(502).json({ error: (yt && yt.error) || 'YouTube videosu açılamadı' });
-    input = yt.v.url; input2 = yt.a ? yt.a.url : null; ytUa = yt.ua; live = !!yt.live;
-    ytTranscode = !yt.h264;
-  } else {
-    try {
-      input = isLocal ? safeResolve(req.query.src || '') : resolveRemoteSrc(req.query.src);
-    } catch (e) {
-      return res.status(400).json({ error: e.message });
-    }
+  let input;
+  const live = req.query.live === '1';
+  try {
+    input = isLocal ? safeResolve(req.query.src || '') : resolveRemoteSrc(req.query.src);
+  } catch (e) {
+    return res.status(400).json({ error: e.message });
   }
   if (!input) return res.status(400).json({ error: 'src gerekli' });
   let hlsInput = false;
-  if (!live && !isLocal && !req.query.yt && await sniffHls(input)) {
+  if (!live && !isLocal && await sniffHls(input)) {
     input = `http://127.0.0.1:${PORT}/api/xtream-stream?url=${encodeURIComponent(input)}`;
     hlsInput = true;
   }
@@ -2472,13 +2020,12 @@ app.get('/api/session/start', async (req, res) => {
 
   // Canlı HLS'yi ffmpeg'e kendi aracı bağlantımız üzerinden ver: sağlayıcı ffmpeg'in doğrudan
   // liste yenilemesini "HTTP 509" ile reddediyor, tarayıcıların kullandığı bu yol ise sorunsuz
-  if (live && !isLocal && !req.query.yt && /\.m3u8(\?|$)/i.test(input)) {
+  if (live && !isLocal && /\.m3u8(\?|$)/i.test(input)) {
     input = `http://127.0.0.1:${PORT}/api/xtream-stream?url=${encodeURIComponent(input)}`;
   }
 
   let transcode = mode === 'transcode';
-  if (ytTranscode !== null) transcode = ytTranscode;
-  else if (mode === 'auto') transcode = needsTranscode(await probeAny(input, !isLocal));
+  if (mode === 'auto') transcode = needsTranscode(await probeAny(input, !isLocal));
 
   const id = crypto.randomUUID();
   const dir = path.join(HLS_TMP_ROOT, id);
@@ -2487,7 +2034,7 @@ app.get('/api/session/start', async (req, res) => {
   sessions.set(id, session);
   res.on('close', () => { if (!res.writableEnded) session.cancelled = true; });
 
-  if (lowres && !req.query.yt) transcode = true;
+  if (lowres) transcode = true;
   // Kutu: görüntü hiç kodlanmaz. Film parçaları fMP4 (Safari HEVC'yi yalnızca fMP4 HLS'te oynatıyor;
   // HEVC'de "hvc1" etiketi gerekli). Canlı kanalları istemci zaten doğrudan oynatıyor.
   let fmp4 = false, hvc1 = false;
@@ -2500,7 +2047,7 @@ app.get('/api/session/start', async (req, res) => {
       hvc1 = !!(v && /hevc|h265/i.test(v.codec_name || ''));
     }
   }
-  const base = { input, input2, ua: ytUa, isRemote: !isLocal && !hlsInput, live, transcode, dir, lowres, start, audio, subs: req.query.yt ? [] : subs, hlsInput, fmp4, hvc1 };
+  const base = { input, isRemote: !isLocal && !hlsInput, live, transcode, dir, lowres, start, audio, subs, hlsInput, fmp4, hvc1 };
   const resetDir = () => {
     try { session.proc.kill('SIGKILL'); } catch {}
     fs.rmSync(dir, { recursive: true, force: true });
@@ -2509,7 +2056,7 @@ app.get('/api/session/start', async (req, res) => {
   let ok = await runFfmpeg(session, { ...base, hw: transcode && vaapiOk });
   // Sağlayıcı reddettiyse (önceki kanalın oturumu henüz kapanmadı): biraz bekleyip tekrar dene
   // Kaynak VLC kimliğini reddetti (403): beklemeden tarayıcı kimliğiyle dene
-  if (!ok && session.forbidden && base.isRemote && !req.query.yt && uaFor(input) !== BROWSER_UA && !session.cancelled) {
+  if (!ok && session.forbidden && base.isRemote && uaFor(input) !== BROWSER_UA && !session.cancelled) {
     console.error('Kaynak 403 verdi, tarayıcı kimliğiyle tekrar deneniyor');
     base.ua = BROWSER_UA;
     resetDir();
@@ -2538,7 +2085,6 @@ app.get('/api/session/start', async (req, res) => {
     return res.status(500).json({ error: 'Akış dönüştürülemedi (kaynak yanıt vermedi veya zaman aşımı)' });
   }
   session.lastAccess = Date.now();
-  if (req.query.yt) console.log(`YouTube [${req.query.yt}] akış hazır: ${((Date.now() - session.started) / 1000).toFixed(1)}sn`);
   res.json({ id, playlist: `/api/session/${id}/index.m3u8`, transcoded: transcode, start: live ? 0 : start,
     subs: live ? [] : subs.map(n => ({ n, url: `/api/session/${id}/sub_${n}.vtt` })) });
 });

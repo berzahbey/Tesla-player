@@ -61,7 +61,7 @@ document.querySelectorAll('.tab-btn').forEach(btn => {
 document.querySelectorAll('.drawer-toggle').forEach(btn => {
   btn.addEventListener('click', () => {
     const target = btn.dataset.target;
-    const panel = document.getElementById(target === 'iptv' ? 'iptv-side-panel' : target === 'youtube' ? 'yt-side-panel' : 'mp-side-panel');
+    const panel = document.getElementById(target === 'iptv' ? 'iptv-side-panel' : 'mp-side-panel');
     panel.classList.toggle('open');
   });
 });
@@ -1948,8 +1948,7 @@ const listCtl = {
     dbg('tam ekranda liste açıldı');
     if (!restorePlayingList()) scrollToPlaying();
   }),
-  mediaplayer: setupAutoHideList('mp-side-panel', 'mp-player-panel', 'mp-video', 'mediaplayer'),
-  youtube: setupAutoHideList('yt-side-panel', 'yt-player-panel', 'yt-video', 'youtube')
+  mediaplayer: setupAutoHideList('mp-side-panel', 'mp-player-panel', 'mp-video', 'mediaplayer')
 };
 
 // Çekmece butonuyla açılan liste de oynatma sırasında kendiliğinden kapansın
@@ -2034,29 +2033,6 @@ const mpCtx = {
     mpVideoEl.play().catch(() => {});
   }
 };
-const ytVideoEl = document.getElementById('yt-video');
-let ytHls = null, ytSessionId = null, ytToken = 0;
-const ytCtx = {
-  name: 'youtube', video: ytVideoEl, panel: document.getElementById('yt-player-panel'),
-  token: () => ytToken,
-  stop() { ytToken++; if (movie.active && movie.ctx === ytCtx) setMovieMode(false); ytCtx.release(); },
-  release() {
-    if (ytHls) { ytHls.destroy(); ytHls = null; }
-    if (ytSessionId) { saveStateField('/api/session/stop', { id: ytSessionId }); ytSessionId = null; }
-    ytVideoEl.removeAttribute('src'); ytVideoEl.load();
-  },
-  setSession(id) { ytSessionId = id; },
-  attach(url, opts = {}) {
-    if (supportsNativeHls() && isAppleNative()) ytVideoEl.src = url;
-    else if (Hls.isSupported()) {
-      ytHls = new Hls({ startPosition: opts.startAt || -1 });
-      if (opts.onFatal) ytHls.on(Hls.Events.ERROR, (_, d) => { if (d.fatal) opts.onFatal(d); });
-      ytHls.loadSource(url); ytHls.attachMedia(ytVideoEl);
-    }
-    else ytVideoEl.src = url;
-    ytVideoEl.play().catch(() => {});
-  }
-};
 function mvCtx() { return movie.ctx || iptvCtx; }
 function MV() { return movie.active && movie.mode === 'drive' ? driveVideo : mvCtx().video; }
 const mvControls = document.getElementById('mv-controls');
@@ -2130,7 +2106,6 @@ async function playMovie(url, label, opts = {}) {
   if (!opts.adopt) ctx.stop();
   movie.ctx = ctx;
   movie.local = opts.local || null;
-  movie.yt = opts.yt || null;
   setMovieMode(true);
   Object.assign(movie, { url, label, audio: 0, offset: 0, mode: 'direct', pendingAt: null, info: null, infoLoaded: false, hlsProxy: false,
     subAuto: false, sessionSubs: [], lastSave: Date.now() });
@@ -2146,14 +2121,6 @@ async function playMovie(url, label, opts = {}) {
   if (at) showToast('Kaldığın yerden: ' + fmtTime(at));
   updateMovieUi();
   showMovieControls();
-  if (opts.yt) {
-    // YouTube: varsa kendi HLS parçalarıyla (ffmpeg'siz, anında başlar ve sarar); yoksa sunucu akışı
-    const token = ctx.token();
-    await ensureMovieInfo();
-    if (token !== ctx.token() || movie.yt !== opts.yt) return;
-    if (movie.info && movie.info.hls && !movie.info.live) return movieYtHls(at);
-    return movieSession(at);
-  }
   if (opts.hlsFirst && typeof Hls !== 'undefined' && Hls.isSupported() && !movie.local) return movieHlsProxy(at);
   // Kutuda ffmpeg yoksa sunucu akışı (dönüştürme) yapılamaz: dosya/adres doğrudan oynatılır
   // opts.direct: uzak kaynaktaki dosya (dedplay/SMB/Drive) -> sunucuda dönüştürme yok, doğrudan oynat
@@ -2183,33 +2150,12 @@ function movieHlsProxy(at) {
   updateMovieUi();
 }
 
-function movieYtHls(at) {
-  const ctx = mvCtx();
-  const my = ++movie.token;
-  movie.mode = 'direct'; movie.offset = 0; movie.pendingAt = null;
-  ctx.release();
-  const url = movie.info.hls + (lowResDevice ? '?q=720' : '');
-  const fallback = why => {
-    if (my !== movie.token || !movie.active || movie.ctx !== ctx || movie.mode !== 'direct') return;
-    dbg('YouTube HLS açılamadı (' + why + '), sunucu akışına geçiliyor');
-    movieSession(movieNow());
-  };
-  if (at > 0) ctx.video.addEventListener('loadedmetadata', () => { try { if (ctx.video.currentTime < 5) ctx.video.currentTime = at; } catch {} }, { once: true });
-  ctx.attach(url, { startAt: at > 0 ? at : -1, onFatal: d => fallback(d.details || 'hata') });
-  if (!movie.subAuto) {
-    movie.subAuto = true;
-    const trSub = movie.info.subs.find(x => x.text && x.ext && !x.auto && /^(tur|tr)$/i.test(x.lang));
-    if (trSub) selectSub({ kind: 'ext', n: trSub.n });
-  }
-  renderCues();
-  updateMovieUi();
-}
 // Dosya bilgisi: süre, ses dilleri, altyazılar (bir kere)
 async function ensureMovieInfo() {
   if (movie.infoLoaded) return movie.info;
   const url = movie.url;
   const q = movie.local ? 'local=1&src=' + encodeURIComponent(movie.local) : 'src=' + encodeURIComponent(url);
-  const infoUrl = movie.yt ? '/api/yt/info?id=' + encodeURIComponent(movie.yt) : '/api/media/info?' + q;
+  const infoUrl = '/api/media/info?' + q;
   try { const r = await fetch(infoUrl); if (r.ok && url === movie.url) movie.info = await r.json(); } catch {}
   if (url === movie.url) movie.infoLoaded = true;
   return movie.info;
@@ -2261,7 +2207,6 @@ async function movieSession(at, retried) {
   const q = new URLSearchParams({ src: movie.local || movie.url, local: movie.local ? '1' : '0', live: '0', mode: 'auto', start: String(Math.floor(at)),
     audio: String(movie.audio), subs: textSubs.slice(0, 12).join(',') });
   if (lowResDevice) q.set('q', '720');
-  if (movie.yt) { q.delete('src'); q.set('yt', movie.yt); }
   let data = null;
   try { const r = await fetch('/api/session/start?' + q.toString()); data = await r.json(); } catch (e) { data = { error: e.message }; }
   if (token !== ctx.token() || my !== movie.token) { if (data && data.id) saveStateField('/api/session/stop', { id: data.id }); return; }
@@ -2524,7 +2469,7 @@ mvSeek.addEventListener('change', () => {
   movieSeek(mvSeek.value / 1000 * movieDuration());
 });
 mvControls.addEventListener('pointerdown', () => showMovieControls());
-[iptvCtx, mpCtx, ytCtx].forEach(c => {
+[iptvCtx, mpCtx].forEach(c => {
   c.panel.addEventListener('pointerdown', e => {
     if (!movie.active || movie.ctx !== c || e.target.closest('.mv-controls') || e.target.closest('.fullscreen-btn')) return;
     if (mvControls.classList.contains('show') && e.pointerType !== 'mouse') { mvControls.classList.remove('show'); hideMovieMenu(); }
@@ -2549,7 +2494,7 @@ function saveMovieResume(done) {
   saveStateField('/api/state/resume-movie', { url: movie.url, position, duration, label: movie.label, done: !!done });
 }
 let mvUiAt = 0;
-[iptvCtx, mpCtx, ytCtx].forEach(c => {
+[iptvCtx, mpCtx].forEach(c => {
   const v = c.video;
   const mine = () => movie.active && movie.ctx === c;
   v.addEventListener('timeupdate', () => {
@@ -2571,7 +2516,7 @@ let mvUiAt = 0;
   // Doğrudan açılamayan dosya: sunucu akışına geç
   v.addEventListener('error', () => {
     if (!mine() || movie.mode !== 'direct' || !v.getAttribute('src')) return;
-    if (!movie.hlsProxy && !movie.local && !movie.yt && typeof Hls !== 'undefined' && Hls.isSupported() && v.error && v.error.code === 4) {
+    if (!movie.hlsProxy && !movie.local && typeof Hls !== 'undefined' && Hls.isSupported() && v.error && v.error.code === 4) {
       dbg('film doğrudan açılamadı (biçim), akış olarak deneniyor');
       return movieHlsProxy(movieNow());
     }
@@ -2588,11 +2533,10 @@ const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platfor
 let bg = null;
 let bgPrimed = false;
 const lastPauseAt = new WeakMap();
-function allVideos() { return [iptvVideo, document.getElementById('mp-video'), document.getElementById('yt-video')]; }
+function allVideos() { return [iptvVideo, document.getElementById('mp-video')]; }
 allVideos().forEach(v => v.addEventListener('pause', () => lastPauseAt.set(v, Date.now())));
-function hlsFor(v) { return v === iptvVideo ? hls : v.id === 'yt-video' ? ytHls : (typeof mpHls !== 'undefined' ? mpHls : null); }
+function hlsFor(v) { return v === iptvVideo ? hls : (typeof mpHls !== 'undefined' ? mpHls : null); }
 function activeVideo() {
-  if (document.getElementById('youtube').classList.contains('active')) return document.getElementById('yt-video');
   return document.getElementById('mediaplayer').classList.contains('active') ? document.getElementById('mp-video') : iptvVideo;
 }
 function silentWavUrl() {
@@ -2723,189 +2667,14 @@ if ('mediaSession' in navigator) {
   set('seekto', d => { if (d && d.seekTime != null) seekAnyTo(d.seekTime); });
 }
 
-// ===================== YouTube =====================
-// Arama sunucuda yt-dlp ile yapılır; videolar film oynatıcıda açılır (sarma, altyazı, kilit ekranında ses)
-const ytList = document.getElementById('yt-list');
-const ytQ = document.getElementById('yt-q');
-// Listede ilk görünen videoları sunucu arka planda hazırlasın (tıklayınca hemen açılsın)
-const ytPrefetched = new Set();
-function ytPrefetch(ids, now) {
-  ids = ids.filter(id => id && !ytPrefetched.has(id));
-  if (!ids.length) return;
-  ids.forEach(id => ytPrefetched.add(id));
-  saveStateField('/api/yt/prefetch', { ids, now: !!now });
-}
-function ytEsc(t) { return String(t || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
-function ytItem(v, progress) {
-  const el = document.createElement('div');
-  el.className = 'yt-item';
-  if (movie.active && movie.yt === v.id) el.classList.add('playing');
-  const badge = v.live ? '<span class="yt-badge live">CANLI</span>' : v.duration ? `<span class="yt-badge">${fmtTime(v.duration)}</span>` : '';
-  const bar = progress ? `<span class="yt-progress" style="width:${Math.min(100, Math.round(progress * 100))}%"></span>` : '';
-  el.innerHTML = `<div class="yt-thumb"><img loading="lazy" src="${ytEsc(v.thumb)}" alt="">${badge}${bar}</div>` +
-    `<div class="yt-meta"><div class="yt-title">${ytEsc(v.title)}</div><div class="yt-ch">${ytEsc(v.channel)}</div></div>`;
-  // Parmak değer değmez hazırlamaya başla
-  el.addEventListener('pointerdown', () => ytPrefetch([v.id], true), { passive: true });
-  el.onclick = () => {
-    ytPlay(v);
-    document.querySelectorAll('.yt-item').forEach(x => x.classList.remove('playing'));
-    el.classList.add('playing');
-  };
-  return el;
-}
-async function ytPlay(v) {
-  await playMovie('yt:' + v.id, v.link ? 'YouTube' : v.title, { ctx: ytCtx, yt: v.id });
-  // Bağlantıdan açılan videonun başlığını bilgiden al
-  if (movie.yt === v.id && movie.info && movie.info.title && v.link) {
-    movie.label = movie.info.title;
-    MV().dataset.title = movie.info.title;
-    document.getElementById('mv-title').textContent = movie.info.title;
-  }
-}
-// Ana görünüm: yarım kalan YouTube videoları (sunucuda saklanır, her cihazda aynı)
-function showYtHome() {
-  ytStack = [];
-  ytMarkChip(null);
-  ytList.innerHTML = '';
-  const rm = appState.resumeMovies || {};
-  const items = Object.keys(rm).filter(k => k.startsWith('yt:') && rm[k].label)
-    .sort((a, b) => (rm[b].t || 0) - (rm[a].t || 0)).slice(0, 30);
-  if (!items.length) {
-    ytList.innerHTML = '<p class="hint">Aramak istediğini yukarıya yaz ya da bir YouTube bağlantısı yapıştır.</p>';
-    return;
-  }
-  ytList.insertAdjacentHTML('beforeend', '<div class="list-heading">Kaldığın yerden</div>');
-  items.forEach(k => {
-    const id = k.slice(3), r = rm[k];
-    ytList.appendChild(ytItem({ id, title: r.label, channel: fmtTime(r.position) + (r.duration ? ' / ' + fmtTime(r.duration) : ''),
-      thumb: `https://i.ytimg.com/vi/${id}/mqdefault.jpg` }, r.duration ? r.position / r.duration : 0));
-  });
-  ytPrefetch(items.slice(0, 3).map(k => k.slice(3)));
-}
-async function ytSearch(q) {
-  ytStack = [];
-  ytMarkChip(null);
-  ytList.innerHTML = '<p class="hint">Aranıyor…</p>';
-  let r;
-  try { r = await fetch('/api/yt/search?q=' + encodeURIComponent(q)).then(x => x.json()); } catch (e) { r = { error: e.message }; }
-  if (!Array.isArray(r)) { ytList.innerHTML = `<p class="hint yt-err">${ytEsc((r && r.error) || 'Arama yapılamadı')}</p>`; return; }
-  lsSet('tp-yt-q', q);
-  ytList.innerHTML = '';
-  const home = document.createElement('div');
-  home.className = 'channel-item';
-  home.textContent = '⬅ Kaldığın yerden';
-  home.onclick = () => { ytQ.value = ''; lsSet('tp-yt-q', ''); showYtHome(); };
-  ytList.appendChild(home);
-  if (!r.length) { ytList.insertAdjacentHTML('beforeend', '<p class="hint">Sonuç bulunamadı.</p>'); return; }
-  r.forEach(v => ytList.appendChild(ytItem(v)));
-  ytPrefetch(r.filter(v => !v.live).slice(0, 6).map(v => v.id));
-  if (r.length === 1 && r[0].link) ytList.querySelector('.yt-item').click();
-}
-document.getElementById('yt-search-form').addEventListener('submit', e => {
-  e.preventDefault();
-  const q = ytQ.value.trim();
-  ytQ.blur();
-  if (q) ytSearch(q); else showYtHome();
-});
-// ---- Kendi hesabı: abonelikler, sonra izle, beğenilenler, listeler ----
-let ytStack = [];
-let ytAccount = false;
-const YT_FEED_CHIPS = [['subs', 'Abonelikler'], ['wl', 'Sonra izle'], ['liked', 'Beğenilenler'], ['playlists', 'Listelerim'],
-  ['channels', 'Kanallarım'], ['history', 'Geçmiş'], ['rec', 'Önerilenler']];
-function ytMarkChip(feed) {
-  document.querySelectorAll('#yt-feeds .yt-chip').forEach(c => c.classList.toggle('active', !!feed && c.dataset.feed === feed));
-}
-function renderYtFeeds() {
-  const box = document.getElementById('yt-feeds');
-  box.innerHTML = '';
-  const chip = (text, fn, feed, cls) => {
-    const b = document.createElement('button');
-    b.className = 'yt-chip' + (cls ? ' ' + cls : '');
-    b.textContent = text;
-    if (feed) b.dataset.feed = feed;
-    b.onclick = fn;
-    box.appendChild(b);
-  };
-  if (!ytAccount) { chip('👤 YouTube hesabımı bağla', ytShowAccount, null, 'connect'); return; }
-  YT_FEED_CHIPS.forEach(([feed, title]) => chip(title, () => { ytStack = []; ytMarkChip(feed); ytOpen({ feed, title }); }, feed));
-  chip('⚙', ytShowAccount, null, 'gear');
-}
-function ytShowAccount() {
-  document.getElementById('yt-account-remove').style.display = ytAccount ? '' : 'none';
-  document.getElementById('yt-account-box').style.display = 'block';
-}
-function ytListItem(it) {
-  const el = document.createElement('div');
-  el.className = 'yt-item';
-  const thumb = it.thumb ? `<img loading="lazy" src="${ytEsc(it.thumb)}" alt="">` : '<span class="yt-listicon">☰</span>';
-  el.innerHTML = `<div class="yt-thumb">${thumb}${it.count ? `<span class="yt-badge">${it.count} video</span>` : ''}</div>` +
-    `<div class="yt-meta"><div class="yt-title">${ytEsc(it.title)}</div><div class="yt-ch">${ytEsc(it.channel)}</div></div>`;
-  el.onclick = () => ytOpen({ url: it.url, title: it.title });
-  return el;
-}
-function ytOpen(view) { ytStack.push(view); ytRender(view); }
-function ytBack() {
-  ytStack.pop();
-  const v = ytStack[ytStack.length - 1];
-  if (v) ytRender(v); else showYtHome();
-}
-async function ytRender(v) {
-  ytList.innerHTML = '<p class="hint">Yükleniyor…</p>';
-  const url = v.feed ? '/api/yt/list?feed=' + v.feed : '/api/yt/list?url=' + encodeURIComponent(v.url) + '&title=' + encodeURIComponent(v.title || '');
-  let r;
-  try { r = await fetch(url).then(x => x.json()); } catch (e) { r = { error: e.message }; }
-  if (ytStack[ytStack.length - 1] !== v) return;
-  ytList.innerHTML = '';
-  const back = document.createElement('div');
-  back.className = 'channel-item';
-  back.textContent = '⬅ ' + (ytStack.length > 1 ? 'Geri' : 'Kaldığın yerden');
-  back.onclick = ytBack;
-  ytList.appendChild(back);
-  ytList.insertAdjacentHTML('beforeend', `<div class="list-heading">${ytEsc(r.title || v.title || '')}</div>`);
-  if (r.error) { ytList.insertAdjacentHTML('beforeend', `<p class="hint yt-err">${ytEsc(r.error)}</p>`); return; }
-  if (!r.items.length) { ytList.insertAdjacentHTML('beforeend', '<p class="hint">Bu liste boş.</p>'); return; }
-  r.items.forEach(it => ytList.appendChild(it.type === 'video' ? ytItem(it) : ytListItem(it)));
-  ytPrefetch(r.items.filter(it => it.type === 'video' && !it.live).slice(0, 6).map(it => it.id));
-}
-document.getElementById('yt-cookie-pick').addEventListener('click', () => document.getElementById('yt-cookie-file').click());
-document.getElementById('yt-cookie-file').addEventListener('change', async e => {
-  const f = e.target.files[0];
-  e.target.value = '';
-  if (!f) return;
-  const text = await f.text();
-  showToast('Hesap deneniyor…');
-  const r = await postJson('/api/yt/account', { text });
-  if (!r.ok) return showToast(r.error || 'Bağlanamadı');
-  ytAccount = true;
-  document.getElementById('yt-account-box').style.display = 'none';
-  renderYtFeeds();
-  showToast('YouTube hesabı bağlandı');
-  ytStack = []; ytMarkChip('subs'); ytOpen({ feed: 'subs', title: 'Abonelikler' });
-});
-document.getElementById('yt-account-remove').addEventListener('click', async () => {
-  if (!confirm('YouTube hesap bağlantısı kaldırılsın mı?')) return;
-  await postJson('/api/yt/account', { remove: true });
-  ytAccount = false;
-  document.getElementById('yt-account-box').style.display = 'none';
-  renderYtFeeds();
-  showYtHome();
-});
-document.getElementById('yt-account-close').addEventListener('click', () => { document.getElementById('yt-account-box').style.display = 'none'; });
-
-function initYoutube() {
-  fetch('/api/yt/account').then(r => r.json()).then(a => { ytAccount = !!a.connected; renderYtFeeds(); }).catch(() => renderYtFeeds());
-  const last = lsGet('tp-yt-q', '');
-  if (last) { ytQ.value = last; ytSearch(last); } else showYtHome();
-}
-
 // ===================== TV (Mi Box / Google TV): kumanda ile kullanım =====================
 // Yön tuşları: gezinme · OK: seç · Geri: geri / tam ekrandan çık
 // Film: OK = durdur/oynat, ◀ ▶ = 10 sn geri / 30 sn ileri · Canlı TV (tam ekran): ▲ ▼ = önceki/sonraki kanal, OK/◀ = liste
 const isTV = currentPlatform === 'tv';
 // Android, boş videoda büyük bir "oynat" resmi gösteriyor: siyah kalsın
 const BLANK_POSTER = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
-['iptv-video', 'mp-video', 'yt-video'].forEach(id => { const v = document.getElementById(id); if (v) v.setAttribute('poster', BLANK_POSTER); });
-const TV_SEL = 'button, input, select, .channel-item, .xt-item, .yt-item, .mp-item, .mu-item, .player-panel, .mp-player, #jellyfin-frame';
+['iptv-video', 'mp-video'].forEach(id => { const v = document.getElementById(id); if (v) v.setAttribute('poster', BLANK_POSTER); });
+const TV_SEL = 'button, input, select, .channel-item, .xt-item, .mp-item, .mu-item, .player-panel, .mp-player, #jellyfin-frame';
 let tvWantFs = 0;
 function tvVisible(el) {
   if (el.disabled) return false;
@@ -2926,7 +2695,7 @@ function tvFocus(el) {
 // Odak kaybolduysa (liste yeniden çizildi) listedeki mantıklı bir öğeye dön
 function tvListTarget(panel) {
   if (!panel) return null;
-  const items = [...panel.querySelectorAll('.channel-item, .xt-item, .yt-item, .mp-item')].filter(tvVisible);
+  const items = [...panel.querySelectorAll('.channel-item, .xt-item, .mp-item')].filter(tvVisible);
   return items.find(i => i.classList.contains('playing')) || items.find(i => !/^⬅/.test(i.textContent.trim())) || items[0] || null;
 }
 let tvLastPanel = null;
@@ -2989,7 +2758,7 @@ function tvZap(step) {
 function tvActivate(el) {
   if (!el) return;
   if (el.matches('.player-panel, .mp-player')) { tvEnterFs(); return; }
-  if (el.matches('.channel-item, .xt-item, .yt-item, .mp-item')) tvWantFs = Date.now();
+  if (el.matches('.channel-item, .xt-item, .mp-item')) tvWantFs = Date.now();
   tvLastPanel = el.closest('.side-panel, .mp-browser');
   el.click();
   // Tıklanan öğe listeyle birlikte silindiyse (yeni liste açıldı) odağı yeni listeye taşı
@@ -3041,8 +2810,6 @@ function tvBack() {
   }
   if (tvPopup) { const s = tvPopup.sel; tvClosePopup(); tvFocus(s); return true; }
   if (mvMenu.classList.contains('open')) { hideMovieMenu(); tvFocus(document.getElementById('mv-sub-btn')); return true; }
-  const acc = document.getElementById('yt-account-box');
-  if (acc && acc.style.display !== 'none' && tvActiveTab().id === 'youtube') { acc.style.display = 'none'; return true; }
   const fs = document.body.classList.contains('fs-on');
   const sp = tvSidePanel();
   if (fs) {
@@ -3057,23 +2824,13 @@ function tvBack() {
     const bc = sp.querySelector('#xt-breadcrumb');
     const backItem = [...sp.querySelectorAll('.channel-item')].find(c => /^⬅/.test(c.textContent.trim()) && tvVisible(c));
     if (bc && bc.textContent.trim().startsWith('⬅') && tvVisible(bc)) { bc.click(); setTimeout(() => tvMove('down'), 300); return true; }
-    if (backItem) { backItem.click(); setTimeout(() => tvFocus([...sp.querySelectorAll('.channel-item, .yt-item, .mp-item, .xt-item')].find(tvVisible)), 300); return true; }
+    if (backItem) { backItem.click(); setTimeout(() => tvFocus([...sp.querySelectorAll('.channel-item, .mp-item, .xt-item')].find(tvVisible)), 300); return true; }
   }
   const tab = document.querySelector('.tab-btn.active');
   if (ae !== tab) { tvFocus(tab); return true; }
   return false;
 }
 window.tvBack = tvBack;
-// TV uygulaması sesli aramanın sonucunu buraya verir: YouTube'da ara
-window.tvVoiceResult = text => {
-  text = String(text || '').trim();
-  if (!text) return;
-  const tabBtn = document.querySelector('.tab-btn[data-tab="youtube"]');
-  if (tabBtn && !tabBtn.classList.contains('active')) tabBtn.click();
-  document.body.classList.remove('pseudo-fs');
-  ytQ.value = text;
-  ytSearch(text).then(() => setTimeout(() => tvFocus(document.querySelector('#yt-list .yt-item')), 100));
-};
 function tvKey(e) {
   const k = e.key;
   const ae = document.activeElement;
@@ -3137,16 +2894,6 @@ if (isTV) {
     b.title = 'TV uygulaması ayarları';
     b.onclick = () => window.TPTV.openSettings();
     document.querySelector('.tab-bar').appendChild(b);
-  }
-  // Sesle arama: kumandanın mikrofonu (TV uygulaması 1.0.2+)
-  if (window.TPTV && window.TPTV.voiceSearch && (!window.TPTV.canVoice || window.TPTV.canVoice())) {
-    const mic = document.createElement('button');
-    mic.type = 'button';
-    mic.className = 'yt-mic';
-    mic.textContent = '🎤';
-    mic.title = 'Sesle ara';
-    mic.onclick = () => window.TPTV.voiceSearch();
-    document.getElementById('yt-search-form').appendChild(mic);
   }
   setTimeout(() => { if (!document.activeElement || document.activeElement === document.body) tvFocus(document.querySelector('.tab-btn.active')); }, 800);
 }
@@ -3695,7 +3442,7 @@ function musicInit() {
   muLoadLibrary();
 }
 
-// Kutu modu (AI box / telefon): YouTube sekmesi yok (yt-dlp yok), kutu ayarlarına düğme,
+// Kutu modu (AI box / telefon): kutu ayarlarına düğme,
 // Jellyfin adresi girilmemişse sekme kutu ayarlarına yönlendirir
 let serverHasFfmpeg = true;
 // Görüntü kodlama (HEVC/4K -> H.264, 720p): dedplay sunucusunda var, kutuda yok (kutuda ffmpeg yalnızca kopyalar / sesi çevirir)
@@ -3703,8 +3450,6 @@ let serverCanTranscode = true;
 function setupBoxMode(cfg) {
   serverHasFfmpeg = cfg.ffmpeg !== false;
   serverCanTranscode = serverHasFfmpeg && cfg.videoEncode !== false;
-  const yt = document.querySelector('.tab-btn[data-tab="youtube"]');
-  if (yt) yt.style.display = 'none';
   const bar = document.querySelector('.tab-bar');
   if (bar && !document.getElementById('box-settings-btn')) {
     const b = document.createElement('button');
@@ -3761,7 +3506,6 @@ async function init() {
   musicInit();
   bkInit();
   rdInit();
-  initYoutube();
 }
 
 init();
@@ -3838,8 +3582,7 @@ var serverCanDrive = false;   // sunucu/kutu ffmpeg'i MPEG-1 kodlayabiliyor mu (
 var driveTickTimer = null, driveSubTimer = null;
 function driveAvailable() { return currentPlatform === 'tesla' && serverCanDrive && !!(window.fetch && window.ReadableStream); }
 function driveWanted() { return driveAvailable() && driveOn; }
-// YouTube filmleri sürüş modunda yok (iki ayrı kaynak: görüntü + ses)
-function driveMovieWanted() { return driveWanted() && movie.active && !movie.yt; }
+function driveMovieWanted() { return driveWanted() && movie.active; }
 
 function DriveSource(url, options) {
   this.url = url; this.options = options; this.streaming = true;
@@ -4059,7 +3802,7 @@ function setDriveMode(on, why) {
   dbg(`sürüş modu ${on ? 'AÇIK' : 'KAPALI'} (${why})`);
   showToast(on ? (why === 'otomatik' ? '🚗 Görüntü dondu: sürüş moduna geçildi' : '🚗 Sürüş modu açık (araç hareketliyken de görüntü)')
                : 'Sürüş modu kapalı (tam kalite)');
-  if (movie.active && !movie.yt) {
+  if (movie.active) {
     const at = movieNow();
     if (on) movieDrive(at);
     else if (movie.mode === 'drive') {
@@ -4112,7 +3855,7 @@ function driveInit() {
     setInterval(() => {
       const isMovie = movie.active;
       const v = isMovie ? mvCtx().video : iptvVideo;
-      const eligible = !driveOn && frames.has(v) && (isMovie ? !movie.yt && movie.mode !== 'drive' : !!lastLivePlay && liveChannelPlaying());
+      const eligible = !driveOn && frames.has(v) && (isMovie ? movie.mode !== 'drive' : !!lastLivePlay && liveChannelPlaying());
       const t = v.currentTime, f = frames.get(v) || 0;
       const playing = eligible && v === lastV && !v.paused && v.readyState >= 3 && v.videoWidth > 0
         && document.visibilityState === 'visible' && t - lastTime > 0.5;

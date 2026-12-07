@@ -98,7 +98,6 @@ gösterme, Bluetooth izinleri, Otomatik onay, ana ekran.
 - **ffmpeg yok:** filmler doğrudan oynatılır. MKV içinde H.264/VP9 + AAC/Opus olanlar oynar; sesi
   **AC3/DTS** olanlarda ses gelmeyebilir, **HEVC/H.265** olanlarda görüntü gelmeyebilir. ffmpeg
   sonraki adımda eklenecek (APK'ya `libffmpeg.so` olarak konunca sunucu kendiliğinden kullanır).
-- **YouTube sekmesi** kutuda yok (yt-dlp/python gerekir).
 - **Güncelleme:** kutu yeni sürümü kendisi bulur. Android 12+'da, uygulama kendini bir kez
   güncelledikten sonraki güncellemeler sessizce kurulur; ilk güncelleme (veya sessiz kurulum
   olmazsa) kutu monitöre bağlıyken kurulum ekranından **Güncellemeleri denetle** ile yapılır.

@@ -72,12 +72,11 @@ docker compose up -d --build
 - Jellyfin uygulamanın kendi adresi üzerinden açılır (`/web/...`), böylece Jellyfin'in kendi girişi ("Beni Hatırla") tarayıcıda kalıcı olur.
 - Eski davranış (Jellyfin'i doğrudan kendi adresinden iframe ile açmak) için `JELLYFIN_PROXY=0`.
 
-## YouTube
+## Radyo
 
-- YouTube sekmesi: arama ya da bağlantı yapıştırma; videolar film oynatıcıda açılır (durdur/oynat, sarma, altyazı, kaldığı yerden devam, iPhone'da kilit ekranında ses). Yarım kalan videolar "Kaldığın yerden" listesinde (sunucuda saklanır).
-- Videolar sunucuda `yt-dlp` ile alınır (YouTube'un gömülü oynatıcısı kullanılmaz): en fazla 1080p H.264 görüntü + AAC ses, dönüştürmeden.
-- `yt-dlp` her açılışta arka planda güncellenir (kapatmak için `YTDLP_AUTO_UPDATE=0`).
-- Kendi hesabın: YouTube sekmesinde "YouTube hesabımı bağla" → tarayıcıdan dışa aktarılan `cookies.txt` bir kere yüklenir (sunucuda `data/yt-cookies.txt`, sadece sunucu okur). Abonelikler, Sonra izle, Beğenilenler, Listelerim, Kanallarım, Geçmiş, Önerilenler görünür.
+- Türkiye radyoları (Radio Browser listesi, sunucuda 6 saat önbellek), türler, arama; 🌍 ile dünya radyoları.
+- Favoriler (sıralanabilir), kendi yayın adresini ekleme, son radyo ve ses seviyesi sunucuda saklanır.
+- Yayın sunucu üzerinden çalınır: http yayınlar HTTPS sayfada çalar, şu an çalan şarkı gösterilir. Bağlantı koparsa kendiliğinden yeniden bağlanır.
 
 ## Android TV / Google TV uygulaması (Mi Box, Google TV)
 
@@ -86,4 +85,4 @@ docker compose up -d --build
   `https://github.com/berzahbey/Tesla-player/releases/latest/download/TeslaPlayerTV.apk`
 - TV'de güncelleme: uygulamada **⚙** (ya da kumandanın Menü tuşu) → **Güncellemeleri denetle** → **Güncelle**. Uygulama açılışta da yeni sürüm varsa sorar.
 - Derleme için GitHub Secrets: `TV_KEYSTORE_B64`, `TV_KEYSTORE_PASSWORD`, `TV_KEY_ALIAS`, `TV_KEY_PASSWORD` (imza anahtarı repoda değil; hep aynı anahtar kullanılmalı, yoksa güncelleme kurulmaz).
-- Web arayüzündeki değişiklikler (sekme, YouTube vb.) için uygulama güncellemesi gerekmez; sunucuyu güncellemek yeter.
+- Web arayüzündeki değişiklikler (sekmeler vb.) için uygulama güncellemesi gerekmez; sunucuyu güncellemek yeter.
