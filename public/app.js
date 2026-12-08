@@ -6,11 +6,19 @@ function supportsNativeHls() {
 function detectPlatform() {
   const ua = navigator.userAgent || "";
   let platform;
-  // ?tesla=1 bu tarayıcıyı kalıcı olarak Tesla say (araç tarayıcısının kimliği tanınmazsa); ?tesla=0 geri alır
+  // ?tesla=1 bu tarayıcıyı kalıcı olarak Tesla say (araç tarayıcısının kimliği tanınmazsa); ?tesla=0 geri alır.
+  // Hem tarayıcı deposuna hem çereze yazılır (biri silinse de diğeri kalsın).
   const forceQ = new URLSearchParams(location.search).get('tesla');
-  try { if (forceQ === '1') localStorage.setItem('tp-force-tesla', '1'); else if (forceQ === '0') localStorage.removeItem('tp-force-tesla'); } catch {}
-  let forced = false; try { forced = localStorage.getItem('tp-force-tesla') === '1'; } catch {}
-  if (forced || (/Tesla|QtCarBrowser/i.test(ua) && !/TeslaPlayerTV/.test(ua))) {
+  const ck = v => { try { document.cookie = 'tp-force-tesla=' + v + ';path=/;max-age=' + (v ? 315360000 : 0) + ';SameSite=Lax'; } catch {} };
+  try { if (forceQ === '1') { localStorage.setItem('tp-force-tesla', '1'); ck('1'); } else if (forceQ === '0') { localStorage.removeItem('tp-force-tesla'); ck(''); } } catch {}
+  let forced = false;
+  try { forced = localStorage.getItem('tp-force-tesla') === '1' || /(?:^|;\s*)tp-force-tesla=1/.test(document.cookie); } catch {}
+  if (forced && forceQ !== '0') { try { localStorage.setItem('tp-force-tesla', '1'); } catch {} ck('1'); }
+  // Tesla tarayıcısı: kimlikte "Tesla/…" ya da "QtCarBrowser"; yoksa "(X11; GNU/Linux)" (yalnızca Tesla böyle yazar)
+  // ya da dokunmatik ekranlı (Android olmayan) Linux tarayıcısı
+  const linuxTouch = /X11|Linux/i.test(ua) && !/Android|CrOS/i.test(ua) && (navigator.maxTouchPoints || 0) > 0;
+  const teslaUa = (/Tesla|QtCarBrowser/i.test(ua) || /X11; GNU\/Linux/i.test(ua) || linuxTouch) && !/TeslaPlayerTV/.test(ua);
+  if (window.TP_CAR || (forced && forceQ !== '0') || teslaUa) {
     platform = "tesla";
   } else if (/TeslaPlayerTV/.test(ua) || (/Android/i.test(ua) && /\bTV\b|AFT|BRAVIA|MiBOX|MIBOX|Google ?TV|SMART-TV|AndroidTV|Chromecast/i.test(ua))) {
     platform = "tv";
@@ -188,7 +196,7 @@ const statusEl = document.getElementById('iptv-status');
 // ===== Teşhis kaydı: oynatıcı olayları sunucu loguna gider (docker logs tesla-player | grep cihaz) =====
 const DEV = (() => {
   const ua = navigator.userAgent;
-  const kind = /iPhone|iPad/.test(ua) ? 'iOS' : /Android/.test(ua) ? 'Android' : /Tesla|QtCarBrowser/.test(ua) ? 'Tesla' : /Mac/.test(ua) ? 'Mac' : 'PC';
+  const kind = /iPhone|iPad/.test(ua) ? 'iOS' : /Android/.test(ua) ? 'Android' : /Tesla|QtCarBrowser|GNU\/Linux/.test(ua) ? 'Tesla' : /Mac/.test(ua) ? 'Mac' : 'PC';
   const br = /SamsungBrowser\/[\d.]+/.exec(ua) || /CriOS\/[\d]+|Chrome\/[\d]+|Version\/[\d.]+ (Mobile\/\w+ )?Safari|Firefox\/[\d]+/.exec(ua);
   return kind + ' ' + (br ? br[0].replace(/ Mobile\/\w+/, '') : '?') + ' #' + Math.random().toString(36).slice(2, 6);
 })();
@@ -204,6 +212,8 @@ function flushDbg() {
   const lines = dbgQueue.splice(0, 100);
   fetch('/api/client-log', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dev: DEV, lines }), keepalive: true }).catch(() => {});
 }
+// Hangi cihaz ne olarak algılandı (sunucu günlüğünde görünür; Tesla tanınmazsa buradan bakılır)
+setTimeout(() => dbg(`cihaz: ${currentPlatform} | ${navigator.userAgent} | dokunma=${navigator.maxTouchPoints || 0} | ekran ${screen.width}x${screen.height}`), 0);
 function dbgHls(h, label) {
   h.on(Hls.Events.MANIFEST_PARSED, (_, d) => dbg(`${label} hls: liste tamam (${d.levels.length} seviye)`));
   h.on(Hls.Events.BUFFER_CODECS, (_, d) => dbg(`${label} hls: kodekler ses=${d.audio ? d.audio.codec : '-'} görüntü=${d.video ? d.video.codec : 'YOK'}`));
@@ -3937,7 +3947,7 @@ function setDriveMode(on, why) {
   driveOn = on;
   lsSet('tp-drive-on', on);
   document.body.classList.toggle('drive-on', on);
-  document.querySelectorAll('.drive-btn').forEach(b => b.classList.toggle('active', on));
+  driveBtnLabels();
   dbg(`sürüş modu ${on ? 'AÇIK' : 'KAPALI'} (${why})`);
   showToast(on ? (why === 'otomatik' ? '🚗 Görüntü dondu: sürüş moduna geçildi' : '🚗 Sürüş modu açık (araç hareketliyken de görüntü)')
                : 'Sürüş modu kapalı (tam kalite)');
@@ -3954,6 +3964,14 @@ function setDriveMode(on, why) {
   if (lastLivePlay && liveChannelPlaying()) lastLivePlay();
 }
 
+// Düğme ne yapacağını yazar: sürüş modundayken "PARK" (normal oynatıcıya geç), park halindeyken "SÜRÜŞ"
+function driveBtnLabels() {
+  document.querySelectorAll('.drive-btn').forEach(b => {
+    b.classList.toggle('active', driveOn);
+    b.textContent = driveOn ? 'PARK' : 'SÜRÜŞ';
+    b.title = driveOn ? 'Park modu: normal oynatıcı (tam kalite)' : 'Sürüş modu: araç hareketliyken de görüntü';
+  });
+}
 // Sunucu ayarları geldikten sonra çağrılır (sürüş modu yoksa düğme çıkmaz)
 function driveInit() {
   if (!driveAvailable() || document.querySelector('.drive-btn')) return;
@@ -3973,13 +3991,11 @@ function driveInit() {
     panel.appendChild(b);
   });
   document.addEventListener('pointerdown', driveResumeAudio, true);
-  // Tesla'da sürüş modu varsayılan olarak açık ve hatırlanır: dondu mu diye beklemeye gerek kalmaz,
-  // kanal/film baştan <canvas> ile açılır. 🚗 ile kapatılırsa o da hatırlanır (park halinde tam kalite).
-  if (lsGet('tp-drive-on', true)) {
-    driveOn = true;
-    document.body.classList.add('drive-on');
-    document.querySelectorAll('.drive-btn').forEach(b => b.classList.add('active'));
-  }
+  // Tesla'da sayfa her açılışta sürüş modunda (canvas) başlar: parkta PARK'a basılıp unutulsa da
+  // yola çıkınca görüntü donmaz. PARK yalnızca o oturum için normal oynatıcıya geçirir.
+  driveOn = true;
+  document.body.classList.add('drive-on');
+  driveBtnLabels();
 
   // Otomatik algılama: ses/zaman ilerliyor ama ekrana yeni kare gelmiyorsa (araç hareket etti) sürüş moduna geç
   if ('requestVideoFrameCallback' in HTMLVideoElement.prototype) {

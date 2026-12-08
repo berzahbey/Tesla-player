@@ -1026,3 +1026,6 @@ body.platform-tv .mq-toggle:focus { outline: 3px solid #fff; outline-offset: -3p
 body.platform-tv .rd-row .mu-item:focus, body.platform-tv .bk-card:focus { outline: 3px solid #fff; outline-offset: -3px; background: #ffcc00 !important; color: #000 !important; }
 body.platform-tv .rd-row .mu-item:focus .rd-m, body.platform-tv .bk-card:focus .bk-m { color: #333; }
 body.platform-tv.platform-tesla .bk-card .bk-t, body.platform-tv.platform-tesla .bk-card .bk-m { align-self: stretch; text-align: left; }
+/* Sürüş modunda düğme "PARK" (sade); park modunda "SÜRÜŞ" (turuncu: araç hareket ederse görüntü durur) */
+.drive-btn.active { opacity: 0.9; background: rgba(0,0,0,0.6); border-color: #666; }
+.drive-btn:not(.active) { opacity: 1; background: rgba(214,110,0,0.9); border-color: #f90; }

@@ -198,6 +198,16 @@ app.get(['/', '/index.html'], (req, res) => {
   res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
   res.type('html').send(INDEX_HTML);
 });
+// Araba adresi: /arac her zaman Tesla sayfası olarak açılır (tarayıcı kimliğine bakılmaz), sürüş modu (canvas) ile başlar.
+// Arabada bu adresi yer imi yapmak yeterli; veriler (favoriler, kaldığın yerler) diğer cihazlarla ortak.
+const CAR_HTML = INDEX_HTML.replace('<script src="app.js', '<script>window.TP_CAR = 1;</script>\n<script src="app.js');
+app.get('/arac', (req, res) => {
+  // /arac/ → /arac (sayfadaki dosya yolları kökten çözülsün)
+  if (req.originalUrl.split('?')[0].endsWith('/')) return res.redirect(302, '/arac');
+  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+  res.cookie('tp-force-tesla', '1', { maxAge: 10 * 365 * 24 * 3600 * 1000, sameSite: 'lax', path: '/' });
+  res.type('html').send(CAR_HTML);
+});
 app.use(express.static(PUBLIC_DIR, { index: false }));
 // Oynatıcı kütüphaneleri container içinden (CDN'e gerek yok)
 app.get('/vendor/hls.min.js', (req, res) => res.sendFile(require.resolve('hls.js/dist/hls.min.js')));
