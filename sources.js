@@ -186,6 +186,53 @@ module.exports = function setupSources(app, ctx) {
     });
   }
 
+  // ---------- SMB'ye yazma (Dosyalar sayfası: kutudan / bilgisayardan ağ paylaşımına gönderme) ----------
+  const smbErr = err => new Error('Ağ paylaşımı: ' + (err.code || err.message));
+  const smbCall = (src, fn, ...args) => new Promise((resolve, reject) =>
+    smbClient(src)[fn](...args, (err, r) => (err ? reject(smbErr(err)) : resolve(r))));
+  async function smbMkdirP(src, rel) {
+    for (let i = 1; i <= rel.length; i++) {
+      const p = smbPath(rel.slice(0, i));
+      if (await smbCall(src, 'exists', p).catch(() => false)) continue;
+      try { await smbCall(src, 'mkdir', p); }
+      catch (e) { if (!(await smbCall(src, 'exists', p).catch(() => false))) throw e; }
+    }
+  }
+  function smbWriteStream(src, rel) {
+    return new Promise((resolve, reject) =>
+      smbClient(src).createWriteStream(smbPath(rel), { flags: 'w' }, (err, ws) => (err ? reject(smbErr(err)) : resolve(ws))));
+  }
+  async function smbRemove(src, rel, isDir) {
+    if (!isDir) return smbCall(src, 'unlink', smbPath(rel));
+    for (const it of await smbList(src, rel)) await smbRemove(src, it.rel, it.type === 'folder');
+    await smbCall(src, 'rmdir', smbPath(rel));
+  }
+  // Yazılabilir mi: kutunun kendi depolaması ve SMB ağ paylaşımları (diğer kaynaklar yalnızca okunur)
+  function isWritable(p) {
+    if (!isRemote(p)) return true;
+    try { return splitRemote(p).src.type === 'smb'; } catch { return false; }
+  }
+  async function copyToSmb(job, srcPath, dsrc, drel, name) {
+    job.current = name;
+    const { stream } = await openAnyFile(srcPath);
+    const ws = await smbWriteStream(dsrc, drel.concat(safeName(name)));
+    await new Promise((resolve, reject) => {
+      job.abort = () => { stream.destroy(); ws.destroy(); reject(new Error('İptal edildi')); };
+      let last = Date.now(), lastBytes = job.done;
+      stream.on('data', chunk => {
+        job.done += chunk.length;
+        const now = Date.now();
+        if (now - last > 1000) { job.speed = Math.round((job.done - lastBytes) * 1000 / (now - last)); last = now; lastBytes = job.done; }
+      });
+      stream.on('error', e => { ws.destroy(); reject(e); });
+      ws.on('error', e => reject(smbErr(e)));
+      ws.on('finish', resolve);
+      stream.pipe(ws);
+    });
+    job.abort = null;
+    job.filesDone++;
+  }
+
   // ---------- Google Drive (hizmet hesabı) ----------
   const GD_FOLDER = 'application/vnd.google-apps.folder';
   const gdTokens = new Map();
@@ -644,7 +691,12 @@ module.exports = function setupSources(app, ctx) {
         job.status = 'running';
         job.startedAt = Date.now();
         try {
-          const destRoot = safeResolve(job.dest);
+          const remoteDest = isRemote(job.dest);
+          let destRoot = null, dsrc = null, drel = null;
+          if (remoteDest) {
+            ({ src: dsrc, rel: drel } = splitRemote(job.dest));
+            if (dsrc.type !== 'smb') throw new Error('Bu kaynağa yazılamaz');
+          } else destRoot = safeResolve(job.dest);
           const list = [];
           const top = job.isDir ? [safeName(job.name)] : [];
           await collect(job.src, job.isDir, job.name, top, list, 0);
@@ -652,6 +704,11 @@ module.exports = function setupSources(app, ctx) {
           job.total = list.reduce((a, f) => a + (f.size || 0), 0) || null;
           for (const f of list) {
             if (job.status === 'cancelled') break;
+            if (remoteDest) {
+              await smbMkdirP(dsrc, drel.concat(f.rel));
+              await copyToSmb(job, f.src, dsrc, drel.concat(f.rel), f.name);
+              continue;
+            }
             const dir = path.join(destRoot, ...f.rel);
             await fs.promises.mkdir(dir, { recursive: true });
             await copyOne(job, f.src, dir, f.name);
@@ -668,7 +725,7 @@ module.exports = function setupSources(app, ctx) {
         }
         job.current = '';
         job.endedAt = Date.now();
-        if (job.status === 'done' && ctx.onCopied) ctx.onCopied(job.dest);
+        if (job.status === 'done' && ctx.onCopied && !isRemote(job.dest)) ctx.onCopied(job.dest);
       }
     } finally { jobRunning = false; }
   }
@@ -753,6 +810,9 @@ module.exports = function setupSources(app, ctx) {
     name: (s.type === 'jf' ? '🎬 ' : s.type === 'zima' ? '🗄 ' : s.type === 'tp' ? '🖥 ' : s.type === 'smb' ? '🌐 ' : '☁ ') + s.name, type: 'folder', path: '@' + s.id, source: s.type
   }));
   ctx.isRemote = isRemote;
+  ctx.isWritable = isWritable;
+  ctx.openRemoteFile = openRemoteFile;
+  ctx.sourceList = () => sources.map(x => ({ id: x.id, name: x.name, type: x.type }));
   ctx.listRemote = listRemote;
   ctx.streamRemote = streamRemote;
 
@@ -778,8 +838,11 @@ module.exports = function setupSources(app, ctx) {
     const b = req.body || {};
     const src = String(b.src || ''), dest = String(b.dest || '');
     if (!src || !dest) return res.status(400).json({ error: 'Kaynak ve hedef gerekli' });
-    if (isRemote(dest)) return res.status(400).json({ error: 'Hedef yerel bir klasör olmalı' });
-    try { if (!fs.statSync(safeResolve(dest)).isDirectory()) throw new Error(); } catch { return res.status(400).json({ error: 'Hedef klasör yok' }); }
+    if (isRemote(dest)) {
+      if (!isWritable(dest)) return res.status(400).json({ error: 'Bu kaynağa yazılamaz (yalnızca kutuya ve SMB ağ paylaşımlarına gönderilebilir)' });
+    } else {
+      try { if (!fs.statSync(safeResolve(dest)).isDirectory()) throw new Error(); } catch { return res.status(400).json({ error: 'Hedef klasör yok' }); }
+    }
     const name = String(b.name || src.split('/').filter(Boolean).pop() || 'dosya');
     const job = { id: newId('j'), name, src, dest, isDir: !!b.isDir, status: 'queued', done: 0, total: null, files: 0, filesDone: 0 };
     jobs.push(job);
@@ -806,9 +869,35 @@ module.exports = function setupSources(app, ctx) {
   // Telefondan / Mac'ten yükleme: POST /api/files/upload?path=<yerel klasör> (multipart, "files")
   app.post('/api/files/upload', (req, res) => {
     let dir;
+    const fixName = n => { try { const d = Buffer.from(n, 'latin1').toString('utf8'); if (!d.includes('�')) return d; } catch {} return n; };
+    const p0 = String(req.query.path || '');
+    if (p0 && isRemote(p0)) {
+      // SMB ağ paylaşımına doğrudan (kutuya kaydetmeden) aktar
+      let dst;
+      try {
+        if (!isWritable(p0)) throw new Error('Bu kaynağa yüklenemez (yalnızca SMB ağ paylaşımına)');
+        dst = splitRemote(p0);
+      } catch (e) { return res.status(400).json({ error: e.message }); }
+      const storage = {
+        _handleFile(r, f, cb) {
+          const name = safeName(fixName(f.originalname));
+          smbWriteStream(dst.src, dst.rel.concat(name)).then(ws => {
+            f.stream.on('error', e => { ws.destroy(); cb(e); });
+            ws.on('error', e => cb(smbErr(e)));
+            ws.on('finish', () => cb(null, { filename: name }));
+            f.stream.pipe(ws);
+          }, cb);
+        },
+        _removeFile(r, f, cb) { cb(null); }
+      };
+      return require('multer')({ storage }).array('files', 200)(req, res, err => {
+        if (err) return res.status(500).json({ error: err.message });
+        res.json({ ok: true, files: (req.files || []).map(f => f.filename) });
+      });
+    }
     try {
-      const p = String(req.query.path || '');
-      if (!p || isRemote(p)) throw new Error('Yükleme yalnızca kutudaki bir klasöre yapılabilir');
+      const p = p0;
+      if (!p) throw new Error('Yükleme yalnızca kutudaki bir klasöre yapılabilir');
       dir = safeResolve(p);
       if (!fs.statSync(dir).isDirectory()) throw new Error('Klasör yok');
     } catch (e) { return res.status(400).json({ error: e.message }); }
@@ -838,9 +927,15 @@ module.exports = function setupSources(app, ctx) {
   app.post('/api/files/mkdir', (req, res) => {
     try {
       const b = req.body || {};
-      if (isRemote(b.path)) throw new Error('Yalnızca kutudaki klasörlerde');
       const name = safeName(String(b.name || '').trim());
       if (!name) throw new Error('Klasör adı?');
+      if (isRemote(b.path)) {
+        if (!isWritable(b.path)) throw new Error('Bu kaynakta klasör açılamaz');
+        const { src, rel } = splitRemote(b.path);
+        return smbCall(src, 'exists', smbPath(rel.concat(name))).catch(() => false)
+          .then(ex => { if (ex) throw Object.assign(new Error(), { code: 'EEXIST' }); return smbCall(src, 'mkdir', smbPath(rel.concat(name))); })
+          .then(() => res.json({ ok: true }), e => res.status(400).json({ error: e.code === 'EEXIST' ? 'Bu adda bir klasör var' : e.message }));
+      }
       fs.mkdirSync(path.join(safeResolve(String(b.path || '')), name));
       res.json({ ok: true });
     } catch (e) { res.status(400).json({ error: e.code === 'EEXIST' ? 'Bu adda bir klasör var' : e.code === 'EROFS' || e.code === 'EACCES' ? 'Bu klasöre yazılamıyor' : e.message }); }
@@ -880,10 +975,16 @@ module.exports = function setupSources(app, ctx) {
       const b = req.body || {};
       const p = String(b.path || '');
       const name = String(b.name || '').trim();
-      if (!p || isRemote(p)) throw new Error('Yalnızca kutudaki dosyalar yeniden adlandırılabilir');
+      if (!p) throw new Error('Yol?');
       const parts = p.split('/').filter(Boolean);
       if (parts.length < 2) throw new Error('Depolamanın adı değiştirilemez');
       if (!name || /[\/\\\0]/.test(name) || name === '.' || name === '..') throw new Error('Geçersiz ad');
+      if (isRemote(p)) {
+        if (!isWritable(p)) throw new Error('Bu kaynakta ad değiştirilemez');
+        const { src, rel } = splitRemote(p);
+        await smbCall(src, 'rename', smbPath(rel), smbPath(rel.slice(0, -1).concat(name)));
+        return res.json({ ok: true });
+      }
       const from = safeResolve(p);
       const to = path.join(path.dirname(from), name);
       if (to === from) return res.json({ ok: true });
@@ -896,9 +997,15 @@ module.exports = function setupSources(app, ctx) {
   app.post('/api/files/delete', async (req, res) => {
     try {
       const p = String((req.body || {}).path || '');
-      if (!p || isRemote(p)) throw new Error('Yalnızca kutudaki dosyalar silinebilir');
+      if (!p) throw new Error('Yol?');
       const parts = p.split('/').filter(Boolean);
       if (parts.length < 2) throw new Error('Depolamanın kendisi silinemez');
+      if (isRemote(p)) {
+        if (!isWritable(p)) throw new Error('Bu kaynakta silinemez');
+        const { src, rel } = splitRemote(p);
+        await smbRemove(src, rel, !!(req.body || {}).isDir);
+        return res.json({ ok: true });
+      }
       const f = safeResolve(p);
       await fs.promises.rm(f, { recursive: true, force: false });
       if (ctx.onCopied) ctx.onCopied(parts.slice(0, -1).join('/'));

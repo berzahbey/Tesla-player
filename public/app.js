@@ -3604,8 +3604,8 @@ function setupBoxMode(cfg) {
     b.id = 'box-settings-btn';
     b.className = 'tab-btn';
     b.style.flex = '0 0 auto';
-    b.title = 'Kutu ayarları';
-    b.textContent = '⚙';
+    b.title = 'Box: kutunun durumu, ayarları ve dosyaları';
+    b.textContent = 'Box';
     b.addEventListener('click', () => { location.href = '/box'; });
     bar.appendChild(b);
     // Kutunun kendi Android ekranı: görüp dokunarak ayar yapmak için
@@ -3623,7 +3623,7 @@ function setupBoxMode(cfg) {
     if (jf) {
       const note = document.createElement('div');
       note.style.cssText = 'padding:40px;font-size:20px;line-height:1.5;text-align:center';
-      note.innerHTML = 'Jellyfin adresi tanımlı değil.<br><a href="/box" style="color:#4da3ff">Kutu ayarlarından</a> girin.';
+      note.innerHTML = 'Jellyfin adresi tanımlı değil.<br><a href="/box#sec-jf" style="color:#4da3ff">Box → Jellyfin</a> bölümünden girin.';
       jf.prepend(note);
     }
   }

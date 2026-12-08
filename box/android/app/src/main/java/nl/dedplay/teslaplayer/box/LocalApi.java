@@ -152,6 +152,7 @@ final class LocalApi {
         String p = uri.getPath() == null ? "/" : uri.getPath();
         if (p.equals("/status")) return Status.build(c);
         if (p.equals("/screen/status")) return Screen.status();
+        if (p.equals("/sysinfo")) return SysInfo.build(c);
         if (p.equals("/volumes")) {
             org.json.JSONArray arr = new org.json.JSONArray();
             for (String[] v : Util.removableVolumes(c)) arr.put(new JSONObject().put("path", v[0]).put("description", v[1]));
@@ -161,6 +162,14 @@ final class LocalApi {
         switch (p) {
             case "/screen/start": return ok(Screen.start(c)).put("screen", Screen.status());
             case "/screen/stop": Screen.stop(c); return ok("Ekran kapatıldı");
+            case "/wifi/settings": {
+                // Otel / ev Wi-Fi'si: Android 10+ uygulamaların ağa kendi başına bağlanmasına izin vermiyor;
+                // Wi-Fi ayarları kutuda açılır, Ekran sayfasından dokunarak bağlanılır (hotspot açık kalır)
+                android.content.Intent i = new android.content.Intent(android.provider.Settings.ACTION_WIFI_SETTINGS)
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                c.startActivity(i);
+                return ok("Wi-Fi ayarları kutuda açıldı");
+            }
             case "/screen/input": return screenInput(req);
             case "/hotspot/enable": return ok(Hotspot.enable(c));
             case "/hotspot/auto": Prefs.setAutoHotspot(c, req.optBoolean("on", true)); return ok("Kaydedildi");

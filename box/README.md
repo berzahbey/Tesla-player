@@ -54,6 +54,25 @@ Kutunun ekranı olmadığı için Android'in "İzin ver / Eşle / Yükle" pencer
 (erişilebilirlik hizmeti) basar: yalnızca bu sayfadan bir işlem başlattıktan sonraki kısa süre içinde ve yalnızca
 Android'in ayarlar, Bluetooth ve kurulum pencerelerinde.
 
+## Box sayfası (`/box`, Player'daki **Box** düğmesi)
+
+- **Solda:** saat, işlemci/RAM göstergeleri (sıcaklık okunabiliyorsa), depolamalar, canlı ağ hızı grafiği
+  (indirme/gönderme), **internet hız testi** (Cloudflare; indirme, gönderme, gecikme), bağlantı bilgileri
+  (hotspot, Tesla adresi, internet yolu: Wi‑Fi / SIM, IP adresleri).
+- **Sağda:** Kutunun ekranı, Dosyalar, Hotspot, Bluetooth, Güncelleme, Jellyfin, İzinler, Depolama,
+  Sunucuyu yeniden başlat, Kayıtlar.
+- **Wi‑Fi'ye bağlan (otel, ev):** kutuda Android'in Wi‑Fi ayarlarını açar, Ekran sayfasında ağ seçilip şifre girilir.
+  Hotspot açık kalır (kutu Wi‑Fi istemcisi ve hotspot'u birlikte çalıştırabiliyor), Tesla/telefon kutuya aynı
+  adresle bağlanmaya devam eder. Otel giriş sayfası: Ekran → Bildirimler → "Ağda oturum açın".
+
+## Dosyalar (`/dosya`)
+
+Dahili hafıza, SD kart ve eklenen kaynaklar (SMB ağ paylaşımı, dedplay/ZimaOS, başka Tesla Player, Jellyfin)
+tek yerde. Bilgisayardan sürükle-bırak ile yükleme (klasörler de), indirme, silme, yeni klasör, yeniden adlandırma,
+kutu içinde taşıma; **Kopyala / Gönder** ile kaynaklar arasında aktarma (sunucuda iş olarak, ilerlemesi
+Aktarımlar'da). SMB paylaşımları okuma ve yazma (yükleme, gönderme, klasör, silme, ad değiştirme); diğer
+kaynaklar yalnızca okunur (kutuya alınır, indirilir).
+
 ## Kutunun ekranı (Tesla, PC, Mac)
 
 Player'daki **Ekran** düğmesi (ya da `http://<kutu-adresi>:8080/ekran`) kutunun kendi Android ekranını

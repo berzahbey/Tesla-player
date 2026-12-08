@@ -370,6 +370,127 @@ if (BOX) {
     res.setHeader('Cache-Control', 'no-store');
     res.sendFile(path.join(PUBLIC_DIR, 'ekran.html'));
   });
+  // ---- Box sayfası: işlemci, RAM, sıcaklık, depolama, ağ trafiği (2 sn'de bir okunur) ----
+  let cpuPrev = null;
+  const readText = f => { try { return fs.readFileSync(f, 'utf-8'); } catch { return null; } };
+  function cpuUsage() {
+    // 1) /proc/stat (Android çoğu zaman uygulamalara kapatıyor)
+    const st = readText('/proc/stat');
+    if (st) {
+      const v = st.split('\n')[0].trim().split(/\s+/).slice(1).map(Number);
+      const idle = v[3] + (v[4] || 0), total = v.reduce((a, b) => a + b, 0);
+      const prev = cpuPrev; cpuPrev = { idle, total };
+      if (prev && total > prev.total) return { pct: Math.round(100 * (1 - (idle - prev.idle) / (total - prev.total))), src: 'stat' };
+      if (!prev) return { pct: null, src: 'stat' };
+    }
+    // 2) Çekirdeklerin anlık frekansı / en yüksek frekans (yaklaşık yük)
+    let cur = 0, max = 0;
+    for (let i = 0; i < 16; i++) {
+      const c = parseInt(readText(`/sys/devices/system/cpu/cpu${i}/cpufreq/scaling_cur_freq`), 10);
+      const m = parseInt(readText(`/sys/devices/system/cpu/cpu${i}/cpufreq/cpuinfo_max_freq`), 10);
+      if (c > 0 && m > 0) { cur += c; max += m; }
+    }
+    if (max) return { pct: Math.round(100 * cur / max), src: 'freq' };
+    // 3) Yük ortalaması
+    const la = require('os').loadavg()[0], n = require('os').cpus().length || 1;
+    return la ? { pct: Math.min(100, Math.round(100 * la / n)), src: 'load' } : { pct: null, src: '' };
+  }
+  function cpuTemp() {
+    let best = null;
+    for (let i = 0; i < 40; i++) {
+      const t = parseInt(readText(`/sys/class/thermal/thermal_zone${i}/temp`), 10);
+      if (!(t > 0)) { if (i > 3 && best == null) break; continue; }
+      const type = (readText(`/sys/class/thermal/thermal_zone${i}/type`) || '').trim();
+      const c = t > 1000 ? t / 1000 : t;
+      if (c < 15 || c > 120) continue;
+      if (/cpu|soc|tsens|apc|cluster|x86_pkg/i.test(type) || best == null) best = Math.max(best || 0, c);
+    }
+    return best != null ? Math.round(best) : null;
+  }
+  function procNet() {
+    const t = readText('/proc/net/dev');
+    if (!t) return null;
+    let rx = 0, tx = 0;
+    for (const l of t.split('\n').slice(2)) {
+      const m = l.trim().match(/^([^:]+):\s*(.*)$/);
+      if (!m || m[1] === 'lo') continue;
+      const v = m[2].split(/\s+/).map(Number);
+      rx += v[0] || 0; tx += v[8] || 0;
+    }
+    return { rx, tx, ts: Date.now() };
+  }
+  function deviceGet(p, ms) {
+    return new Promise(resolve => {
+      const r = require('http').get({ host: '127.0.0.1', port: DEVICE_PORT, path: p, timeout: ms || 1500 }, up => {
+        let b = ''; up.on('data', d => { b += d; }); up.on('end', () => { try { resolve(up.statusCode === 200 ? JSON.parse(b) : null); } catch { resolve(null); } });
+      });
+      r.on('timeout', () => r.destroy()); r.on('error', () => resolve(null));
+    });
+  }
+  app.get('/api/box/stats', async (req, res) => {
+    const os = require('os');
+    const dev = await deviceGet('/sysinfo');
+    const cpu = cpuUsage();
+    const out = {
+      cpu: cpu.pct, cpuSrc: cpu.src, cores: os.cpus().length || null, temp: cpuTemp(),
+      memTotal: (dev && dev.memTotal) || os.totalmem(), memAvail: (dev && dev.memAvail) || os.freemem(),
+      uptime: (dev && dev.uptime) || Math.round(os.uptime()),
+      storage: boxMediaRoots().map(r => ({ name: r.name, ...fmSpace(r.dir) })),
+      net: dev && dev.rx >= 0 ? { rx: dev.rx, tx: dev.tx, mobileRx: dev.mobileRx, mobileTx: dev.mobileTx, ts: dev.ts } : procNet(),
+      via: dev ? dev.via : null, internet: dev ? dev.internet : null, wifiLinkMbps: dev ? dev.wifiLinkMbps : null,
+      wifiRssi: dev ? dev.wifiRssi : null, downKbps: dev ? dev.downKbps : null
+    };
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(out);
+  });
+  // İnternet hız testi (kutunun internet bağlantısı): Cloudflare'in hız testi sunucusu
+  let speedBusy = false;
+  app.post('/api/box/speedtest', async (req, res) => {
+    if (speedBusy) return res.status(409).json({ error: 'Hız testi zaten sürüyor' });
+    speedBusy = true;
+    const https = require('https');
+    const UA = { 'User-Agent': 'TeslaPlayerBox/1.0' };
+    const get = (url, ms) => new Promise((resolve, reject) => {
+      const t0 = Date.now(); let bytes = 0;
+      const r = https.get(url, { headers: UA }, up => {
+        up.on('data', d => { bytes += d.length; if (Date.now() - t0 > ms) r.destroy(); });
+        up.on('end', () => resolve({ bytes, ms: Date.now() - t0 }));
+        up.on('close', () => resolve({ bytes, ms: Date.now() - t0 }));
+      });
+      r.setTimeout(ms + 5000, () => r.destroy(new Error('zaman aşımı')));
+      r.on('error', e => (bytes ? resolve({ bytes, ms: Date.now() - t0 }) : reject(e)));
+    });
+    const post = (url, size, ms) => new Promise((resolve, reject) => {
+      const t0 = Date.now(); let sent = 0;
+      const r = https.request(url, { method: 'POST', headers: { ...UA, 'Content-Type': 'application/octet-stream', 'Content-Length': size } }, up => {
+        up.resume(); up.on('end', () => resolve({ bytes: sent, ms: Date.now() - t0 }));
+      });
+      r.setTimeout(ms + 5000, () => r.destroy(new Error('zaman aşımı')));
+      r.on('error', e => (sent ? resolve({ bytes: sent, ms: Date.now() - t0 }) : reject(e)));
+      const chunk = Buffer.alloc(64 * 1024, 7);
+      const pump = () => {
+        while (sent < size) {
+          if (Date.now() - t0 > ms) { r.destroy(); return resolve({ bytes: sent, ms: Date.now() - t0 }); }
+          const n = Math.min(chunk.length, size - sent);
+          sent += n;
+          if (!r.write(n === chunk.length ? chunk : chunk.subarray(0, n))) return r.once('drain', pump);
+        }
+        r.end();
+      };
+      pump();
+    });
+    try {
+      // Gecikme: 5 küçük istek, en iyisi
+      let ping = Infinity;
+      for (let i = 0; i < 5; i++) { const t = await get('https://speed.cloudflare.com/__down?bytes=0', 3000); ping = Math.min(ping, t.ms); }
+      const d = await get('https://speed.cloudflare.com/__down?bytes=50000000', 8000);
+      const u = await post('https://speed.cloudflare.com/__up', 15000000, 8000);
+      const mbps = x => Math.round(x.bytes * 8 / (x.ms / 1000) / 1e5) / 10;
+      res.json({ ping: Math.round(ping), down: mbps(d), up: mbps(u), at: Date.now() });
+    } catch (e) {
+      res.status(502).json({ error: 'Hız testi yapılamadı (internet yok mu?): ' + e.message });
+    } finally { speedBusy = false; }
+  });
   // Kutunun sesi: ham PCM akışı (48 kHz stereo 16 bit), Ekran sayfası Web Audio ile çalar
   app.get('/api/box/screen/audio', (req, res) => {
     const up = require('http').get({ host: '127.0.0.1', port: DEVICE_PORT, path: '/screen/audio', timeout: 15000 }, r => {
@@ -1296,6 +1417,77 @@ srcCtx.onCopied = dest => {
   musicRescanTimer = setTimeout(musicRunScan, 3000);
 };
 require(path.join(__dirname, 'sources.js'))(app, srcCtx);
+
+// ---- Dosya yöneticisi (/dosya): kutunun dahili hafızası ve SD kart; boyut, tarih, boş alan, indirme ----
+function fmSpace(dir) {
+  try { const st = fs.statfsSync(dir); return { free: st.bavail * st.bsize, total: st.blocks * st.bsize }; } catch { return {}; }
+}
+app.get('/api/fm/list', async (req, res) => {
+  try {
+    const rel = String(req.query.path || '');
+    const parts = rel.split('/').filter(Boolean);
+    if (!parts.length) {
+      const roots = BOX && !process.env.MEDIA_ROOT ? boxMediaRoots() : [{ name: 'Medya', dir: MEDIA_ROOT }];
+      return res.json({ path: '', roots: true, items: roots.map(r => ({ name: r.name, type: 'root', path: r.name, writable: true, ...fmSpace(r.dir) }))
+        .concat(srcCtx.sourceList().map(x => ({ name: x.name, type: 'source', source: x.type, id: x.id, path: '@' + x.id, writable: x.type === 'smb' }))) });
+    }
+    if (srcCtx.isRemote(rel)) {
+      const list = await srcCtx.listRemote(rel);
+      return res.json({ path: rel, remote: true, writable: srcCtx.isWritable(rel),
+        items: list.map(i => ({ name: i.name, type: i.type === 'folder' ? 'folder' : 'file', path: i.path, size: i.size != null ? Number(i.size) : null, mtime: null })) });
+    }
+    const dir = safeResolve(rel);
+    const entries = await fs.promises.readdir(dir, { withFileTypes: true });
+    const items = [];
+    for (const e of entries) {
+      if (e.name.startsWith('.')) continue;
+      const full = path.join(dir, e.name);
+      let st = null;
+      try { st = await fs.promises.stat(full); } catch {}
+      const isDir = st ? st.isDirectory() : e.isDirectory();
+      items.push({ name: e.name, type: isDir ? 'folder' : 'file', path: parts.concat(e.name).join('/'),
+        size: isDir || !st ? null : st.size, mtime: st ? st.mtimeMs : null });
+    }
+    items.sort((a, b) => (a.type === 'folder') !== (b.type === 'folder') ? (a.type === 'folder' ? -1 : 1) : a.name.localeCompare(b.name, 'tr', { numeric: true }));
+    res.json({ path: rel, writable: true, items, ...fmSpace(dir) });
+  } catch (e) {
+    res.status(400).json({ error: e.code === 'ENOENT' ? 'Klasör bulunamadı' : e.code === 'EACCES' ? 'Bu klasör okunamıyor (izin yok)' : e.message });
+  }
+});
+// İndir: tarayıcı dosyayı kaydeder (Türkçe adlar korunur)
+const fmDisposition = name => {
+  const ascii = name.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_');
+  return `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name)}`;
+};
+app.get('/api/fm/download', async (req, res) => {
+  const p = String(req.query.path || '');
+  if (srcCtx.isRemote(p)) {
+    try {
+      const { stream, size } = await srcCtx.openRemoteFile(p);
+      res.setHeader('Content-Disposition', fmDisposition(p.split('/').filter(Boolean).pop() || 'dosya'));
+      res.setHeader('Content-Type', 'application/octet-stream');
+      if (size) res.setHeader('Content-Length', size);
+      res.setHeader('Cache-Control', 'no-store');
+      stream.on('error', () => res.end());
+      res.on('close', () => stream.destroy());
+      return stream.pipe(res);
+    } catch (e) { return res.status(502).send('İndirilemedi: ' + e.message); }
+  }
+  try {
+    const f = safeResolve(p);
+    const st = fs.statSync(f);
+    if (!st.isFile()) throw new Error('Dosya değil');
+    res.setHeader('Content-Disposition', fmDisposition(path.basename(f)));
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.setHeader('Content-Length', st.size);
+    res.setHeader('Cache-Control', 'no-store');
+    fs.createReadStream(f).on('error', () => res.end()).pipe(res);
+  } catch (e) { res.status(404).send('Dosya bulunamadı'); }
+});
+app.get('/dosya', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.sendFile(path.join(PUBLIC_DIR, 'dosya.html'));
+});
 
 // ---- Media Player: dosya listeleme ----
 app.get('/api/files', async (req, res) => {

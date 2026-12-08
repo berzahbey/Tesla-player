@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Tesla Player – Kutu ayarları</title>
+<title>Tesla Player – Box</title>
 <style>
   body { margin: 0; font-family: -apple-system, system-ui, sans-serif; background: #111; color: #eee; font-size: 20px; }
-  main { max-width: 900px; margin: 0 auto; padding: 24px 20px 80px; }
+  main { max-width: 1500px; margin: 0 auto; padding: 20px 24px 80px; }
   .top { display: flex; align-items: center; gap: 16px; margin-bottom: 18px; }
   h1 { font-size: 30px; margin: 0; flex: 1; }
   .sub { color: #999; font-size: 16px; margin-top: 4px; }
@@ -36,6 +36,46 @@
   .msg.err { color: #ff8a8a; }
   .kv { display: grid; grid-template-columns: max-content 1fr; gap: 6px 18px; font-size: 17px; color: #ccc; }
   .kv b { color: #fff; font-weight: 600; }
+  /* Box: solda bilgi kartları, sağda düğmeler / açılan ayar */
+  .dash { display: grid; grid-template-columns: 420px 1fr; gap: 22px; align-items: start; }
+  @media (max-width: 960px) { .dash { grid-template-columns: 1fr; } }
+  #side { display: flex; flex-direction: column; gap: 16px; }
+  .card { background: #1c1c1c; border-radius: 18px; padding: 20px 22px; }
+  .card h3 { margin: 0 0 14px; font-size: 20px; font-weight: 600; display: flex; align-items: center; gap: 10px; }
+  .card h3 .r { margin-left: auto; font-size: 15px; font-weight: 500; color: #999; }
+  .clock { font-size: 44px; font-weight: 700; letter-spacing: -1px; line-height: 1; }
+  .cdate { color: #bbb; margin-top: 8px; font-size: 18px; }
+  .cmeta { color: #888; margin-top: 10px; font-size: 15px; }
+  .gauges { display: flex; justify-content: space-around; gap: 10px; }
+  .gauge { text-align: center; width: 150px; }
+  .gauge svg { width: 140px; height: 112px; }
+  .gauge .gv { font-size: 30px; font-weight: 700; fill: #fff; }
+  .gauge .gu { font-size: 15px; fill: #bbb; }
+  .gauge .gl { font-size: 18px; margin-top: -10px; }
+  .gauge .gs { font-size: 15px; color: #aaa; margin-top: 4px; }
+  .disk { margin-top: 12px; } .disk:first-of-type { margin-top: 0; }
+  .disk .dn { display: flex; justify-content: space-between; font-size: 16px; margin-bottom: 6px; }
+  .disk .dn span { color: #999; font-size: 15px; }
+  .bar2 { height: 10px; background: #333; border-radius: 5px; overflow: hidden; }
+  .bar2 i { display: block; height: 100%; background: linear-gradient(90deg, #2d6cdf, #4da3ff); }
+  .bar2 i.hi { background: linear-gradient(90deg, #d98b2b, #e05252); }
+  .speeds { display: flex; gap: 22px; margin-bottom: 10px; }
+  .speeds div { font-size: 15px; color: #999; }
+  .speeds b { display: block; font-size: 26px; color: #fff; font-weight: 700; }
+  .speeds .dn b { color: #7bd88f; } .speeds .up b { color: #4da3ff; }
+  #netc { width: 100%; height: 110px; display: block; }
+  .st-row { display: flex; align-items: center; gap: 12px; margin-top: 14px; flex-wrap: wrap; }
+  .st-row button { min-height: 48px; padding: 0 18px; font-size: 17px; }
+  .st-res { display: flex; gap: 18px; font-size: 15px; color: #999; }
+  .st-res b { color: #fff; font-size: 20px; }
+  .info { display: grid; grid-template-columns: max-content 1fr; gap: 8px 16px; font-size: 16px; }
+  .info span { color: #999; } .info b { font-weight: 600; word-break: break-all; }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: #666; margin-right: 6px; vertical-align: 1px; }
+  .dot.ok { background: #3fbf5a; } .dot.bad { background: #e05252; }
+  .tp-home { display: inline-flex; align-items: center; gap: 10px; padding: 6px 16px 6px 6px; min-height: 56px; border-radius: 14px;
+    background: #2b2b2b; color: #fff; text-decoration: none; font-size: 18px; font-weight: 600; box-sizing: border-box; }
+  .tp-home img { width: 44px; height: 44px; border-radius: 10px; }
+  #right h4 { margin: 0 0 14px; font-size: 22px; }
   /* Ana görünüm: simgeli düğmeler; birine basınca yalnızca o bölüm açılır */
   .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 14px; }
   .tile { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
@@ -50,13 +90,13 @@
   .tile .s.ok { color: #7bd88f; } .tile .s.bad { color: #ff8a8a; }
   .tile .badge { position: absolute; top: 12px; right: 12px; width: 12px; height: 12px; border-radius: 50%; background: #555; }
   .tile .badge.ok { background: #3fbf5a; } .tile .badge.bad { background: #e05252; } .tile .badge.new { background: #ffcc00; }
-  body.home main > section { display: none; }
-  body:not(.home) #tiles { display: none; }
-  body:not(.home) main > section:not(.active) { display: none; }
-  .top a.btn { display: inline-flex; align-items: center; }
+  body.home #right > section { display: none; }
+  body:not(.home) #tiles, body:not(.home) #apps-h { display: none; }
+  body:not(.home) #right > section:not(.active) { display: none; }
+  .top a.btn { display: inline-flex; align-items: center; padding: 0 20px; box-sizing: border-box; }
   /* Tek bölüm açıkken başlık zaten üstte: bölüm başlığının yazısını gizle, durum etiketi kalsın */
-  body:not(.home) main > section > h2 { font-size: 0; gap: 0; margin-bottom: 14px; }
-  body:not(.home) main > section > h2:not(:has(.pill)) { display: none; }
+  body:not(.home) #right > section > h2 { font-size: 0; gap: 0; margin-bottom: 14px; }
+  body:not(.home) #right > section > h2:not(:has(.pill)) { display: none; }
   #back { display: none; }
   body:not(.home) #back { display: inline-flex; }
   @media (max-width: 520px) { .tiles { grid-template-columns: repeat(2, 1fr); } .tile { min-height: 128px; font-size: 17px; } }
@@ -66,16 +106,54 @@
 <body>
 <main>
   <div class="top">
-    <h1 id="title">Kutu ayarları</h1>
-    <a class="btn sec" id="back" href="#">← Ayarlar</a>
-    <a class="btn sec" href="/">Player</a>
+    <h1 id="title">Box</h1>
+    <a class="btn sec" id="back" href="#">← Box</a>
+    <a class="tp-home" href="/" title="Tesla Player'a dön"><img src="/icon-192.png" alt="">Tesla Player</a>
   </div>
   <div id="offline"></div>
+  <div class="dash">
+  <aside id="side">
+    <div class="card">
+      <div class="clock" id="clk">--:--</div>
+      <div class="cdate" id="cdate"></div>
+      <div class="cmeta" id="cmeta"></div>
+    </div>
+    <div class="card">
+      <h3>Sistem<span class="r" id="sys-r"></span></h3>
+      <div class="gauges">
+        <div class="gauge"><svg viewBox="0 0 140 112" id="g-cpu"></svg><div class="gl">İşlemci</div><div class="gs" id="g-cpu-s">—</div></div>
+        <div class="gauge"><svg viewBox="0 0 140 112" id="g-ram"></svg><div class="gl">RAM</div><div class="gs" id="g-ram-s">—</div></div>
+      </div>
+    </div>
+    <div class="card">
+      <h3>Depolama</h3>
+      <div id="disks"><div class="hint">…</div></div>
+    </div>
+    <div class="card">
+      <h3>Ağ<span class="r" id="net-via"></span></h3>
+      <div class="speeds"><div class="dn">İndirme<b id="sp-dn">—</b></div><div class="up">Gönderme<b id="sp-up">—</b></div></div>
+      <canvas id="netc"></canvas>
+      <div class="st-row"><button class="sec" id="st-btn">İnternet hız testi</button>
+        <div class="st-res" id="st-res"></div></div>
+    </div>
+    <div class="card">
+      <h3>Bağlantı</h3>
+      <div class="info" id="conn"></div>
+      <div class="st-row"><button id="wifi-btn">Wi‑Fi'ye bağlan (otel, ev)</button></div>
+      <div class="hint">Box'ta Wi‑Fi ayarları açılır, Ekran sayfasında ağı seçip şifreyi Klavye ile girersin. Hotspot açık kalır,
+        bu adres değişmez. Otelin giriş sayfası çıkarsa Ekran'da <b>Bildirimler</b> → "Ağda oturum açın".</div>
+    </div>
+  </aside>
+  <div id="right">
+  <h4 id="apps-h">Ayarlar ve uygulamalar</h4>
 
   <div class="tiles" id="tiles">
     <a class="tile main" href="/ekran">
       <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
       Kutunun ekranı<span class="s" style="color:#cfe0ff">dokunarak kullan</span></a>
+    <a class="tile" href="/dosya">
+      <svg viewBox="0 0 24 24"><path d="M3 6h6l2 2h10v11H3z"/><path d="M12 11v5M9.5 13.5l2.5-2.5 2.5 2.5"/></svg>
+      Dosyalar<span class="s">kutu, SD kart, SMB</span></a>
     <button class="tile" data-sec="sec-hotspot"><span class="badge" id="t-hs-b"></span>
       <svg viewBox="0 0 24 24"><path d="M2 8.5a15 15 0 0 1 20 0M5 12a10 10 0 0 1 14 0M8.5 15.5a5 5 0 0 1 7 0"/><circle cx="12" cy="19" r="1"/></svg>
       Hotspot<span class="s" id="t-hs">…</span></button>
@@ -94,9 +172,6 @@
     <button class="tile" data-sec="sec-storage">
       <svg viewBox="0 0 24 24"><path d="M7 3h8l4 4v14H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M10 3v4M13 3v4M16 4v3"/></svg>
       Depolama<span class="s" id="t-st">…</span></button>
-    <button class="tile" data-sec="sec-status">
-      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg>
-      Cihaz<span class="s" id="t-dev">…</span></button>
     <button class="tile" id="t-restart">
       <svg viewBox="0 0 24 24"><path d="M12 3v8M6.3 6.3a8 8 0 1 0 11.4 0"/></svg>
       Sunucuyu yeniden başlat<span class="s" id="t-rs"></span></button>
@@ -168,6 +243,8 @@
     <h2>Depolama</h2>
     <div id="roots" class="kv"></div>
   </section>
+  </div>
+  </div>
 </main>
 <script>
 const $ = id => document.getElementById(id);
@@ -268,7 +345,7 @@ function render() {
   tileSet('t-up', hasNew ? 'yeni: 1.0.' + up.pending : 'güncel · ' + st.version, hasNew ? 'new' : '');
   const pOk = st.permissions.filter(p => p.ok).length, pAll = st.permissions.length;
   tileSet('t-pm', pOk === pAll ? 'hepsi tamam' : (pAll - pOk) + ' izin eksik', pOk === pAll ? 'ok' : 'bad');
-  $('t-dev').textContent = st.model || st.version;
+  renderConn();
   // İzinler
   $('perms').innerHTML = st.permissions.map(p =>
     `<div class="perm"><span class="st ${p.ok ? 'ok' : 'bad'}">${p.ok ? '✓' : '✗'}</span><span>${esc(p.label)}</span></div>`).join('');
@@ -367,6 +444,120 @@ $('save').addEventListener('click', async () => {
   waitServer('jf-msg', 'Hazır.', 60000);
 });
 
+// ---- Sol sütun: saat, sistem, depolama, ağ, bağlantı ----
+const fmtB = n => n == null ? '—' : n >= 1e12 ? (n / 1e12).toFixed(2) + ' TB' : n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : (n / 1e6).toFixed(0) + ' MB';
+const fmtRate = bps => bps >= 1e6 ? (bps / 1e6).toFixed(1) + ' Mbit/s' : (bps / 1e3).toFixed(0) + ' kbit/s';
+function tick() {
+  const d = new Date();
+  $('clk').textContent = d.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
+  $('cdate').textContent = d.toLocaleDateString('tr-TR', { day: 'numeric', month: 'long', year: 'numeric', weekday: 'long' });
+}
+tick(); setInterval(tick, 5000);
+// Yay gösterge (ZimaOS'taki gibi): yeşilden sarıya/kırmızıya
+function gauge(el, pct, unit) {
+  const r = 52, cx = 70, cy = 66, a0 = 135, sweep = 270;
+  const pt = a => [cx + r * Math.cos(a * Math.PI / 180), cy + r * Math.sin(a * Math.PI / 180)];
+  const arc = (from, to) => { const [x1, y1] = pt(from), [x2, y2] = pt(to); return `M${x1.toFixed(1)} ${y1.toFixed(1)} A${r} ${r} 0 ${to - from > 180 ? 1 : 0} 1 ${x2.toFixed(1)} ${y2.toFixed(1)}`; };
+  const p = pct == null ? 0 : Math.max(0, Math.min(100, pct));
+  const col = p < 60 ? '#5fd38a' : p < 85 ? '#e6c75a' : '#e05252';
+  el.innerHTML = `<path d="${arc(a0, a0 + sweep)}" stroke="#333" stroke-width="11" fill="none" stroke-linecap="round"/>` +
+    (p > 0 ? `<path d="${arc(a0, a0 + sweep * Math.max(p, 1) / 100)}" stroke="${col}" stroke-width="11" fill="none" stroke-linecap="round"/>` : '') +
+    `<text x="70" y="76" text-anchor="middle"><tspan class="gv">${pct == null ? '—' : Math.round(p)}</tspan><tspan class="gu">${pct == null ? '' : unit}</tspan></text>`;
+}
+gauge($('g-cpu'), null, '%'); gauge($('g-ram'), null, '%');
+const netHist = []; let netPrev = null, lastStats = null;
+function drawNet() {
+  const c = $('netc'), dpr = window.devicePixelRatio || 1;
+  const w = c.clientWidth, h = c.clientHeight;
+  if (c.width !== w * dpr) { c.width = w * dpr; c.height = h * dpr; }
+  const g = c.getContext('2d');
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, w, h);
+  const max = Math.max(1e6, ...netHist.map(x => Math.max(x.dn, x.up))) * 1.15;
+  g.strokeStyle = '#2a2a2a'; g.lineWidth = 1; g.fillStyle = '#666'; g.font = '11px system-ui';
+  for (let i = 1; i <= 3; i++) { const y = h - h * i / 4; g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); g.fillText(fmtRate(max * i / 4), 2, y - 3); }
+  const N = 60, step = w / (N - 1);
+  const line = (k, col, fill) => {
+    if (netHist.length < 2) return;
+    g.beginPath();
+    netHist.forEach((x, i) => { const px = w - (netHist.length - 1 - i) * step, py = h - (x[k] / max) * h; i ? g.lineTo(px, py) : g.moveTo(px, py); });
+    g.strokeStyle = col; g.lineWidth = 2; g.stroke();
+    g.lineTo(w, h); g.lineTo(w - (netHist.length - 1) * step, h); g.closePath(); g.fillStyle = fill; g.fill();
+  };
+  line('dn', '#5fd38a', 'rgba(95,211,138,.12)');
+  line('up', '#4da3ff', 'rgba(77,163,255,.10)');
+}
+window.addEventListener('resize', drawNet);
+async function loadStats() {
+  let j;
+  try { j = await fetch('/api/box/stats', { cache: 'no-store' }).then(r => r.json()); } catch { return; }
+  lastStats = j;
+  gauge($('g-cpu'), j.cpu, '%');
+  $('g-cpu-s').textContent = [j.cores ? j.cores + ' çekirdek' : '', j.temp != null ? j.temp + ' °C' : ''].filter(Boolean).join(' · ') || '—';
+  const used = j.memTotal && j.memAvail != null ? j.memTotal - j.memAvail : null;
+  gauge($('g-ram'), used != null ? 100 * used / j.memTotal : null, '%');
+  $('g-ram-s').textContent = used != null ? fmtB(used) + ' / ' + fmtB(j.memTotal) : '—';
+  const up = j.uptime || 0;
+  $('cmeta').textContent = (st ? (st.model || '') + ' · Android ' + (st.android || '') + ' · ' : '') + 'açık: ' +
+    (up >= 86400 ? Math.floor(up / 86400) + ' gün ' : '') + Math.floor(up % 86400 / 3600) + ' sa ' + Math.floor(up % 3600 / 60) + ' dk';
+  $('sys-r').textContent = st ? st.version : '';
+  $('disks').innerHTML = (j.storage || []).map(d => {
+    const pct = d.total ? Math.round(100 * (1 - d.free / d.total)) : 0;
+    return `<div class="disk"><div class="dn">${esc(d.name)}<span>${fmtB(d.total - d.free)} / ${fmtB(d.total)} · ${fmtB(d.free)} boş</span></div>
+      <div class="bar2"><i class="${pct > 90 ? 'hi' : ''}" style="width:${pct}%"></i></div></div>`;
+  }).join('') || '<div class="hint">Depolama okunamıyor (Dosya erişimi izni)</div>';
+  // Ağ hızı: iki ölçüm arasındaki fark
+  if (j.net) {
+    if (netPrev && j.net.ts > netPrev.ts) {
+      const dt = (j.net.ts - netPrev.ts) / 1000;
+      const dn = Math.max(0, (j.net.rx - netPrev.rx) * 8 / dt), upb = Math.max(0, (j.net.tx - netPrev.tx) * 8 / dt);
+      netHist.push({ dn, up: upb }); if (netHist.length > 60) netHist.shift();
+      $('sp-dn').textContent = fmtRate(dn); $('sp-up').textContent = fmtRate(upb);
+      drawNet();
+    }
+    netPrev = j.net;
+  }
+  const via = { wifi: 'Wi‑Fi (telefon hotspot / ağ)', mobil: 'SIM (mobil veri)', kablo: 'kablo', 'diğer': 'diğer', yok: 'internet yok' }[j.via] || '';
+  $('net-via').innerHTML = j.via ? `<span class="dot ${j.internet ? 'ok' : 'bad'}"></span>${esc(via)}` : '';
+  renderConn();
+}
+function renderConn() {
+  const j = lastStats || {}, rows = [];
+  if (st) {
+    const hs = st.hotspot || {};
+    rows.push(['Hotspot', `<span class="dot ${hs.enabled ? 'ok' : 'bad'}"></span>${hs.enabled == null ? 'bilinmiyor' : hs.enabled ? 'açık' : 'kapalı'}`]);
+    if (hs.address) rows.push(['Tesla adresi', esc('http://' + hs.address + ':' + location.port + '/arac')]);
+  }
+  const via = { wifi: 'Wi‑Fi', mobil: 'SIM (mobil veri)', kablo: 'Kablo', 'diğer': 'Diğer', yok: 'Yok' }[j.via];
+  if (via) rows.push(['İnternet', `<span class="dot ${j.internet ? 'ok' : 'bad'}"></span>${via}${j.internet === false && j.via !== 'yok' ? ' (internete çıkamıyor)' : ''}`]);
+  if (j.wifiLinkMbps > 0) rows.push(['Wi‑Fi bağlantısı', j.wifiLinkMbps + ' Mbit/s' + (j.wifiRssi ? ' · sinyal ' + j.wifiRssi + ' dBm' : '')]);
+  if (st) (st.addresses || []).forEach(a => {
+    const hsIp = st.hotspot && st.hotspot.address === a.ip;
+    rows.push([hsIp ? 'Hotspot IP' : /wlan|wifi/i.test(a.iface) ? 'Wi‑Fi IP (' + a.iface + ')' : /rmnet|ccmni|wwan/i.test(a.iface) ? 'SIM IP' : a.iface, esc(a.ip)]);
+  });
+  rows.push(['Bu sayfa', esc(location.host)]);
+  $('conn').innerHTML = rows.map(([k, v]) => `<span>${esc(k)}</span><b>${v}</b>`).join('');
+}
+$('wifi-btn').addEventListener('click', async () => {
+  const j = await post('/api/device/wifi/settings');
+  if (j.error) return alert(j.error);
+  location.href = '/ekran';
+});
+$('st-btn').addEventListener('click', async () => {
+  const b = $('st-btn');
+  b.disabled = true; b.textContent = 'Ölçülüyor… (~20 sn)';
+  $('st-res').textContent = '';
+  try {
+    const r = await fetch('/api/box/speedtest', { method: 'POST' });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || 'Hata');
+    $('st-res').innerHTML = `<div>İndirme<br><b>${j.down}</b> Mbit/s</div><div>Gönderme<br><b>${j.up}</b> Mbit/s</div><div>Gecikme<br><b>${j.ping}</b> ms</div>`;
+  } catch (e) { $('st-res').innerHTML = `<span class="bad">${esc(e.message)}</span>`; }
+  b.disabled = false; b.textContent = 'İnternet hız testi';
+});
+loadStats();
+setInterval(() => { if (!document.hidden) loadStats(); }, 2000);
+
 // Gezinme: #sec-hotspot gibi adresle tek bölüm; adres boşsa düğmeler (tarayıcının Geri tuşu da çalışır)
 const titles = {};
 document.querySelectorAll('[data-sec]').forEach(b => {
@@ -376,9 +567,9 @@ document.querySelectorAll('[data-sec]').forEach(b => {
 function route() {
   const id = location.hash.slice(1);
   const sec = id && document.getElementById(id);
-  document.querySelectorAll('main > section').forEach(x => x.classList.toggle('active', x === sec));
+  document.querySelectorAll('#right > section').forEach(x => x.classList.toggle('active', x === sec));
   document.body.classList.toggle('home', !sec);
-  $('title').textContent = sec ? (titles[id] || 'Kutu ayarları') : 'Kutu ayarları';
+  $('title').textContent = sec ? 'Box · ' + (titles[id] || '') : 'Box';
   window.scrollTo(0, 0);
 }
 $('back').addEventListener('click', e => { e.preventDefault(); location.hash = ''; });
