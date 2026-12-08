@@ -162,13 +162,13 @@ async function start(fromLoop) {
     let s;
     try { s = await api('/screen/status'); } catch (e) { await sleep(700); continue; }
     warnEl.style.display = s.touch ? 'none' : 'block';
-    warnEl.textContent = s.touch ? '' : 'Görüntü var ama dokunma kapalı: kutuda "Tesla Player Box – Otomatik onay" erişilebilirlik hizmeti açık olmalı (Mac\'ten box-kurulum.sh açar).';
+    warnEl.textContent = s.touch ? '' : 'Görüntü var ama dokunma kapalı: kutuda Android ayarları → Erişilebilirlik → "Tesla Player Box – Otomatik onay" açık olmalı.';
     if (s.running) { startTries = 0; loop(); return; }
     if (s.error) { msg(esc(s.error), true); return; }
     if (i === 8) msg('Kutunun ekranı açılıyor…<br><small>İlk seferde Android "ekranı paylaş" iznini soruyor; Otomatik onay basacak.</small>');
     await sleep(700);
   }
-  if (live) msg('Ekran açılmadı. Kutu monitöre bağlıyken çıkan izin penceresinde "Şimdi başlat"a bir kez bas ya da Mac\'ten box-kurulum.sh\'yi çalıştır.', true);
+  if (live) msg('Ekran açılmadı. Kutu monitöre bağlıyken çıkan izin penceresinde "Şimdi başlat"a bir kez bas.', true);
 }
 function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 

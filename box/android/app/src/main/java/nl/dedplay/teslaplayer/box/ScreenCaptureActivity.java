@@ -8,8 +8,7 @@ import android.os.Build;
 import android.os.Bundle;
 
 /**
- * Görünmez ekran: Android'in "ekranı paylaş" iznini ister (Kutu ekranı için). Pencereye Otomatik onay basar;
- * Mac'ten box-kurulum.sh çalıştırıldıysa (PROJECT_MEDIA izni) Android hiç sormaz.
+ * Görünmez ekran: Android'in "ekranı paylaş" iznini ister (Kutu ekranı için). Pencereye Otomatik onay basar.
  */
 public class ScreenCaptureActivity extends Activity {
     private static final int REQ = 7;

@@ -66,7 +66,7 @@ final class Screen {
     /** Biri bakıyor/dinliyor: kendiliğinden kapanmasın. */
     static void touch() { lastClient = System.currentTimeMillis(); }
 
-    /** Yakalamayı başlatır: Android'in izin penceresini açar (Otomatik onay basar ya da adb ile önceden izinli). */
+    /** Yakalamayı başlatır: Android'in izin penceresini açar (Otomatik onay basar). */
     static synchronized String start(Context c) {
         app = c.getApplicationContext();
         lastClient = System.currentTimeMillis();
@@ -102,7 +102,7 @@ final class Screen {
 
     static JSONObject status() throws Exception {
         if (starting && projection == null && System.currentTimeMillis() - startAt > 25_000) {
-            failed("Ekran izni alınamadı. Kutu monitöre bağlıyken \"Şimdi başlat\"a bir kez bas ya da Mac'ten box-kurulum.sh'yi yeniden çalıştır.");
+            failed("Ekran izni alınamadı. Kutu monitöre bağlıyken çıkan pencerede \"Şimdi başlat\"a bir kez bas.");
         }
         return new JSONObject()
                 .put("running", projection != null)

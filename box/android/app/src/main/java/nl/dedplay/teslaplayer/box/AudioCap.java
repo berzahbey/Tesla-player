@@ -47,7 +47,7 @@ final class AudioCap {
         MediaProjection p = Screen.projection();
         if (p == null) throw new Exception("Ekran kapalı");
         if (!hasPermission(c)) {
-            // İzin penceresini aç; Otomatik onay basar (ya da box-kurulum.sh izni önceden verir)
+            // İzin penceresini aç; Otomatik onay basar (ya da Ekran sayfasında dokunarak verilir)
             Expect.set("perm", 20_000);
             try {
                 c.startActivity(new Intent(c, AudioPermActivity.class)
