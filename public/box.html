@@ -36,17 +36,74 @@
   .msg.err { color: #ff8a8a; }
   .kv { display: grid; grid-template-columns: max-content 1fr; gap: 6px 18px; font-size: 17px; color: #ccc; }
   .kv b { color: #fff; font-weight: 600; }
+  /* Ana görünüm: simgeli düğmeler; birine basınca yalnızca o bölüm açılır */
+  .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 14px; }
+  .tile { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+    min-height: 150px; padding: 18px 12px; border-radius: 16px; background: #1c1c1c; color: #eee; border: 0; cursor: pointer;
+    text-decoration: none; font-size: 19px; font-weight: 600; text-align: center; }
+  .tile:active { transform: scale(.97); }
+  .tile:hover { background: #242424; }
+  .tile:focus { outline: 3px solid #ffcc00; background: #242424; color: #eee; }
+  .tile svg { width: 48px; height: 48px; stroke: #4da3ff; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .tile.main { background: #1f3b6e; } .tile.main svg { stroke: #fff; }
+  .tile .s { font-size: 14px; font-weight: 500; color: #9a9a9a; min-height: 18px; }
+  .tile .s.ok { color: #7bd88f; } .tile .s.bad { color: #ff8a8a; }
+  .tile .badge { position: absolute; top: 12px; right: 12px; width: 12px; height: 12px; border-radius: 50%; background: #555; }
+  .tile .badge.ok { background: #3fbf5a; } .tile .badge.bad { background: #e05252; } .tile .badge.new { background: #ffcc00; }
+  body.home main > section { display: none; }
+  body:not(.home) #tiles { display: none; }
+  body:not(.home) main > section:not(.active) { display: none; }
+  .top a.btn { display: inline-flex; align-items: center; }
+  /* Tek bölüm açıkken başlık zaten üstte: bölüm başlığının yazısını gizle, durum etiketi kalsın */
+  body:not(.home) main > section > h2 { font-size: 0; gap: 0; margin-bottom: 14px; }
+  body:not(.home) main > section > h2:not(:has(.pill)) { display: none; }
+  #back { display: none; }
+  body:not(.home) #back { display: inline-flex; }
+  @media (max-width: 520px) { .tiles { grid-template-columns: repeat(2, 1fr); } .tile { min-height: 128px; font-size: 17px; } }
   #offline { display: none; background: #4a3a10; color: #ffe08a; padding: 14px 18px; border-radius: 12px; margin-bottom: 18px; font-size: 17px; }
 </style>
 </head>
 <body>
 <main>
   <div class="top">
-    <h1>Kutu ayarları</h1>
-    <a class="btn" href="/ekran">Kutunun ekranı</a>
-    <a class="btn sec" href="/">← Player</a>
+    <h1 id="title">Kutu ayarları</h1>
+    <a class="btn sec" id="back" href="#">← Ayarlar</a>
+    <a class="btn sec" href="/">Player</a>
   </div>
   <div id="offline"></div>
+
+  <div class="tiles" id="tiles">
+    <a class="tile main" href="/ekran">
+      <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
+      Kutunun ekranı<span class="s" style="color:#cfe0ff">dokunarak kullan</span></a>
+    <button class="tile" data-sec="sec-hotspot"><span class="badge" id="t-hs-b"></span>
+      <svg viewBox="0 0 24 24"><path d="M2 8.5a15 15 0 0 1 20 0M5 12a10 10 0 0 1 14 0M8.5 15.5a5 5 0 0 1 7 0"/><circle cx="12" cy="19" r="1"/></svg>
+      Hotspot<span class="s" id="t-hs">…</span></button>
+    <button class="tile" data-sec="sec-bt"><span class="badge" id="t-bt-b"></span>
+      <svg viewBox="0 0 24 24"><path d="M7 7l10 10-5 5V2l5 5L7 17"/></svg>
+      Bluetooth<span class="s" id="t-bt">…</span></button>
+    <button class="tile" data-sec="sec-update"><span class="badge" id="t-up-b"></span>
+      <svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5"/></svg>
+      Güncelleme<span class="s" id="t-up">…</span></button>
+    <button class="tile" data-sec="sec-jf">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M10 8.5v7l6-3.5z"/></svg>
+      Jellyfin<span class="s" id="t-jf">…</span></button>
+    <button class="tile" data-sec="sec-perms"><span class="badge" id="t-pm-b"></span>
+      <svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg>
+      İzinler<span class="s" id="t-pm">…</span></button>
+    <button class="tile" data-sec="sec-storage">
+      <svg viewBox="0 0 24 24"><path d="M7 3h8l4 4v14H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M10 3v4M13 3v4M16 4v3"/></svg>
+      Depolama<span class="s" id="t-st">…</span></button>
+    <button class="tile" data-sec="sec-status">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg>
+      Cihaz<span class="s" id="t-dev">…</span></button>
+    <button class="tile" id="t-restart">
+      <svg viewBox="0 0 24 24"><path d="M12 3v8M6.3 6.3a8 8 0 1 0 11.4 0"/></svg>
+      Sunucuyu yeniden başlat<span class="s" id="t-rs"></span></button>
+    <button class="tile" onclick="window.open('/api/box/log?n=600','_blank')">
+      <svg viewBox="0 0 24 24"><path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5"/></svg>
+      Kayıtlar<span class="s">sunucu günlüğü</span></button>
+  </div>
 
   <section id="sec-status">
     <h2>Durum</h2>
@@ -86,13 +143,11 @@
     <div class="row">
       <button id="up-check" class="sec">Güncellemeleri denetle</button>
       <button id="up-install" style="display:none">Şimdi kur</button>
-      <button id="srv-restart" class="sec">Sunucuyu yeniden başlat</button>
-      <button class="sec" onclick="window.open('/api/box/log?n=600','_blank')">Kayıtları göster</button>
     </div>
     <div class="msg" id="up-msg"></div>
   </section>
 
-  <section>
+  <section id="sec-jf">
     <h2>Jellyfin</h2>
     <label class="l" for="JELLYFIN_URL">Jellyfin adresi (internetten erişilebilen)</label>
     <input type="text" id="JELLYFIN_URL" placeholder="https://jellyfin.ornek.nl" autocomplete="off" autocapitalize="off" spellcheck="false">
@@ -109,7 +164,7 @@
       Tesla Player Box ekranını açıp dokunarak ver (ya da bir kere monitörle). Sonra her şey bu sayfadan yönetilir.</div>
   </section>
 
-  <section>
+  <section id="sec-storage">
     <h2>Depolama</h2>
     <div id="roots" class="kv"></div>
   </section>
@@ -205,9 +260,25 @@ function render() {
   ]);
   $('up-install').style.display = up.pending > st.versionCode ? 'inline-block' : 'none';
   $('up-install').textContent = 'Şimdi kur (1.0.' + up.pending + ')';
+  // Ana görünümdeki düğmelerin durum yazıları
+  tileSet('t-hs', hs.enabled == null ? 'bilinmiyor' : on ? 'açık' : 'kapalı', on ? 'ok' : hs.enabled === false ? 'bad' : '');
+  tileSet('t-bt', !bt.supported ? 'yok' : !bt.permission ? 'izin yok' : bt.enabled ? 'açık' + (bonded.length ? ' · ' + bonded.length + ' eşli' : '') : 'kapalı',
+    bt.enabled ? 'ok' : !bt.permission && bt.supported ? 'bad' : '');
+  const hasNew = up.pending > st.versionCode;
+  tileSet('t-up', hasNew ? 'yeni: 1.0.' + up.pending : 'güncel · ' + st.version, hasNew ? 'new' : '');
+  const pOk = st.permissions.filter(p => p.ok).length, pAll = st.permissions.length;
+  tileSet('t-pm', pOk === pAll ? 'hepsi tamam' : (pAll - pOk) + ' izin eksik', pOk === pAll ? 'ok' : 'bad');
+  $('t-dev').textContent = st.model || st.version;
   // İzinler
   $('perms').innerHTML = st.permissions.map(p =>
     `<div class="perm"><span class="st ${p.ok ? 'ok' : 'bad'}">${p.ok ? '✓' : '✗'}</span><span>${esc(p.label)}</span></div>`).join('');
+}
+function tileSet(id, text, state) {
+  const t = $(id); if (!t) return;
+  t.textContent = text;
+  t.className = 's' + (state === 'ok' ? ' ok' : state === 'bad' ? ' bad' : '');
+  const b = $(id + '-b');
+  if (b) b.className = 'badge' + (state ? ' ' + state : '');
 }
 function devRow(d, label, cls, fn) {
   const el = document.createElement('div');
@@ -254,10 +325,11 @@ $('up-install').addEventListener('click', async () => {
   msg('up-msg', j.error || j.message, !!j.error);
   if (!j.error) waitServer('up-msg', 'Güncellendi. Sayfa yenileniyor…', 600000);
 });
-$('srv-restart').addEventListener('click', async () => {
+$('t-restart').addEventListener('click', async () => {
+  if (!confirm('Sunucu yeniden başlatılsın mı? (Oynatma birkaç saniye kesilir)')) return;
   const j = await post('/api/device/server/restart');
-  msg('up-msg', j.error || j.message, !!j.error);
-  if (!j.error) waitServer('up-msg', 'Sunucu hazır.', 60000);
+  $('t-rs').textContent = j.error || 'yeniden başlıyor…';
+  if (!j.error) waitServer('t-rs', 'hazır', 60000);
 });
 // Sunucu kapanıp açılınca (güncelleme / yeniden başlatma) sayfayı yenile
 function waitServer(msgId, doneText, maxMs) {
@@ -280,6 +352,10 @@ async function loadConfig() {
   const r = await fetch('/api/box/config').then(r => r.json());
   $('JELLYFIN_URL').value = r.config.JELLYFIN_URL || '';
   $('JELLYFIN_PROXY_OFF').checked = r.config.JELLYFIN_PROXY === '0';
+  let jf = '';
+  try { jf = r.config.JELLYFIN_URL ? new URL(r.config.JELLYFIN_URL).host : ''; } catch { jf = r.config.JELLYFIN_URL; }
+  tileSet('t-jf', jf || 'adres yok', jf ? '' : 'bad');
+  tileSet('t-st', r.roots.length ? r.roots.join(' · ') : 'okunamıyor', r.roots.length ? '' : 'bad');
   kv($('roots'), (r.roots.length ? r.roots.map(n => ['📁', esc(n)]) : [['⚠', 'Hiçbir depolama okunamıyor (Dosya erişimi izni yok)']])
     .concat([['ffmpeg', r.ffmpeg ? 'var' : 'yok (MKV doğrudan oynatılır)'], ['Node', esc(r.node)]]));
 }
@@ -290,6 +366,24 @@ $('save').addEventListener('click', async () => {
   msg('jf-msg', 'Kaydedildi. Sunucu yeniden başlıyor…');
   waitServer('jf-msg', 'Hazır.', 60000);
 });
+
+// Gezinme: #sec-hotspot gibi adresle tek bölüm; adres boşsa düğmeler (tarayıcının Geri tuşu da çalışır)
+const titles = {};
+document.querySelectorAll('[data-sec]').forEach(b => {
+  titles[b.dataset.sec] = b.childNodes[b.childNodes.length - 2].textContent.trim();
+  b.addEventListener('click', () => { location.hash = b.dataset.sec; });
+});
+function route() {
+  const id = location.hash.slice(1);
+  const sec = id && document.getElementById(id);
+  document.querySelectorAll('main > section').forEach(x => x.classList.toggle('active', x === sec));
+  document.body.classList.toggle('home', !sec);
+  $('title').textContent = sec ? (titles[id] || 'Kutu ayarları') : 'Kutu ayarları';
+  window.scrollTo(0, 0);
+}
+$('back').addEventListener('click', e => { e.preventDefault(); location.hash = ''; });
+window.addEventListener('hashchange', route);
+route();
 
 loadConfig().catch(() => {});
 loadStatus();
