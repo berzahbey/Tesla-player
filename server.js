@@ -370,6 +370,20 @@ if (BOX) {
     res.setHeader('Cache-Control', 'no-store');
     res.sendFile(path.join(PUBLIC_DIR, 'ekran.html'));
   });
+  // Kutunun sesi: ham PCM akışı (48 kHz stereo 16 bit), Ekran sayfası Web Audio ile çalar
+  app.get('/api/box/screen/audio', (req, res) => {
+    const up = require('http').get({ host: '127.0.0.1', port: DEVICE_PORT, path: '/screen/audio', timeout: 15000 }, r => {
+      res.status(r.statusCode);
+      for (const h of ['content-type', 'content-length', 'x-rate', 'x-channels']) if (r.headers[h]) res.setHeader(h, r.headers[h]);
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('X-Accel-Buffering', 'no');
+      if (res.flushHeaders) res.flushHeaders();
+      r.pipe(res);
+    });
+    up.on('timeout', () => up.destroy(new Error('zaman aşımı')));
+    up.on('error', e => { if (!res.headersSent) res.status(502).json({ error: 'Kutu uygulamasına ulaşılamadı (' + e.message + ')' }); else res.end(); });
+    req.on('close', () => up.destroy());
+  });
   // Son ekran karesi (JPEG); ?since=N: daha yenisi gelene kadar kısa süre bekler
   app.get('/api/box/screen/frame', (req, res) => {
     const since = parseInt(req.query.since, 10) || 0;

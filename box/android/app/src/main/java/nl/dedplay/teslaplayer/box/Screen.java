@@ -61,6 +61,11 @@ final class Screen {
 
     static boolean running() { return projection != null; }
 
+    static MediaProjection projection() { return projection; }
+
+    /** Biri bakıyor/dinliyor: kendiliğinden kapanmasın. */
+    static void touch() { lastClient = System.currentTimeMillis(); }
+
     /** Yakalamayı başlatır: Android'in izin penceresini açar (Otomatik onay basar ya da adb ile önceden izinli). */
     static synchronized String start(Context c) {
         app = c.getApplicationContext();

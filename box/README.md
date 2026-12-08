@@ -68,6 +68,10 @@ görünür). Dokunmayı **Otomatik onay** erişilebilirlik hizmeti uygular. Andr
 Otomatik onay basar; `box-kurulum.sh` ile verilen **PROJECT_MEDIA** izniyle pencere hiç çıkmaz (Android 13 ve öncesi).
 Kopya korumalı uygulamalarda (Netflix vb.) görüntü siyah gelir.
 
+**Ses** düğmesi kutuda çalan uygulamanın sesini bulunduğun cihazdan çalar (Android 10+; ham PCM, Web Audio,
+gecikme ~0,3 sn). Sesini paylaşmaya izin vermeyen uygulamalarda ve Android sistem seslerinde ses gelmez.
+İlk seferde Android "ses kaydı" izni ister: Otomatik onay basar ya da `box-kurulum.sh` verir (mikrofon kullanılmaz).
+
 ## Tek seferlik izinler – Mac'ten tek komutla
 
 Android bazı izinleri yalnızca cihazın kendi ekranında verir. Kutuda bir kere **USB hata ayıklama** (ya da kablosuz

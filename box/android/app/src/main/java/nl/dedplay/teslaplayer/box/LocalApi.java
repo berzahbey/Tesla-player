@@ -33,7 +33,7 @@ final class LocalApi {
         if (started) return;
         started = true;
         final Context c = ctx.getApplicationContext();
-        final ExecutorService pool = Executors.newFixedThreadPool(4);
+        final ExecutorService pool = Executors.newCachedThreadPool();
         Thread t = new Thread(() -> {
             while (true) {
                 try (ServerSocket ss = new ServerSocket(PORT, 16, InetAddress.getByName("127.0.0.1"))) {
@@ -80,6 +80,13 @@ final class LocalApi {
                 if (i > 0 && h.substring(0, i).trim().equalsIgnoreCase("content-length")) {
                     len = Integer.parseInt(h.substring(i + 1).trim());
                 }
+            }
+            // Kutunun sesi: süren ham PCM akışı
+            if ("/screen/audio".equals(uri.getPath())) {
+                sock.setSoTimeout(0);
+                OutputStream os = sock.getOutputStream();
+                try { AudioCap.stream(c, os); } catch (java.io.IOException ignored) { /* dinleyen ayrıldı */ }
+                return;
             }
             // Kutu ekranı karesi: JSON değil, doğrudan JPEG
             if ("/screen/frame".equals(uri.getPath())) {

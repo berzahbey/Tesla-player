@@ -36,6 +36,7 @@
   <button data-key="recents">Uygulamalar</button>
   <button data-key="notifications">Bildirimler</button>
   <button id="kb-btn">Klavye</button>
+  <button id="snd-btn" title="Kutuda çalan sesi bu cihazdan çal">Ses</button>
   <span id="st"></span>
   <span class="sp"></span>
   <button class="stop" id="stop-btn">Kapat</button>
@@ -233,6 +234,7 @@ cv.addEventListener('wheel', ev => {
 document.querySelectorAll('[data-key]').forEach(b => b.addEventListener('click', () => send({ type: 'key', key: b.dataset.key })));
 document.getElementById('stop-btn').addEventListener('click', async () => {
   live = false;
+  audioOff();
   try { await api('/screen/stop', {}); } catch (e) {}
   location.href = '/';
 });
@@ -269,6 +271,75 @@ cv.addEventListener('keydown', ev => {
   else return;
   ev.preventDefault();
 });
+
+// ---- Kutunun sesi: ham PCM (48 kHz stereo 16 bit) Web Audio ile, küçük tamponla (~0,15–0,3 sn) ----
+let audio = null;
+const sndBtn = document.getElementById('snd-btn');
+function audioOff() {
+  if (!audio) return;
+  try { audio.ctrl.abort(); } catch (e) {}
+  try { audio.ac.close(); } catch (e) {}
+  audio = null;
+  sndBtn.classList.remove('on');
+  sndBtn.textContent = 'Ses';
+}
+function audioPlay(a, bytes, rate) {
+  // Gelen parçaları birleştir; 4 baytın katı (stereo 16 bit) ve en az 20 ms olunca çal
+  let buf = a.pend ? concat(a.pend, bytes) : bytes;
+  if (buf.length < 3840) { a.pend = buf; return; }
+  const use = buf.length - (buf.length % 4);
+  a.pend = use < buf.length ? buf.slice(use) : null;
+  const frames = use / 4;
+  const ab = a.ac.createBuffer(2, frames, rate);
+  const L = ab.getChannelData(0), R = ab.getChannelData(1);
+  const dv = new DataView(buf.buffer, buf.byteOffset, use);
+  for (let i = 0; i < frames; i++) {
+    L[i] = dv.getInt16(i * 4, true) / 32768;
+    R[i] = dv.getInt16(i * 4 + 2, true) / 32768;
+  }
+  const now = a.ac.currentTime;
+  if (a.next < now + 0.02) a.next = now + 0.15;   // ses kesildi/yeni başladı: küçük bir tampon
+  if (a.next > now + 0.6) return;                 // çok geride kaldık: bu parçayı at, gecikme büyümesin
+  const src = a.ac.createBufferSource();
+  src.buffer = ab;
+  src.connect(a.ac.destination);
+  src.start(a.next);
+  a.next += ab.duration;
+}
+function concat(x, y) { const z = new Uint8Array(x.length + y.length); z.set(x, 0); z.set(y, x.length); return z; }
+async function audioOn() {
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) { stEl.textContent = 'Bu tarayıcı sesi çalamıyor'; return; }
+  const ac = new AC({ latencyHint: 'interactive' });  // dokunuşun içinde oluşturulmalı (tarayıcı kuralı)
+  try { ac.resume(); } catch (e) {}
+  const ctrl = new AbortController();
+  const a = audio = { ac, ctrl, next: 0, pend: null };
+  sndBtn.classList.add('on');
+  sndBtn.textContent = 'Ses açık';
+  while (audio === a) {
+    try {
+      const r = await fetch('/api/box/screen/audio', { signal: ctrl.signal, cache: 'no-store' });
+      if (r.status === 409) {
+        const j = await r.json().catch(() => ({}));
+        stEl.textContent = j.error || 'Ses açılamadı';
+        await sleep(j.retry ? 2000 : 4000);
+        continue;
+      }
+      if (!r.ok || !r.body || !r.body.getReader) throw new Error('Hata ' + r.status);
+      const rate = parseInt(r.headers.get('x-rate'), 10) || 48000;
+      const reader = r.body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done || audio !== a) break;
+        audioPlay(a, value, rate);
+      }
+    } catch (e) {
+      if (ctrl.signal.aborted) return;
+      await sleep(1000);
+    }
+  }
+}
+sndBtn.addEventListener('click', () => { if (audio) audioOff(); else audioOn(); });
 
 start();
 </script>
