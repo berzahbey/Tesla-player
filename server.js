@@ -1419,6 +1419,17 @@ srcCtx.onCopied = dest => {
 require(path.join(__dirname, 'sources.js'))(app, srcCtx);
 
 // ---- Dosya yöneticisi (/dosya): kutunun dahili hafızası ve SD kart; boyut, tarih, boş alan, indirme ----
+const FM_ALWAYS_HIDE = /^(Android|LOST\.DIR|System Volume Information|\$RECYCLE\.BIN|MIUI|Tencent|backups?|com\..+)$/i;
+const FM_STD_DIRS = /^(Alarms|Audiobooks|DCIM|Documents|Download|Movies|Music|Notifications|Pictures|Podcasts|Recordings|Ringtones|Screenshots)$/i;
+// Klasörde (alt klasörleri dahil, en fazla `depth` seviye) gizli olmayan bir dosya var mı
+async function fmHasFiles(dir, depth) {
+  let ents;
+  try { ents = await fs.promises.readdir(dir, { withFileTypes: true }); } catch { return false; }
+  for (const e of ents) if (!e.name.startsWith('.') && e.isFile()) return true;
+  if (depth <= 1) return false;
+  for (const e of ents) if (!e.name.startsWith('.') && e.isDirectory() && await fmHasFiles(path.join(dir, e.name), depth - 1)) return true;
+  return false;
+}
 function fmSpace(dir) {
   try { const st = fs.statfsSync(dir); return { free: st.bavail * st.bsize, total: st.blocks * st.bsize }; } catch { return {}; }
 }
@@ -1439,8 +1450,17 @@ app.get('/api/fm/list', async (req, res) => {
     const dir = safeResolve(rel);
     const entries = await fs.promises.readdir(dir, { withFileTypes: true });
     const items = [];
+    // Depolamanın en üstünde Android'in kendi klasörleri gizlenir (Android, LOST.DIR her zaman; Alarms, DCIM,
+    // Download, Movies, Music gibi standart klasörler içinde dosya yoksa). ?all=1 hepsini gösterir.
+    const atRoot = parts.length === 1 && BOX && !process.env.MEDIA_ROOT;
+    const showAll = req.query.all === '1';
+    let hidden = 0;
     for (const e of entries) {
       if (e.name.startsWith('.')) continue;
+      if (atRoot && !showAll && e.isDirectory() && (FM_ALWAYS_HIDE.test(e.name) || (FM_STD_DIRS.test(e.name) && !(await fmHasFiles(path.join(dir, e.name), 3))))) {
+        hidden++;
+        continue;
+      }
       const full = path.join(dir, e.name);
       let st = null;
       try { st = await fs.promises.stat(full); } catch {}
@@ -1449,7 +1469,7 @@ app.get('/api/fm/list', async (req, res) => {
         size: isDir || !st ? null : st.size, mtime: st ? st.mtimeMs : null });
     }
     items.sort((a, b) => (a.type === 'folder') !== (b.type === 'folder') ? (a.type === 'folder' ? -1 : 1) : a.name.localeCompare(b.name, 'tr', { numeric: true }));
-    res.json({ path: rel, writable: true, items, ...fmSpace(dir) });
+    res.json({ path: rel, writable: true, items, hidden, ...fmSpace(dir) });
   } catch (e) {
     res.status(400).json({ error: e.code === 'ENOENT' ? 'Klasör bulunamadı' : e.code === 'EACCES' ? 'Bu klasör okunamıyor (izin yok)' : e.message });
   }

@@ -86,6 +86,7 @@
   .tile:focus { outline: 3px solid #ffcc00; background: #242424; color: #eee; }
   .tile svg { width: 48px; height: 48px; stroke: #4da3ff; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
   .tile.main { background: #1f3b6e; } .tile.main svg { stroke: #fff; }
+  .tile.tp img { width: 56px; height: 56px; border-radius: 14px; box-shadow: 0 0 0 1px #444; }
   .tile .s { font-size: 14px; font-weight: 500; color: #9a9a9a; min-height: 18px; }
   .tile .s.ok { color: #7bd88f; } .tile .s.bad { color: #ff8a8a; }
   .tile .badge { position: absolute; top: 12px; right: 12px; width: 12px; height: 12px; border-radius: 50%; background: #555; }
@@ -108,7 +109,6 @@
   <div class="top">
     <h1 id="title">Box</h1>
     <a class="btn sec" id="back" href="#">← Box</a>
-    <a class="tp-home" href="/" title="Tesla Player'a dön"><img src="/icon-192.png" alt="">Tesla Player</a>
   </div>
   <div id="offline"></div>
   <div class="dash">
@@ -148,12 +148,14 @@
   <h4 id="apps-h">Ayarlar ve uygulamalar</h4>
 
   <div class="tiles" id="tiles">
-    <a class="tile main" href="/ekran">
-      <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
-      Kutunun ekranı<span class="s" style="color:#cfe0ff">dokunarak kullan</span></a>
-    <a class="tile" href="/dosya">
+    <a class="tile tp" href="/" title="Tesla Player'a dön">
+      <img src="/icon-192.png" alt="">Tesla Player<span class="s">TV, film, müzik, radyo</span></a>
+    <a class="tile main" href="/dosya">
       <svg viewBox="0 0 24 24"><path d="M3 6h6l2 2h10v11H3z"/><path d="M12 11v5M9.5 13.5l2.5-2.5 2.5 2.5"/></svg>
-      Dosyalar<span class="s">kutu, SD kart, SMB</span></a>
+      Dosyalar<span class="s" style="color:#cfe0ff">filmler, müzik, SMB</span></a>
+    <a class="tile" href="/ekran">
+      <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
+      Kutunun ekranı<span class="s">dokunarak kullan</span></a>
     <button class="tile" data-sec="sec-hotspot"><span class="badge" id="t-hs-b"></span>
       <svg viewBox="0 0 24 24"><path d="M2 8.5a15 15 0 0 1 20 0M5 12a10 10 0 0 1 14 0M8.5 15.5a5 5 0 0 1 7 0"/><circle cx="12" cy="19" r="1"/></svg>
       Hotspot<span class="s" id="t-hs">…</span></button>

@@ -52,6 +52,9 @@
   .row .dl { width: 46px; height: 46px; min-height: 46px; padding: 0; justify-content: center; background: transparent; }
   .row .dl:hover { background: #333; }
   .empty { padding: 40px; text-align: center; color: #777; }
+  .hid { text-align: center; margin-top: 14px; }
+  .hid button { background: transparent; color: #777; font-size: 15px; min-height: 40px; }
+  .hid button:hover { color: #bbb; }
   #drop { display: none; position: fixed; inset: 0; background: rgba(20,50,110,.55); z-index: 50; align-items: center; justify-content: center;
     font-size: 26px; font-weight: 700; color: #fff; pointer-events: none; border: 4px dashed #8fc1ff; }
   body.dragging #drop { display: flex; }
@@ -180,7 +183,7 @@ const kind = it => {
 const size = n => n == null ? '' : n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(0) + ' KB' : n < 1073741824 ? (n / 1048576).toFixed(1) + ' MB' : (n / 1073741824).toFixed(2) + ' GB';
 const date = t => t ? new Date(t).toLocaleString('tr-TR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
 
-let cur = '', items = [], selected = new Set(), writable = true;
+let cur = '', items = [], selected = new Set(), writable = true, showAll = false, hiddenN = 0;
 const srcNames = {};
 const isRemote = p => String(p).startsWith('@');
 function toast(t, err) {
@@ -194,7 +197,7 @@ async function post(url, body) {
   return j;
 }
 async function list(p) {
-  const r = await fetch('/api/fm/list?path=' + encodeURIComponent(p), { cache: 'no-store' });
+  const r = await fetch('/api/fm/list?path=' + encodeURIComponent(p) + (showAll ? '&all=1' : ''), { cache: 'no-store' });
   const j = await r.json();
   if (!r.ok) throw new Error(j.error || 'Hata');
   return j;
@@ -204,7 +207,7 @@ async function list(p) {
 async function open(p, keepSel) {
   try {
     const j = await list(p);
-    cur = j.path; items = j.items; writable = j.writable !== false;
+    cur = j.path; items = j.items; writable = j.writable !== false; hiddenN = j.hidden || 0;
     items.forEach(x => { if (x.type === 'source') srcNames[x.path] = x.name; });
     if (!keepSel) selected.clear();
     history.replaceState(null, '', '#' + encodeURIComponent(cur));
@@ -247,12 +250,14 @@ function render(j) {
     $('add-src').onclick = () => srcForm();
     return;
   }
-  if (!items.length) { $('view').innerHTML = '<div class="list"><div class="empty">Klasör boş. Dosyaları buraya sürükleyip bırak ya da Yükle\'ye bas.</div></div>'; updateBar(); return; }
+  const hidNote = hiddenN || showAll ? `<div class="hid"><button id="hid-btn">${showAll ? 'Android klasörlerini gizle' : 'Android klasörleri gizli (' + hiddenN + ') · göster'}</button></div>` : '';
+  if (!items.length) { $('view').innerHTML = '<div class="list"><div class="empty">Klasör boş. Dosyaları buraya sürükleyip bırak, Yükle\'ye bas ya da Yeni klasör aç (ör. Filmler, Müzik).</div></div>' + hidNote; bindHid(); updateBar(); return; }
   $('view').innerHTML = '<div class="list">' + items.map((it, i) => `<div class="row${selected.has(it.path) ? ' sel' : ''}" data-i="${i}" draggable="true">
     <span class="ck"><svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg></span>${svg(kind(it), 'ic ' + kind(it))}
     <span class="n">${esc(it.name)}</span><span class="m">${it.type === 'folder' ? '' : size(it.size)}</span><span class="d">${date(it.mtime)}</span>
     ${it.type === 'folder' ? '<span style="width:46px"></span>' : `<a class="btn dl" title="İndir" href="/api/fm/download?path=${encodeURIComponent(it.path)}" download><svg viewBox="0 0 24 24"><path d="M12 4v12M7 11l5 5 5-5M4 20h16"/></svg></a>`}
-  </div>`).join('') + '</div>';
+  </div>`).join('') + '</div>' + hidNote;
+  bindHid();
   $('view').querySelectorAll('.row').forEach(row => {
     const it = items[+row.dataset.i];
     row.querySelector('.ck').onclick = e => { e.stopPropagation(); toggle(it, row); };
@@ -268,6 +273,7 @@ function render(j) {
   });
   updateBar();
 }
+function bindHid() { const b = $('hid-btn'); if (b) b.onclick = () => { showAll = !showAll; open(cur); }; }
 function toggle(it, row) {
   if (selected.has(it.path)) selected.delete(it.path); else selected.add(it.path);
   row.classList.toggle('sel', selected.has(it.path));
