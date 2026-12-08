@@ -3608,6 +3608,15 @@ function setupBoxMode(cfg) {
     b.textContent = '⚙';
     b.addEventListener('click', () => { location.href = '/box'; });
     bar.appendChild(b);
+    // Kutunun kendi Android ekranı: görüp dokunarak ayar yapmak için
+    const e = document.createElement('button');
+    e.id = 'box-screen-btn';
+    e.className = 'tab-btn';
+    e.style.flex = '0 0 auto';
+    e.title = 'Kutunun ekranını aç (dokunarak kullan)';
+    e.textContent = 'Ekran';
+    e.addEventListener('click', () => { location.href = '/ekran'; });
+    bar.insertBefore(e, b);
   }
   if (!cfg.jellyfinProxy && !cfg.jellyfinUrl) {
     const jf = document.getElementById('jellyfin');

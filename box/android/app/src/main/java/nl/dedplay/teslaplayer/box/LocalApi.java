@@ -81,6 +81,16 @@ final class LocalApi {
                     len = Integer.parseInt(h.substring(i + 1).trim());
                 }
             }
+            // Kutu ekranı karesi: JSON değil, doğrudan JPEG
+            if ("/screen/frame".equals(uri.getPath())) {
+                int since = 0;
+                try { since = Integer.parseInt(uri.getQueryParameter("since")); } catch (Exception ignored) {}
+                sock.setSoTimeout(30000);
+                OutputStream os = sock.getOutputStream();
+                Screen.writeFrame(os, since);
+                os.flush();
+                return;
+            }
             byte[] body = new byte[Math.min(len, 65536)];
             int got = 0;
             while (got < body.length) {
@@ -109,6 +119,24 @@ final class LocalApi {
         }
     }
 
+    // Ekran sayfasından gelen dokunma/tuş/yazı: AutoConfirmService (erişilebilirlik) uygular
+    private static JSONObject screenInput(JSONObject r) throws Exception {
+        AutoConfirmService s = AutoConfirmService.instance;
+        if (s == null) throw new Exception("Dokunma için kutuda \"Otomatik onay\" (erişilebilirlik) açık olmalı");
+        String t = r.optString("type");
+        String res;
+        switch (t) {
+            case "tap": res = s.tap(r.getDouble("x"), r.getDouble("y"), 40); break;
+            case "long": res = s.tap(r.getDouble("x"), r.getDouble("y"), 800); break;
+            case "swipe": res = s.swipe(r.getDouble("x1"), r.getDouble("y1"), r.getDouble("x2"), r.getDouble("y2"), r.optLong("ms", 300)); break;
+            case "key": res = s.key(r.optString("key")); break;
+            case "text": res = s.text(r.has("text") ? r.optString("text") : null, r.optBoolean("back"), r.optBoolean("enter")); break;
+            default: throw new Exception("Bilinmeyen komut");
+        }
+        if (!"ok".equals(res)) throw new Exception(res);
+        return new JSONObject().put("ok", true);
+    }
+
     private static JSONObject ok(String msg) throws Exception {
         return new JSONObject().put("ok", true).put("message", msg);
     }
@@ -116,6 +144,7 @@ final class LocalApi {
     private static JSONObject route(Context c, String method, Uri uri, JSONObject req) throws Exception {
         String p = uri.getPath() == null ? "/" : uri.getPath();
         if (p.equals("/status")) return Status.build(c);
+        if (p.equals("/screen/status")) return Screen.status();
         if (p.equals("/volumes")) {
             org.json.JSONArray arr = new org.json.JSONArray();
             for (String[] v : Util.removableVolumes(c)) arr.put(new JSONObject().put("path", v[0]).put("description", v[1]));
@@ -123,6 +152,9 @@ final class LocalApi {
         }
         if (!method.equals("POST")) return null;
         switch (p) {
+            case "/screen/start": return ok(Screen.start(c)).put("screen", Screen.status());
+            case "/screen/stop": Screen.stop(c); return ok("Ekran kapatıldı");
+            case "/screen/input": return screenInput(req);
             case "/hotspot/enable": return ok(Hotspot.enable(c));
             case "/hotspot/auto": Prefs.setAutoHotspot(c, req.optBoolean("on", true)); return ok("Kaydedildi");
             case "/bt/enable": return ok(Bt.setEnabled(c, req.optBoolean("on", true)));

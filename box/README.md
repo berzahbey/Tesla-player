@@ -54,6 +54,20 @@ Kutunun ekranı olmadığı için Android'in "İzin ver / Eşle / Yükle" pencer
 (erişilebilirlik hizmeti) basar: yalnızca bu sayfadan bir işlem başlattıktan sonraki kısa süre içinde ve yalnızca
 Android'in ayarlar, Bluetooth ve kurulum pencerelerinde.
 
+## Kutunun ekranı (Tesla, PC, Mac)
+
+Player'daki **Ekran** düğmesi (ya da `http://<kutu-adresi>:8080/ekran`) kutunun kendi Android ekranını
+tarayıcıda açar. Dokunarak (Tesla, telefon) ya da fareyle (PC, Mac) kullanılır:
+- dokun = tıkla, basılı tut = uzun bas, sürükle = kaydır, fare tekerleği = kaydır
+- üstte **Geri**, **Ana ekran**, **Uygulamalar**, **Bildirimler**; **Klavye** ile yazı (PC/Mac'te ekrana tıklayıp
+  doğrudan klavyeyle de yazılır; Esc = Geri)
+- **Kapat** paylaşmayı bitirir; 3 dakika kimse bakmazsa kendiliğinden kapanır
+
+Görüntü Android'in ekran paylaşma özelliğiyle alınır (JPEG kareler, canvas'a çizilir: araç hareket hâlindeyken de
+görünür). Dokunmayı **Otomatik onay** erişilebilirlik hizmeti uygular. Android'in "ekranı paylaş" penceresine
+Otomatik onay basar; `box-kurulum.sh` ile verilen **PROJECT_MEDIA** izniyle pencere hiç çıkmaz (Android 13 ve öncesi).
+Kopya korumalı uygulamalarda (Netflix vb.) görüntü siyah gelir.
+
 ## Tek seferlik izinler – Mac'ten tek komutla
 
 Android bazı izinleri yalnızca cihazın kendi ekranında verir. Kutuda bir kere **USB hata ayıklama** (ya da kablosuz
@@ -66,7 +80,7 @@ bash box/box-kurulum.sh --apk ~/Downloads/TeslaPlayerBox.apk   # APK'yı da kura
 bash box/box-kurulum.sh 192.168.1.128 --tv               # TV'de deneme (ana ekran yapılmaz)
 ```
 Verilenler: dosya erişimi, sistem ayarları (hotspot), pil optimizasyonu, bildirim, diğer uygulamaların üzerinde
-gösterme, Bluetooth izinleri, Otomatik onay, ana ekran.
+gösterme, Bluetooth izinleri, ekran paylaşma (Kutu ekranı), Otomatik onay, ana ekran.
 
 ## İlk kurulum (evde, kutu monitöre bağlı)
 

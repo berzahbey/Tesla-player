@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Tesla Player – Kutunun ekranı</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; color: #eee; font-family: -apple-system, system-ui, sans-serif; overflow: hidden; }
+  body { display: flex; flex-direction: column; }
+  .bar { display: flex; gap: 8px; padding: 8px; background: #161616; align-items: center; flex-wrap: wrap; }
+  .bar button, .bar a { font-size: 18px; padding: 0 18px; min-height: 52px; border-radius: 10px; border: 0; background: #2b2b2b;
+    color: #fff; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; }
+  .bar button.on { background: #2d6cdf; }
+  .bar .stop { background: #6a2424; }
+  .bar .sp { flex: 1; }
+  #st { font-size: 15px; color: #aaa; padding: 0 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40vw; }
+  #kb { display: none; gap: 8px; padding: 0 8px 8px; background: #161616; }
+  #kb.on { display: flex; }
+  #kb input { flex: 1; font-size: 20px; padding: 0 14px; min-height: 52px; border-radius: 10px; border: 1px solid #333; background: #0b0b0b; color: #fff; }
+  #kb button { font-size: 18px; padding: 0 16px; min-height: 52px; border-radius: 10px; border: 0; background: #2b2b2b; color: #fff; }
+  #wrap { flex: 1; position: relative; min-height: 0; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: pointer; outline: none; }
+  #msg { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    text-align: center; padding: 30px; font-size: 20px; line-height: 1.5; color: #ccc; pointer-events: none; }
+  #msg button { pointer-events: auto; margin-top: 18px; font-size: 19px; padding: 14px 24px; border-radius: 12px; border: 0; background: #2d6cdf; color: #fff; }
+  .dot { position: absolute; width: 34px; height: 34px; margin: -17px 0 0 -17px; border-radius: 50%; background: rgba(255,204,0,.55);
+    pointer-events: none; transition: opacity .35s, transform .35s; }
+  #warn { display: none; background: #4a3a10; color: #ffe08a; padding: 8px 14px; font-size: 15px; }
+</style>
+</head>
+<body>
+<div class="bar">
+  <a href="/">← Player</a>
+  <button data-key="back">Geri</button>
+  <button data-key="home">Ana ekran</button>
+  <button data-key="recents">Uygulamalar</button>
+  <button data-key="notifications">Bildirimler</button>
+  <button id="kb-btn">Klavye</button>
+  <span id="st"></span>
+  <span class="sp"></span>
+  <button class="stop" id="stop-btn">Kapat</button>
+</div>
+<div id="kb">
+  <input id="kb-in" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Önce kutuda bir yazı alanına dokun, sonra buraya yaz">
+  <button id="kb-send">Gönder</button>
+  <button id="kb-back">⌫ Sil</button>
+  <button id="kb-enter">Enter</button>
+</div>
+<div id="warn"></div>
+<div id="wrap">
+  <canvas id="cv" tabindex="0"></canvas>
+  <div id="msg">Kutunun ekranı açılıyor…</div>
+</div>
+<script>
+'use strict';
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+const msgEl = document.getElementById('msg');
+const stEl = document.getElementById('st');
+const warnEl = document.getElementById('warn');
+let seq = 0, imgW = 0, imgH = 0, live = true, gotFrame = false, frames = 0, lastFpsAt = Date.now();
+let rect = { x: 0, y: 0, w: 1, h: 1 }; // görüntünün kanvastaki yeri (CSS pikseli)
+
+function msg(html, retry) {
+  msgEl.innerHTML = html + (retry ? '<br><button id="retry">Tekrar dene</button>' : '');
+  msgEl.style.display = html ? 'flex' : 'none';
+  const r = document.getElementById('retry');
+  if (r) r.onclick = () => { msg('Kutunun ekranı açılıyor…'); start(); };
+}
+async function api(path, body) {
+  const r = await fetch('/api/device' + path, body === undefined ? { cache: 'no-store' } : {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || ('Hata ' + r.status));
+  return j;
+}
+
+// ---- Görüntü ----
+function fit() {
+  const dpr = window.devicePixelRatio || 1;
+  const cw = cv.clientWidth, ch = cv.clientHeight;
+  if (cv.width !== Math.round(cw * dpr) || cv.height !== Math.round(ch * dpr)) {
+    cv.width = Math.round(cw * dpr); cv.height = Math.round(ch * dpr);
+  }
+  if (!imgW) return dpr;
+  const s = Math.min(cw / imgW, ch / imgH);
+  rect = { w: imgW * s, h: imgH * s, x: (cw - imgW * s) / 2, y: (ch - imgH * s) / 2 };
+  return dpr;
+}
+let lastImg = null;
+function draw(img) {
+  if (img) lastImg = img;
+  if (!lastImg) return;
+  const dpr = fit();
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, cv.width, cv.height);
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(lastImg, rect.x * dpr, rect.y * dpr, rect.w * dpr, rect.h * dpr);
+}
+window.addEventListener('resize', () => draw());
+
+function decode(blob) {
+  if (window.createImageBitmap) return createImageBitmap(blob);
+  return new Promise((res, rej) => {
+    const u = URL.createObjectURL(blob);
+    const im = new Image();
+    im.onload = () => { URL.revokeObjectURL(u); res(im); };
+    im.onerror = () => { URL.revokeObjectURL(u); rej(new Error('kare çözülemedi')); };
+    im.src = u;
+  });
+}
+
+async function loop() {
+  let fails = 0;
+  while (live) {
+    if (document.hidden) { await sleep(500); continue; }
+    try {
+      const r = await fetch('/api/box/screen/frame?since=' + seq, { cache: 'no-store' });
+      if (r.status === 200) {
+        seq = parseInt(r.headers.get('x-seq'), 10) || seq + 1;
+        const img = await decode(await r.blob());
+        if (lastImg && lastImg.close && lastImg !== img) { try { lastImg.close(); } catch (e) {} }
+        imgW = img.width; imgH = img.height;
+        draw(img);
+        frames++;
+        if (!gotFrame) { gotFrame = true; msg(''); }
+        fails = 0;
+      } else if (r.status === 204) {
+        fails = 0;
+      } else if (r.status === 503) {
+        // Yakalama kapanmış (ör. 3 dk bakılmadı ya da kutu yeniden başladı): yeniden aç
+        gotFrame = false;
+        msg('Kutunun ekranı yeniden açılıyor…');
+        await start(true);
+        return;
+      } else {
+        throw new Error('Hata ' + r.status);
+      }
+    } catch (e) {
+      fails++;
+      if (fails >= 3) msg('Kutuya ulaşılamıyor (' + e.message + ').<br>Hotspot bağlantısını kontrol et.', false);
+      await sleep(1000);
+    }
+    const now = Date.now();
+    if (now - lastFpsAt > 2000) { stEl.textContent = imgW ? `${imgW}×${imgH} · ${Math.round(frames * 1000 / (now - lastFpsAt))} kare/sn` : ''; frames = 0; lastFpsAt = now; }
+  }
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+let startTries = 0;
+async function start(fromLoop) {
+  try {
+    await api('/screen/start', {});
+  } catch (e) {
+    msg('Ekran açılamadı: ' + esc(e.message) + '<br>Kutu uygulaması güncel mi?', true);
+    return;
+  }
+  // İzin penceresi + yakalamanın başlaması birkaç saniye sürer
+  for (let i = 0; i < 40 && live; i++) {
+    let s;
+    try { s = await api('/screen/status'); } catch (e) { await sleep(700); continue; }
+    warnEl.style.display = s.touch ? 'none' : 'block';
+    warnEl.textContent = s.touch ? '' : 'Görüntü var ama dokunma kapalı: kutuda "Tesla Player Box – Otomatik onay" erişilebilirlik hizmeti açık olmalı (Mac\'ten box-kurulum.sh açar).';
+    if (s.running) { startTries = 0; loop(); return; }
+    if (s.error) { msg(esc(s.error), true); return; }
+    if (i === 8) msg('Kutunun ekranı açılıyor…<br><small>İlk seferde Android "ekranı paylaş" iznini soruyor; Otomatik onay basacak.</small>');
+    await sleep(700);
+  }
+  if (live) msg('Ekran açılmadı. Kutu monitöre bağlıyken çıkan izin penceresinde "Şimdi başlat"a bir kez bas ya da Mac\'ten box-kurulum.sh\'yi çalıştır.', true);
+}
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+
+// ---- Dokunma ----
+function norm(ev) {
+  const b = cv.getBoundingClientRect();
+  const x = (ev.clientX - b.left - rect.x) / rect.w, y = (ev.clientY - b.top - rect.y) / rect.h;
+  return { x, y, inside: x >= 0 && x <= 1 && y >= 0 && y <= 1, cx: ev.clientX - b.left, cy: ev.clientY - b.top };
+}
+function dot(cx, cy) {
+  const d = document.createElement('div');
+  d.className = 'dot';
+  d.style.left = cx + 'px'; d.style.top = cy + 'px';
+  document.getElementById('wrap').appendChild(d);
+  requestAnimationFrame(() => { d.style.opacity = '0'; d.style.transform = 'scale(1.8)'; });
+  setTimeout(() => d.remove(), 400);
+}
+const clamp = v => Math.max(0, Math.min(1, v));
+function send(body) {
+  return api('/screen/input', body).catch(e => {
+    stEl.textContent = e.message;
+  });
+}
+let down = null;
+cv.addEventListener('pointerdown', ev => {
+  if (!gotFrame) return;
+  const p = norm(ev);
+  if (!p.inside) return;
+  cv.focus();
+  try { cv.setPointerCapture(ev.pointerId); } catch (e) {}
+  down = { ...p, t: Date.now(), id: ev.pointerId };
+  ev.preventDefault();
+});
+cv.addEventListener('pointerup', ev => {
+  if (!down || ev.pointerId !== down.id) return;
+  const p = norm(ev), d = down;
+  down = null;
+  const moved = Math.hypot(p.cx - d.cx, p.cy - d.cy);
+  const dt = Date.now() - d.t;
+  dot(d.cx, d.cy);
+  if (moved < 12) {
+    send({ type: dt > 550 ? 'long' : 'tap', x: d.x, y: d.y });
+  } else {
+    send({ type: 'swipe', x1: d.x, y1: d.y, x2: clamp(p.x), y2: clamp(p.y), ms: Math.max(120, Math.min(dt, 1500)) });
+  }
+  ev.preventDefault();
+});
+cv.addEventListener('pointercancel', () => { down = null; });
+cv.addEventListener('contextmenu', ev => ev.preventDefault());
+// Fare tekerleği (PC/Mac): kaydırma
+let wheelAt = 0;
+cv.addEventListener('wheel', ev => {
+  ev.preventDefault();
+  if (!gotFrame || Date.now() - wheelAt < 350) return;
+  wheelAt = Date.now();
+  const p = norm(ev);
+  if (!p.inside) return;
+  const dy = ev.deltaY > 0 ? -0.3 : 0.3;
+  send({ type: 'swipe', x1: p.x, y1: p.y, x2: p.x, y2: clamp(p.y + dy), ms: 250 });
+}, { passive: false });
+
+// ---- Tuşlar ----
+document.querySelectorAll('[data-key]').forEach(b => b.addEventListener('click', () => send({ type: 'key', key: b.dataset.key })));
+document.getElementById('stop-btn').addEventListener('click', async () => {
+  live = false;
+  try { await api('/screen/stop', {}); } catch (e) {}
+  location.href = '/';
+});
+
+// ---- Yazı ----
+const kb = document.getElementById('kb'), kbIn = document.getElementById('kb-in');
+document.getElementById('kb-btn').addEventListener('click', ev => {
+  kb.classList.toggle('on');
+  ev.currentTarget.classList.toggle('on', kb.classList.contains('on'));
+  if (kb.classList.contains('on')) kbIn.focus();
+  setTimeout(() => draw(), 50);
+});
+function sendText(enter) {
+  const t = kbIn.value;
+  if (!t && !enter) return;
+  kbIn.value = '';
+  send({ type: 'text', text: t || undefined, enter: !!enter });
+}
+document.getElementById('kb-send').addEventListener('click', () => sendText(false));
+document.getElementById('kb-enter').addEventListener('click', () => sendText(true));
+document.getElementById('kb-back').addEventListener('click', () => send({ type: 'text', back: true }));
+kbIn.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); sendText(true); } });
+// PC/Mac klavyesi: ekran seçiliyken yazılanlar doğrudan kutuya gider
+let typed = '', typeTimer = null;
+cv.addEventListener('keydown', ev => {
+  if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
+  if (ev.key.length === 1) {
+    typed += ev.key;
+    clearTimeout(typeTimer);
+    typeTimer = setTimeout(() => { const t = typed; typed = ''; send({ type: 'text', text: t }); }, 200);
+  } else if (ev.key === 'Backspace') send({ type: 'text', back: true });
+  else if (ev.key === 'Enter') send({ type: 'text', enter: true });
+  else if (ev.key === 'Escape') send({ type: 'key', key: 'back' });
+  else return;
+  ev.preventDefault();
+});
+
+start();
+</script>
+</body>
+</html>

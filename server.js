@@ -365,6 +365,24 @@ if (BOX) {
   });
   // Kutu uygulamasının kontrol kapısı (127.0.0.1:8081): durum, hotspot, Bluetooth, güncelleme
   const DEVICE_PORT = parseInt(process.env.BOX_DEVICE_PORT || '8081', 10);
+  // Kutu ekranı: Android ekranını Tesla/PC/Mac tarayıcısında görüp dokunarak kullanma
+  app.get('/ekran', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.sendFile(path.join(PUBLIC_DIR, 'ekran.html'));
+  });
+  // Son ekran karesi (JPEG); ?since=N: daha yenisi gelene kadar kısa süre bekler
+  app.get('/api/box/screen/frame', (req, res) => {
+    const since = parseInt(req.query.since, 10) || 0;
+    const up = require('http').get({ host: '127.0.0.1', port: DEVICE_PORT, path: '/screen/frame?since=' + since, timeout: 10000 }, r => {
+      res.status(r.statusCode);
+      for (const h of ['content-type', 'content-length', 'x-seq', 'x-w', 'x-h']) if (r.headers[h]) res.setHeader(h, r.headers[h]);
+      res.setHeader('Cache-Control', 'no-store');
+      r.pipe(res);
+    });
+    up.on('timeout', () => up.destroy(new Error('zaman aşımı')));
+    up.on('error', e => { if (!res.headersSent) res.status(502).json({ error: 'Kutu uygulamasına ulaşılamadı (' + e.message + ')' }); });
+    req.on('close', () => up.destroy());
+  });
   app.all('/api/device/*', (req, res) => {
     const body = req.method === 'POST' ? Buffer.from(JSON.stringify(req.body || {})) : null;
     const up = require('http').request({

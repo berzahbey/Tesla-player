@@ -1,6 +1,10 @@
 package nl.dedplay.teslaplayer.box;
 
 import android.accessibilityservice.AccessibilityService;
+import android.accessibilityservice.GestureDescription;
+import android.graphics.Path;
+import android.os.Build;
+import android.os.Bundle;
 import android.util.Log;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -13,9 +17,14 @@ import java.util.Set;
 /**
  * Otomatik onay: kutunun ekranı olmadığı için Android'in "İzin ver / Eşle / Yükle" pencerelerini onaylar.
  * Yalnızca Kutu ayarları sayfasından bir işlem başlatıldıktan sonraki kısa süre içinde (Expect) ve yalnızca
- * Android'in ayarlar, Bluetooth ve uygulama kurulum pencerelerinde çalışır; başka hiçbir şeye dokunmaz.
+ * Android'in ayarlar, Bluetooth ve uygulama kurulum pencerelerinde çalışır.
+ *
+ * Kutu ekranı: Tesla Player'daki Ekran sayfasında yapılan dokunma, kaydırma, Geri/Ana ekran ve yazı
+ * buradan kutunun ekranına uygulanır (yalnızca o sayfadan gelen komutlarla; kendiliğinden hiçbir şey yapmaz).
  */
 public class AutoConfirmService extends AccessibilityService {
+    static volatile AutoConfirmService instance;
+
     private static final String TAG = "TeslaPlayerBox";
     private static final Set<String> PACKAGES = new HashSet<>(Arrays.asList(
             "com.android.settings", "com.android.bluetooth", "com.google.android.bluetooth",
@@ -24,8 +33,86 @@ public class AutoConfirmService extends AccessibilityService {
             "com.android.systemui"));
     // Olumlu düğme yazıları (Türkçe / İngilizce); önce Android'in standart "button1"i denenir
     private static final List<String> POSITIVE = Arrays.asList(
-            "Eşle", "Eşleştir", "İzin ver", "Yükle", "Güncelle", "Tamam", "Evet", "Aç",
-            "Pair", "Allow", "Install", "Update", "OK", "Yes", "Turn on");
+            "Eşle", "Eşleştir", "İzin ver", "Yükle", "Güncelle", "Tamam", "Evet", "Aç", "Şimdi başlat", "Başlat",
+            "Pair", "Allow", "Install", "Update", "OK", "Yes", "Turn on", "Start now", "Start");
+
+    @Override
+    protected void onServiceConnected() {
+        super.onServiceConnected();
+        instance = this;
+    }
+
+    @Override
+    public void onDestroy() {
+        if (instance == this) instance = null;
+        super.onDestroy();
+    }
+
+    // ---- Kutu ekranı: uzaktan dokunma ----
+    // x, y: 0..1 arası (ekranın genişliğine/yüksekliğine oranı)
+    String tap(double x, double y, long ms) {
+        int[] s = Screen.realSize(this);
+        Path p = new Path();
+        p.moveTo(px(x, s[0]), px(y, s[1]));
+        return gesture(p, Math.max(1, ms));
+    }
+
+    String swipe(double x1, double y1, double x2, double y2, long ms) {
+        int[] s = Screen.realSize(this);
+        Path p = new Path();
+        p.moveTo(px(x1, s[0]), px(y1, s[1]));
+        p.lineTo(px(x2, s[0]), px(y2, s[1]));
+        return gesture(p, Math.max(50, Math.min(ms, 3000)));
+    }
+
+    private static float px(double v, int size) {
+        return (float) Math.max(0, Math.min(size - 1, v * size));
+    }
+
+    private String gesture(Path p, long ms) {
+        if (Build.VERSION.SDK_INT < 24) return "Bu Android sürümünde dokunma yok";
+        GestureDescription g = new GestureDescription.Builder()
+                .addStroke(new GestureDescription.StrokeDescription(p, 0, ms)).build();
+        return dispatchGesture(g, null, null) ? "ok" : "Dokunma uygulanamadı";
+    }
+
+    String key(String k) {
+        int a;
+        switch (k) {
+            case "back": a = GLOBAL_ACTION_BACK; break;
+            case "home": a = GLOBAL_ACTION_HOME; break;
+            case "recents": a = GLOBAL_ACTION_RECENTS; break;
+            case "notifications": a = GLOBAL_ACTION_NOTIFICATIONS; break;
+            case "quick": a = GLOBAL_ACTION_QUICK_SETTINGS; break;
+            default: return "Bilinmeyen tuş";
+        }
+        return performGlobalAction(a) ? "ok" : "Tuş uygulanamadı";
+    }
+
+    /** Odaktaki yazı alanına yazı ekler; back=true son harfi siler, enter=true "Git/Tamam"a basar. */
+    String text(String add, boolean back, boolean enter) {
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        AccessibilityNodeInfo n = root != null ? root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) : null;
+        if (n == null) return "Önce kutunun ekranında bir yazı alanına dokun";
+        CharSequence cur = n.getText();
+        String now = cur == null ? "" : cur.toString();
+        if (Build.VERSION.SDK_INT >= 26 && n.isShowingHintText()) now = "";
+        if (back) now = now.isEmpty() ? now : now.substring(0, now.offsetByCodePoints(now.length(), -1));
+        if (add != null) now = now + add;
+        if (add != null || back) {
+            Bundle b = new Bundle();
+            b.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, now);
+            if (!n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, b)) return "Bu alana yazılamadı";
+        }
+        if (enter) {
+            if (Build.VERSION.SDK_INT >= 30) {
+                n.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.getId());
+            } else {
+                return "Bu Android sürümünde Enter yok, ekrandaki düğmeye dokun";
+            }
+        }
+        return "ok";
+    }
 
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {

@@ -75,6 +75,8 @@ run "Sistem ayarlarını değiştirme (hotspot)" appops set "$PKG" WRITE_SETTING
 run "Pil optimizasyonu kapalı" dumpsys deviceidle whitelist +"$PKG"
 [ "$SDK" -ge 33 ] && run "Bildirim izni" pm grant "$PKG" android.permission.POST_NOTIFICATIONS
 run "Diğer uygulamaların üzerinde gösterme" appops set "$PKG" SYSTEM_ALERT_WINDOW allow
+# Kutu ekranı (Tesla Player'daki Ekran sayfası): Android "ekranı paylaş" diye sormasın
+run "Ekran paylaşma (Kutu ekranı)" appops set "$PKG" PROJECT_MEDIA allow
 if [ "$SDK" -ge 31 ]; then
   run "Bluetooth izni (bağlanma)" pm grant "$PKG" android.permission.BLUETOOTH_CONNECT
   run "Bluetooth izni (arama)" pm grant "$PKG" android.permission.BLUETOOTH_SCAN
