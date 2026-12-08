@@ -204,7 +204,7 @@ public class MainActivity extends Activity {
         if (!last.isEmpty()) s.append("  (son deneme: ").append(last).append(')');
         s.append('\n');
         s.append("Tesla tarayıcısına yazılacak adres: ")
-                .append(hs != null ? "http://" + hs + ":" + BuildConfig.SERVER_PORT : "(hotspot açılınca görünür)").append('\n');
+                .append(hs != null ? "http://" + hs + ":" + BuildConfig.SERVER_PORT + "/arac" : "(hotspot açılınca görünür)").append('\n');
         s.append("Kutu ayarları (Jellyfin): …:" + BuildConfig.SERVER_PORT + "/box").append('\n');
         s.append("Bu cihazın adresleri:");
         for (String[] ip : Util.ipv4Addresses()) s.append("\n   ").append(ip[0]).append("  ").append(ip[1]);

@@ -27,6 +27,15 @@ Tesla tarayıcısı araç hareket ederken `<video>` görüntüsünü durduruyor.
 görüntüyü çözüp hafif MPEG-1'e (480p) çevirebiliyor; Tesla bunu `<canvas>`'ta (JSMpeg) gösteriyor.
 Normal oynatmada (park halinde) kutu görüntüyü yine kodlamaz, yalnızca kopyalar.
 
+- Tesla'da adres: `http://<kutu-adresi>:8080/arac` (yer imi yap). Sayfa her zaman araba düzeninde ve sürüş
+  modunda açılır; video sağ üstte **PARK** düğmesiyle normal oynatıcıya (tam kalite) geçer.
+- Çıplak adres (`http://<kutu-adresi>:8080`) de iPhone/Mac/Windows/Android/TV dışındaki tarayıcılara (Tesla)
+  araba sayfasını verir.
+- Kutunun ffmpeg'inde HTTPS yok; https kaynaklar (Xtream, Jellyfin, dedplay) ffmpeg'e kutunun kendi Node
+  sunucusu üzerinden verilir, böylece sürüş modu bunlarda da çalışır.
+- Kutu işlemcisi görüntüyü yazılımla çözdüğü için sürüş modunda hızlı ayarlar kullanılır (döngü filtresi
+  yalnızca anahtar karelerde, hızlı küçültme).
+
 ## Derleme (GitHub Actions)
 
 `main` dalına push edince `.github/workflows/android-box.yml` çalışır:
@@ -90,14 +99,13 @@ gösterme, Bluetooth izinleri, Otomatik onay, ana ekran.
 1. Kutuyu Tesla'nın bir USB girişine tak (kutu Tesla'dan yalnızca güç alır; torpidodaki USB‑A
    dashcam SSD'sine kalabilir, orta konsoldaki USB‑C yeterli).
 2. Tesla → Wi‑Fi → kutunun hotspot'u → şifre. "Sürüş sırasında bağlı kal" kutucuğunu işaretle.
-3. Tesla tarayıcısında adresi aç ve **yer imlerine ekle**.
+3. Tesla tarayıcısında `http://<kutu-adresi>:8080/arac` adresini aç ve **yer imlerine ekle**.
 4. Jellyfin için: Player'daki **⚙** düğmesi (ya da `…:8080/box`) → Jellyfin adresi → Kaydet.
 
 ## Bilinen sınırlar (ilk sürüm)
 
-- **ffmpeg yok:** filmler doğrudan oynatılır. MKV içinde H.264/VP9 + AAC/Opus olanlar oynar; sesi
-  **AC3/DTS** olanlarda ses gelmeyebilir, **HEVC/H.265** olanlarda görüntü gelmeyebilir. ffmpeg
-  sonraki adımda eklenecek (APK'ya `libffmpeg.so` olarak konunca sunucu kendiliğinden kullanır).
+- **ffmpeg sınırlı:** görüntü kodlanmaz (sürüş modundaki hafif MPEG-1 hariç); ses AAC'ye çevrilir,
+  HEVC'yi tarayıcı çözemiyorsa park hâlinde görüntü gelmeyebilir (sürüş modunda gelir).
 - **Güncelleme:** kutu yeni sürümü kendisi bulur. Android 12+'da, uygulama kendini bir kez
   güncelledikten sonraki güncellemeler sessizce kurulur; ilk güncelleme (veya sessiz kurulum
   olmazsa) kutu monitöre bağlıyken kurulum ekranından **Güncellemeleri denetle** ile yapılır.

@@ -44,6 +44,28 @@ const NO_VIDEO_ENCODE = BOX && process.env.TP_VIDEO_ENCODE !== '1';
 
 const app = express();
 const PORT = process.env.PORT || 3000;
+
+// Kutunun ffmpeg'inde HTTPS yok (TLS kütüphanesi eklenmedi): https adresleri ffmpeg'e sunucunun kendi
+// aracı (/api/xtream-stream, Node HTTPS'i biliyor) üzerinden verilir. Böylece kutuda sürüş modu, filmler ve
+// dosya bilgisi https kaynaklarda (Xtream, Jellyfin, dedplay) da çalışır. ffmpeg HTTPS biliyorsa dokunulmaz.
+let ffHttpsOk = !BOX;
+if (HAS_FFMPEG) {
+  const t = spawn(FFMPEG_BIN, ['-hide_banner', '-protocols']);
+  let out = '';
+  t.stdout.on('data', d => { out += d; });
+  t.on('exit', () => {
+    const input = out.split(/Output:/)[0];
+    ffHttpsOk = /^\s*https\s*$/m.test(input);
+    if (!ffHttpsOk) console.log('ffmpeg HTTPS bilmiyor: https kaynaklar sunucu üzerinden verilecek');
+  });
+  t.on('error', () => {});
+}
+function ffHttpsFix(args) {
+  if (ffHttpsOk) return args;
+  return args.map((a, i) => (i > 0 && args[i - 1] === '-i' && /^https:\/\//i.test(String(a))
+    ? `http://127.0.0.1:${PORT}/api/xtream-stream?url=${encodeURIComponent(a)}` : a));
+}
+const ffSpawn = (bin, args, opts) => spawn(bin, ffHttpsFix(args), opts);
 const MEDIA_ROOT = process.env.MEDIA_ROOT || '/media';
 let XTREAM_SERVER = '';
 let XTREAM_USERNAME = '';
@@ -194,13 +216,17 @@ const BUILD_ID = require('crypto').createHash('md5')
   .digest('hex').slice(0, 10);
 const INDEX_HTML = fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'), 'utf-8')
   .replace(/(src|href)="(app\.js|style\.css|vendor\/[^"]+)"/g, `$1="$2?v=${BUILD_ID}"`);
-app.get(['/', '/index.html'], (req, res) => {
-  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-  res.type('html').send(INDEX_HTML);
-});
 // Araba adresi: /arac her zaman Tesla sayfası olarak açılır (tarayıcı kimliğine bakılmaz), sürüş modu (canvas) ile başlar.
 // Arabada bu adresi yer imi yapmak yeterli; veriler (favoriler, kaldığın yerler) diğer cihazlarla ortak.
 const CAR_HTML = INDEX_HTML.replace('<script src="app.js', '<script>window.TP_CAR = 1;</script>\n<script src="app.js');
+// Kutu: kendi hotspot'unda Tesla'dan açılır. iPhone/iPad/Mac/Windows/Android/TV olmayan her tarayıcı (Tesla'nın
+// tarayıcısı kendini "X11; Linux" diye tanıtıyor) çıplak adreste de araba sayfasını (sürüş modu) alır.
+const OTHER_DEVICE_UA = /iPhone|iPad|iPod|Macintosh|Mac OS X|Windows|Android|CrOS|TeslaPlayerTV/i;
+app.get(['/', '/index.html'], (req, res) => {
+  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+  const car = BOX && !OTHER_DEVICE_UA.test(String(req.headers['user-agent'] || ''));
+  res.type('html').send(car ? CAR_HTML : INDEX_HTML);
+});
 app.get('/arac', (req, res) => {
   // /arac/ → /arac (sayfadaki dosya yolları kökten çözülsün)
   if (req.originalUrl.split('?')[0].endsWith('/')) return res.redirect(302, '/arac');
@@ -282,7 +308,7 @@ function remuxStream(source, req, res) {
   // İnternet seçenekleri yalnızca adreste: yeni ffmpeg yerel dosyada bunları reddediyor ("Option not found")
   const net = /^https?:\/\//i.test(source) ? ['-user_agent', 'VLC/3.0.18 LibVLC/3.0.18', '-reconnect', '1', '-reconnect_streamed', '1',
     '-reconnect_on_network_error', '1', '-reconnect_delay_max', '5'] : [];
-  const ff = spawn(FFMPEG_BIN, [
+  const ff = ffSpawn(FFMPEG_BIN, [
     '-loglevel', 'error',
     ...net,
     '-i', source,
@@ -1203,7 +1229,7 @@ app.get('/api/books/chapters', (req, res) => {
   if (!HAS_FFMPEG) return res.json({ chapters: [] });
   let file;
   try { file = safeResolve(b.dir + '/' + b.tracks[0]); } catch { return res.json({ chapters: [] }); }
-  const p = spawn(FFPROBE_BIN, ['-v', 'error', '-show_chapters', '-show_entries', 'format=duration', '-of', 'json', file]);
+  const p = ffSpawn(FFPROBE_BIN, ['-v', 'error', '-show_chapters', '-show_entries', 'format=duration', '-of', 'json', file]);
   let o = '';
   p.stdout.on('data', d => { o += d; });
   const timer = setTimeout(() => { try { p.kill('SIGKILL'); } catch {} }, 20000);
@@ -1751,7 +1777,7 @@ const sessions = new Map();
 let readrateOk = false;
 let readrateCatchupOk = false;
 (function testReadrate() {
-  const t = spawn(FFMPEG_BIN, ['-hide_banner', '-h', 'full']);
+  const t = ffSpawn(FFMPEG_BIN, ['-hide_banner', '-h', 'full']);
   let out = '';
   t.stdout.on('data', d => { out += d; });
   t.on('exit', () => {
@@ -1764,7 +1790,7 @@ let readrateCatchupOk = false;
 // Yeni ffmpeg sürümleri uzantısı olmayan parça adreslerini reddediyor (extension_picky)
 let hlsPickyOpt = false;
 (function testHlsOpts() {
-  const t = spawn(FFMPEG_BIN, ['-hide_banner', '-h', 'demuxer=hls']);
+  const t = ffSpawn(FFMPEG_BIN, ['-hide_banner', '-h', 'demuxer=hls']);
   let out = '';
   t.stdout.on('data', d => { out += d; });
   t.on('exit', () => { hlsPickyOpt = out.includes('extension_picky'); });
@@ -1778,7 +1804,7 @@ let vaapiOk = false;
     console.log('Transcode: yazılım (libx264) kullanılacak');
     return;
   }
-  const t = spawn(FFMPEG_BIN, ['-loglevel', 'error', '-init_hw_device', `vaapi=va:${VAAPI_DEVICE}`,
+  const t = ffSpawn(FFMPEG_BIN, ['-loglevel', 'error', '-init_hw_device', `vaapi=va:${VAAPI_DEVICE}`,
     '-filter_hw_device', 'va', '-f', 'lavfi', '-i', 'testsrc=size=640x360:rate=25', '-t', '1',
     '-vf', 'format=nv12,hwupload', '-c:v', 'h264_vaapi', '-f', 'null', '-']);
   t.on('exit', code => {
@@ -1811,7 +1837,7 @@ function probe(input, isRemote, ua) {
     if (isRemote) args.push('-user_agent', ua || uaFor(input), '-rw_timeout', '10000000');
     args.push('-analyzeduration', '3000000', '-probesize', '3000000',
       '-show_entries', 'stream=codec_type,codec_name,height', '-of', 'json', '-i', input);
-    const p = spawn(FFPROBE_BIN, args);
+    const p = ffSpawn(FFPROBE_BIN, args);
     let out = '';
     p.stdout.on('data', d => { out += d; });
     const timer = setTimeout(() => { try { p.kill('SIGKILL'); } catch {} }, 12000);
@@ -1926,7 +1952,7 @@ function redact(line) {
 }
 
 async function runFfmpeg(session, opts) {
-  const ff = spawn(FFMPEG_BIN, buildArgs(opts));
+  const ff = ffSpawn(FFMPEG_BIN, buildArgs(opts));
   const tag = `ffmpeg [${session.id.slice(0, 8)}${opts.hw ? ' vaapi' : ''}]`;
   const started = Date.now();
   session.proc = ff;
@@ -1996,7 +2022,7 @@ app.get('/api/media/info', async (req, res) => {
     '-show_entries', 'format=duration,format_name:stream=index,codec_type,codec_name,height,channels:stream_tags=language,title',
     '-of', 'json', '-i', input);
   return new Promise(resolve => {
-    const p = spawn(FFPROBE_BIN, args);
+    const p = ffSpawn(FFPROBE_BIN, args);
     let o = '';
     p.stdout.on('data', d => { o += d; });
     const timer = setTimeout(() => { try { p.kill('SIGKILL'); } catch {} }, 20000);
@@ -2157,7 +2183,7 @@ app.post('/api/session/stop', (req, res) => {
 let driveOk = false;
 (function testDrive() {
   if (!HAS_FFMPEG) return;
-  const t = spawn(FFMPEG_BIN, ['-hide_banner', '-encoders']);
+  const t = ffSpawn(FFMPEG_BIN, ['-hide_banner', '-encoders']);
   let out = '';
   t.stdout.on('data', d => { out += d; });
   t.on('exit', () => {
@@ -2208,10 +2234,13 @@ app.get('/api/drive', (req, res) => {
   else args.push('-re');
   // Donanımla çöz (4K/HEVC kanallarda işlemciyi rahatlatır); olmazsa ffmpeg yazılıma döner
   if (vaapiOk) args.push('-hwaccel', 'vaapi', '-hwaccel_device', VAAPI_DEVICE);
+  // Kutu: telefon işlemcisi H.264/HEVC'yi yazılımla çözüyor. Döngü filtresini anahtar kareler dışında atlamak
+  // çözmeyi belirgin hızlandırır (480p'ye küçültülünce farkı görünmez); küçültme de en hızlı yöntemle.
+  if (BOX) args.push('-skip_loop_filter', 'nokey');
   if (start > 0) args.push('-ss', String(start));
   args.push('-analyzeduration', '2000000', '-i', input,
     '-map', '0:v:0?', '-map', `0:a:${audio}?`,
-    '-vf', `scale=-2:min(${H}\\,ih),format=yuv420p`, '-r', '25',
+    '-vf', `scale=-2:min(${H}\\,ih)${BOX ? ':flags=fast_bilinear' : ''},format=yuv420p`, '-r', '25',
     '-c:v', 'mpeg1video', '-b:v', vb, '-maxrate', vb, '-bufsize', '1000k', '-bf', '0', '-g', '25',
     '-c:a', 'mp2', '-b:a', '128k', '-ar', '44100', '-ac', '2',
     '-f', 'mpegts', '-muxdelay', '0.001', 'pipe:1');
@@ -2224,7 +2253,7 @@ app.get('/api/drive', (req, res) => {
     args.push('-map', `0:s:${sub}`, '-c:s', 'webvtt', '-flush_packets', '1', '-f', 'webvtt', subPath);
   }
 
-  const ff = spawn(FFMPEG_BIN, args);
+  const ff = ffSpawn(FFMPEG_BIN, args);
   driveProc = ff;
   console.log(`Sürüş modu akışı başladı (${live ? 'canlı' : 'film ' + Math.round(start) + ' sn'}, ${H}p)`);
   res.writeHead(200, { 'Content-Type': 'video/mp2t', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });

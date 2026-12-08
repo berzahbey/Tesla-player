@@ -153,7 +153,7 @@ function render() {
   $('hs-pill').textContent = hs.enabled == null ? 'bilinmiyor' : on ? 'açık' : 'kapalı';
   $('hs-pill').className = 'pill ' + (on ? 'on' : hs.enabled === false ? 'off' : '');
   kv($('hs-kv'), [
-    ['Tesla adresi', hs.address ? esc('http://' + hs.address + ':' + location.port) : '—'],
+    ['Tesla adresi', hs.address ? esc('http://' + hs.address + ':' + location.port + '/arac') : '—'],
     ['Son deneme', esc(hs.lastResult || '—')]
   ]);
   $('hs-auto').textContent = 'Kapanınca otomatik aç: ' + (hs.auto ? 'AÇIK' : 'KAPALI');

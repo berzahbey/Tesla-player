@@ -197,7 +197,7 @@ public class KeeperService extends Service {
         int piFlags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), piFlags);
         String ip = Util.hotspotAddress();
-        String text = "Tesla tarayıcısında: http://" + (ip != null ? ip : "<kutu-ip>") + ":" + BuildConfig.SERVER_PORT;
+        String text = "Tesla tarayıcısında: http://" + (ip != null ? ip : "<kutu-ip>") + ":" + BuildConfig.SERVER_PORT + "/arac";
         Notification.Builder b = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(this, CHANNEL) : new Notification.Builder(this);
         return b.setContentTitle("Tesla Player çalışıyor")
                 .setContentText(text)
