@@ -511,7 +511,8 @@ function rememberAudioRemux(key) {
 function watchAudio(h, onNoAudio) {
   let done = false;
   const fire = why => { if (done) return; done = true; onNoAudio(why); };
-  h.on(Hls.Events.BUFFER_CODECS, (_, d) => { if (d.video && !d.audio) fire('ses izi çözülemedi'); });
+  // Gerçek yayınlarda ses izi "kodeği boş" olarak geliyor (AC-3/E-AC-3), bazen hiç gelmiyor: ikisi de sessiz demek
+  h.on(Hls.Events.BUFFER_CODECS, (_, d) => { if (d.video && (!d.audio || !d.audio.codec)) fire('ses izi çözülemedi'); });
   h.on(Hls.Events.ERROR, (_, d) => {
     const why = String(d.reason || (d.error && d.error.message) || '');
     if (d.details === 'fragParsingError' && /Unsupported/i.test(why) && AUDIO_UNSUPPORTED.test(why)) fire(why);
