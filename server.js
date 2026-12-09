@@ -2485,7 +2485,7 @@ app.get('/api/drive', (req, res) => {
   const id = /^[a-z0-9]{6,32}$/i.test(String(req.query.id || '')) ? String(req.query.id) : null;
 
   // Sağlayıcı tek bağlantıya izin veriyor: önceki sürüş akışını ve canlı oturumları kapat
-  if (driveProc) { try { driveProc.kill('SIGKILL'); } catch {} driveProc = null; }
+  if (driveProc) { driveProc.superseded = true; try { driveProc.kill('SIGKILL'); } catch {} driveProc = null; }
   for (const [sid, s] of sessions) if (s.live) stopSession(sid);
 
   const args = ['-hide_banner', '-loglevel', 'warning', '-fflags', '+genpts+discardcorrupt'];
@@ -2501,9 +2501,11 @@ app.get('/api/drive', (req, res) => {
       '-reconnect_on_network_error', '1', '-reconnect_delay_max', '5');
   }
   // Gerçek zamanlı oku: JSMpeg gelen her şeyi hemen oynatır, hızlı gelirse görüntü koşar
-  if (readrateOk) args.push('-readrate', '1', '-readrate_initial_burst', live ? '2' : '3');
+  if (readrateOk) args.push('-readrate', '1', '-readrate_initial_burst', '3');
   else args.push('-re');
-  // Donanımla çöz (4K/HEVC kanallarda işlemciyi rahatlatır); olmazsa ffmpeg yazılıma döner
+  // Donanımla çöz (4K/HEVC kanallarda işlemciyi rahatlatır). Bazı HD kanallarda (1080i) donanım çözücü
+  // hiç görüntü vermeden kapanabiliyor; o zaman aşağıda aynı kanal donanımsız yeniden açılır.
+  const HW_AT = args.length;
   if (vaapiOk) args.push('-hwaccel', 'vaapi', '-hwaccel_device', VAAPI_DEVICE);
   // Kutu: telefon işlemcisi H.264/HEVC'yi yazılımla çözüyor. Döngü filtresini anahtar kareler dışında atlamak
   // çözmeyi belirgin hızlandırır (480p'ye küçültülünce farkı görünmez); küçültme de en hızlı yöntemle.
@@ -2511,9 +2513,11 @@ app.get('/api/drive', (req, res) => {
   if (start > 0) args.push('-ss', String(start));
   args.push('-analyzeduration', '2000000', '-i', input,
     '-map', '0:v:0?', '-map', `0:a:${audio}?`,
-    '-vf', `scale=-2:min(${H}\\,ih)${BOX ? ':flags=fast_bilinear' : ''},format=yuv420p`, '-r', '25',
+    // HD yayınların çoğu geçmeli (1080i): yalnız geçmeli karelerde ayıkla, yoksa hareketli sahnede tırtıklı görünür
+    '-vf', `${BOX ? '' : 'yadif=mode=0:deint=1,'}scale=-2:min(${H}\\,ih)${BOX ? ':flags=fast_bilinear' : ''},format=yuv420p`, '-r', '25',
     '-c:v', 'mpeg1video', '-b:v', vb, '-maxrate', vb, '-bufsize', '1000k', '-bf', '0', '-g', '25',
-    '-c:a', 'mp2', '-b:a', '128k', '-ar', '44100', '-ac', '2',
+    // Sesteki boşlukları doldur / taşmaları kırp: ses örnek sayısı zamanla birebir kalsın (istemci görüntüyü sese kilitliyor)
+    '-af', 'aresample=async=1000', '-c:a', 'mp2', '-b:a', '128k', '-ar', '44100', '-ac', '2',
     '-f', 'mpegts', '-muxdelay', '0.001', 'pipe:1');
   // Film altyazısı (dosyanın içindeki yazı altyazı): akışla birlikte dosyaya yazılır, istemci okur
   // (zamanlar akışın başından itibaren; istemci başlangıç saniyesini ekler)
@@ -2524,16 +2528,30 @@ app.get('/api/drive', (req, res) => {
     args.push('-map', `0:s:${sub}`, '-c:s', 'webvtt', '-flush_packets', '1', '-f', 'webvtt', subPath);
   }
 
-  const ff = ffSpawn(FFMPEG_BIN, args);
-  driveProc = ff;
-  console.log(`Sürüş modu akışı başladı (${live ? 'canlı' : 'film ' + Math.round(start) + ' sn'}, ${H}p)`);
   res.writeHead(200, { 'Content-Type': 'video/mp2t', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
-  ff.stdout.pipe(res);
-  ff.stderr.on('data', d => { const s = redact(d).trim(); if (s) console.log('sürüş ffmpeg: ' + s.slice(0, 300)); });
   const cleanSub = () => { if (subPath) setTimeout(() => { try { fs.rmSync(subPath, { force: true }); } catch {} }, 60000); };
-  const stop = () => { try { ff.kill('SIGKILL'); } catch {} if (driveProc === ff) driveProc = null; };
-  ff.on('exit', () => { if (driveProc === ff) driveProc = null; try { res.end(); } catch {} cleanSub(); });
-  ff.on('error', () => { try { res.end(); } catch {} });
+  let closed = false, ff = null;
+  const run = (hw) => {
+    const a = hw ? args : args.filter((x, i) => i < HW_AT || i >= HW_AT + (vaapiOk ? 4 : 0));
+    const p = ffSpawn(FFMPEG_BIN, a);
+    ff = p; driveProc = p;
+    console.log(`Sürüş modu akışı başladı (${live ? 'canlı' : 'film ' + Math.round(start) + ' sn'}, ${H}p${hw && vaapiOk ? ', donanım' : ''})`);
+    let bytes = 0;
+    p.stdout.on('data', d => { bytes += d.length; if (!closed && !res.write(d)) { p.stdout.pause(); res.once('drain', () => p.stdout.resume()); } });
+    p.stderr.on('data', d => { const s = redact(d).trim(); if (s) console.log('sürüş ffmpeg: ' + s.slice(0, 300)); });
+    p.on('exit', code => {
+      if (driveProc === p) driveProc = null;
+      if (closed || p.superseded) { try { res.end(); } catch {} return cleanSub(); }
+      // Hiç veri çıkmadan kapandıysa ve donanım kullanıldıysa: donanımsız bir kez daha dene
+      if (bytes < 4096 && hw && vaapiOk) { console.log(`sürüş: donanımla açılamadı (kod ${code}), yazılımla deneniyor`); return run(false); }
+      if (bytes < 4096) console.log(`sürüş: kanal açılamadı (ffmpeg kod ${code})`);
+      try { res.end(); } catch {}
+      cleanSub();
+    });
+    p.on('error', () => { try { res.end(); } catch {} });
+  };
+  run(true);
+  const stop = () => { closed = true; try { ff && ff.kill('SIGKILL'); } catch {} if (driveProc === ff) driveProc = null; };
   req.on('close', stop);
   res.on('close', stop);
 });

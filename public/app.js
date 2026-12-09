@@ -3802,6 +3802,86 @@ function driveStop(keepView) {
   if (s) { s.classList.remove('show'); s.textContent = ''; }
 }
 
+// Zamanlama: JSMpeg'in canlı akış modu her ekran yenilemesinde bir görüntü çözüyor ve sesle hiç eşlemiyor.
+// Araba internetinde veri düzensiz geldiği için görüntü bazen koşuyor, bazen yavaşlıyor ya da donuyordu;
+// ses de fazla birikince atılıp öne/arkaya kayıyordu. Burada JSMpeg'in güncelleme adımı değiştiriliyor:
+//  - Başta ~2 sn veri biriktirilir (tampon), sonra oynatılır; internet kesilip gelince görüntü koşmaz.
+//  - Görüntü, sesin o an duyulan konumuna kilitlenir (dudak senkronu); ses hiç atılmaz.
+//  - Tampon biterse kısa bir "yükleniyor" beklemesi olur, 1,5 sn dolunca kaldığı yerden eşli devam eder.
+//  - Gecikme 12 sn'yi geçerse (uzun kesintiden sonra) canlı yayına yetişmek için fazlası atlanır.
+var driveBufInfo = null;
+function driveSync(p) {
+  const a = p.audio, v = p.video, out = p.audioOut;
+  const st = { aFirst: null, aLast: null, vFirst: null, vLast: null, waiting: true, need: 2, since: JSMpeg.Now(), t0: 0, v0: 0 };
+  const hook = (dec, k) => {
+    if (!dec) return;
+    const w = dec.write;
+    dec.write = function (pts, bufs) {
+      if (typeof pts === 'number' && isFinite(pts)) {
+        // zaman damgası geri giderse ya da çok sıçrarsa (yayın kesintisi) referansı yeniden kur
+        if (st[k + 'First'] == null) st[k + 'First'] = pts;
+        else if (pts < st[k + 'Last'] - 1 || pts > st[k + 'Last'] + 30) st[k + 'First'] += pts - st[k + 'Last'];
+        st[k + 'Last'] = pts;
+      }
+      return w.call(this, pts, bufs);
+    };
+  };
+  hook(a, 'a'); hook(v, 'v');
+  p.updateForStreaming = function () {
+    const now = JSMpeg.Now();
+    if (!a || !out) {
+      // Sessiz yayın: görüntüyü duvar saatine göre 25 kare/sn çöz
+      if (!st.t0) { st.t0 = now; st.v0 = v ? v.decodedTime : 0; }
+      let n = 0;
+      while (v && v.decodedTime - st.v0 <= now - st.t0 && n++ < 6) if (!v.decode()) break;
+      if (v && v.decodedTime - st.v0 < now - st.t0 - 1) { st.t0 = now; st.v0 = v.decodedTime; }
+      return;
+    }
+    const buf = driveSyncBuffered(st, a);   // henüz çözülmemiş ses (sn)
+    driveBufInfo = { buf: buf, waiting: st.waiting };
+    if (st.waiting) {
+      // ilk kare görünsün (siyah ekran yerine)
+      if (v && st.vFirst != null && v.decodedTime === 0) v.decode();
+      const waited = now - st.since;
+      if (buf < st.need && !(waited > 6 && buf > 0.4)) return;
+      st.waiting = false;
+      out.resetEnqueuedTime();
+    }
+    // Çok geride kaldıysak (uzun kesinti sonrası biriken veri) canlıya yetiş: fazla sesi duyurmadan atla
+    if (buf > 12) {
+      out.enabled = false;
+      while (driveSyncBuffered(st, a) > 3) if (!a.decode()) break;
+      out.enabled = true;
+      out.resetEnqueuedTime();
+    }
+    // Sesi ~0,4 sn önden sıraya koy
+    let got = true;
+    while (out.enqueuedTime < 0.4) { got = a.decode(); if (!got) break; }
+    if (!got && out.enqueuedTime < 0.05) {
+      // tampon bitti: görüntüyü koşturmak yerine bekle, yeniden doldur
+      st.waiting = true; st.need = 1.5; st.since = now;
+      return;
+    }
+    if (!v || st.vFirst == null || st.aFirst == null) return;
+    // Duyulan sesin zamanına göre görüntü (geri kaldıysa en fazla 8 kare yetişir)
+    const heard = st.aFirst + a.decodedTime - out.enqueuedTime;
+    const target = heard - st.vFirst;
+    let n = 0;
+    if (target - v.decodedTime > 0.5) {
+      // çok geride: kareleri ekrana çizmeden hızlıca çöz, yetişince yeniden çiz
+      const dst = v.destination;
+      v.destination = null;
+      try { while (target - v.decodedTime > 0.1 && n++ < 40) if (!v.decode()) break; } finally { v.destination = dst; }
+      n = 0;
+    }
+    while (v.decodedTime <= target && n++ < 3) if (!v.decode()) break;
+  };
+}
+function driveSyncBuffered(st, a) {
+  if (!a || st.aFirst == null || st.aLast == null) return 0;
+  return Math.max(0, st.aLast - st.aFirst - a.decodedTime);
+}
+
 // Ortak başlatıcı: o { panel, src, local, live, start, audio, sub, id, onEstablished, onEnd }
 function driveStart(o) {
   if (typeof JSMpeg === 'undefined') { setStatus('Sürüş modu yüklenemedi'); return false; }
@@ -3819,10 +3899,11 @@ function driveStart(o) {
   try {
     drivePlayer = new JSMpeg.Player('/api/drive?' + new URLSearchParams(q).toString(), {
       canvas: parts.canvas, source: DriveSource, audio: true, video: true, autoplay: true,
-      pauseWhenHidden: false, videoBufferSize: 2 * 1024 * 1024, audioBufferSize: 256 * 1024, maxAudioLag: 0.5,
+      pauseWhenHidden: false, videoBufferSize: 12 * 1024 * 1024, audioBufferSize: 512 * 1024, maxAudioLag: 0.5,
       onSourceEstablished: () => { driveResumeAudio(); if (o.onEstablished) o.onEstablished(); },
       onDriveEnd: e => { if (o.onEnd) o.onEnd(e); }
     });
+    driveSync(drivePlayer);
     driveResumeAudio();
     return true;
   } catch (e) {
