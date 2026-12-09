@@ -361,6 +361,34 @@ async function list(p) {
 const thumbUrl = it => '/api/fm/thumb?path=' + encodeURIComponent(it.path) + '&v=' + Math.round(it.mtime || 0) + '&c=2';
 const hasThumb = it => !isRemote(it.path) && ['video', 'image', 'audio', 'folder'].includes(kind(it));
 
+// Kapak/küçük resim belleği: bir kez yüklenen resim sayfa açık kaldıkça bellekten gelir (liste yeniden çizilince
+// gidip gelmesin). Görünür olunca yüklenir; bulunamayanlar da hatırlanır.
+const thumbMem = new Map();   // adres -> blob adresi | 'none' | Promise
+const thumbIO = 'IntersectionObserver' in window ? new IntersectionObserver(es => es.forEach(e => {
+  if (e.isIntersecting) { thumbIO.unobserve(e.target); thumbFetch(e.target); }
+}), { rootMargin: '400px' }) : null;
+function thumbSet(img, url, onok) {
+  img.dataset.src = url;
+  img._onok = onok;
+  const c = thumbMem.get(url);
+  if (c === 'none') { img.remove(); return; }
+  if (typeof c === 'string') { img.src = c; if (onok) onok(); return; }
+  if (thumbIO) thumbIO.observe(img); else thumbFetch(img);
+}
+function thumbFetch(img) {
+  const url = img.dataset.src;
+  let p = thumbMem.get(url);
+  if (!p || typeof p === 'string') {
+    if (typeof p === 'string') { if (p === 'none') img.remove(); else { img.src = p; if (img._onok) img._onok(); } return; }
+    p = fetch(url).then(r => (r.ok ? r.blob() : null)).then(b => {
+      const v = b && b.size ? URL.createObjectURL(b) : 'none';
+      thumbMem.set(url, v); return v;
+    }).catch(() => { thumbMem.delete(url); return 'none'; });
+    thumbMem.set(url, p);
+  }
+  p.then(v => { if (v === 'none') img.remove(); else { img.src = v; if (img._onok) img._onok(); } });
+}
+
 // ---- Sol menü ----
 async function loadRoots() {
   try {
@@ -504,7 +532,7 @@ function render() {
     bindHid(); updateBar(); return;
   }
   const meta = it => mode === 'find' ? esc(it.folder.split('/').slice(1).join(' › ') || it.folder) : it.type === 'folder' ? '' : size(it.size);
-  const thumb = it => hasThumb(it) ? `<img loading="lazy" decoding="async" alt="" src="${thumbUrl(it)}" onerror="this.remove()">` : '';
+  const thumb = it => hasThumb(it) ? `<img decoding="async" alt="" data-t="${esc(thumbUrl(it))}">` : '';
   const ck = `<span class="ck">${svg('check')}</span>`;
   const more = `<button class="more" title="İşlemler">${DOTS}</button>`;
   if (vm === 'grid') {
@@ -520,6 +548,7 @@ function render() {
   if (mode === 'find' && truncated) $('view').insertAdjacentHTML('beforeend', '<div class="note">İlk 3000 dosya gösteriliyor (en yeniler).</div>');
   bindHid();
   $('view').querySelectorAll('.it').forEach(el => bindItem(el, items.find(x => x.path === el.dataset.p)));
+  $('view').querySelectorAll('img[data-t]').forEach(img => thumbSet(img, img.dataset.t));
   updateBar();
 }
 
@@ -599,10 +628,11 @@ function sheet(it) {
   ops.push(['copy', 'Kopyala / Gönder', () => mvOpen('copy', [it])]);
   if (canWrite(it)) ops.push(['trash', 'Sil', () => del([it]), 'warn']);
   const box = $('sheet-box');
-  box.innerHTML = `<div class="hd"><span class="tb">${svg(k, 'ic ' + k)}${hasThumb(it) ? `<img alt="" src="${thumbUrl(it)}" onerror="this.remove()">` : ''}</span>
+  box.innerHTML = `<div class="hd"><span class="tb">${svg(k, 'ic ' + k)}${hasThumb(it) ? `<img alt="" data-t="${esc(thumbUrl(it))}">` : ''}</span>
     <div><div class="nm">${esc(it.name)}</div><div class="mt">${[it.type === 'folder' ? 'Klasör' : size(it.size), date(it.mtime)].filter(Boolean).join(' · ')}</div></div></div>` +
     ops.map(([ic, t, , cls], i) => `<button class="op ${cls || ''}" data-i="${i}">${svg(ic)}${t}</button>`).join('');
   box.querySelectorAll('.op').forEach(b => { b.onclick = () => { closeSheet(); ops[+b.dataset.i][2](); }; });
+  box.querySelectorAll('img[data-t]').forEach(img => thumbSet(img, img.dataset.t));
   $('sheet').classList.add('on');
 }
 function closeSheet() { $('sheet').classList.remove('on'); }

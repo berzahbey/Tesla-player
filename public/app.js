@@ -1610,6 +1610,33 @@ function renderList(items, data) {
   if (!p) list.appendChild(fxRow('＋', 'Kaynak ekle (dedplay, ağ paylaşımı, Google Drive)', () => fxEditSource(null), null, 'fx-tool'));
 }
 
+// Kapak/küçük resim belleği: bir kez yüklenen resim sayfa açık kaldıkça bellekten gelir (liste yeniden çizilince
+// gidip gelmesin). Görünür olunca yüklenir; bulunamayanlar da hatırlanır.
+const thumbMem = new Map();   // adres -> blob adresi | 'none' | Promise
+const thumbIO = 'IntersectionObserver' in window ? new IntersectionObserver(es => es.forEach(e => {
+  if (e.isIntersecting) { thumbIO.unobserve(e.target); thumbFetch(e.target); }
+}), { rootMargin: '400px' }) : null;
+function thumbSet(img, url, onok) {
+  img.dataset.src = url;
+  img._onok = onok;
+  const c = thumbMem.get(url);
+  if (c === 'none') { img.remove(); return; }
+  if (typeof c === 'string') { img.src = c; if (onok) onok(); return; }
+  if (thumbIO) thumbIO.observe(img); else thumbFetch(img);
+}
+function thumbFetch(img) {
+  const url = img.dataset.src;
+  let p = thumbMem.get(url);
+  if (!p || typeof p === 'string') {
+    if (typeof p === 'string') { if (p === 'none') img.remove(); else { img.src = p; if (img._onok) img._onok(); } return; }
+    p = fetch(url).then(r => (r.ok ? r.blob() : null)).then(b => {
+      const v = b && b.size ? URL.createObjectURL(b) : 'none';
+      thumbMem.set(url, v); return v;
+    }).catch(() => { thumbMem.delete(url); return 'none'; });
+    thumbMem.set(url, p);
+  }
+  p.then(v => { if (v === 'none') img.remove(); else { img.src = v; if (img._onok) img._onok(); } });
+}
 function mpSetWide(on) {
   const l = document.querySelector('#mediaplayer .mp-layout');
   if (l) l.classList.toggle('mp-wide', !!on);
@@ -1623,11 +1650,10 @@ function mpCard(item, icon, open, acts, rm) {
   const ph = document.createElement('span'); ph.className = 'mp-ph'; ph.textContent = icon; th.appendChild(ph);
   if (item.type === 'video' || item.poster) {
     const img = document.createElement('img');
-    img.loading = 'lazy'; img.decoding = 'async'; img.alt = '';
-    img.onload = () => th.classList.add('has-img');
+    img.decoding = 'async'; img.alt = '';
     img.onerror = () => img.remove();
-    img.src = '/api/media/poster?path=' + encodeURIComponent(item.path) + '&c=2';
     th.appendChild(img);
+    thumbSet(img, '/api/media/poster?path=' + encodeURIComponent(item.path) + '&c=2', () => th.classList.add('has-img'));
   }
   if (item.type === 'folder') { const f = document.createElement('span'); f.className = 'mp-badge'; f.textContent = '📁'; th.appendChild(f); }
   const r = item.type === 'video' && rm ? rm['/stream?path=' + encodeURIComponent(item.path)] : null;
