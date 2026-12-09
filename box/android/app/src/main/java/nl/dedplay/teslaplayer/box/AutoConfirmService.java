@@ -59,6 +59,19 @@ public class AutoConfirmService extends AccessibilityService {
         return gesture(p, Math.max(1, ms));
     }
 
+    /** Çift dokunma: iki kısa dokunuş tek hareket olarak (aralarında 120 ms) — ağ gecikmesi araya girmez. */
+    String doubleTap(double x, double y) {
+        if (Build.VERSION.SDK_INT < 24) return "Bu Android sürümünde dokunma yok";
+        int[] s = Screen.realSize(this);
+        Path p1 = new Path(), p2 = new Path();
+        p1.moveTo(px(x, s[0]), px(y, s[1]));
+        p2.moveTo(px(x, s[0]), px(y, s[1]));
+        GestureDescription g = new GestureDescription.Builder()
+                .addStroke(new GestureDescription.StrokeDescription(p1, 0, 60))
+                .addStroke(new GestureDescription.StrokeDescription(p2, 180, 60)).build();
+        return dispatchGesture(g, null, null) ? "ok" : "Dokunma uygulanamadı";
+    }
+
     String swipe(double x1, double y1, double x2, double y2, long ms) {
         int[] s = Screen.realSize(this);
         Path p = new Path();

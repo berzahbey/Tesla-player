@@ -77,7 +77,8 @@ kaynaklar yalnızca okunur (kutuya alınır, indirilir).
 
 Player'daki **Ekran** düğmesi (ya da `http://<kutu-adresi>:8080/ekran`) kutunun kendi Android ekranını
 tarayıcıda açar. Dokunarak (Tesla, telefon) ya da fareyle (PC, Mac) kullanılır:
-- dokun = tıkla, basılı tut = uzun bas, sürükle = kaydır, fare tekerleği = kaydır
+- dokun = tıkla, çift dokun = çift tıkla (Android'in dosya seçicisinde klasör/dosya açmak için), basılı tut ya da
+  sağ tık = uzun bas, sürükle = kaydır, fare tekerleği = kaydır
 - üstte **Geri**, **Ana ekran**, **Uygulamalar**, **Bildirimler**; **Klavye** ile yazı (PC/Mac'te ekrana tıklayıp
   doğrudan klavyeyle de yazılır; Esc = Geri)
 - **Kapat** paylaşmayı bitirir; 3 dakika kimse bakmazsa kendiliğinden kapanır

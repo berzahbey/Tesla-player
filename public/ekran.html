@@ -193,14 +193,15 @@ function send(body) {
     stEl.textContent = e.message;
   });
 }
-let down = null;
+let down = null, tapTimer = null, lastTap = null;
 cv.addEventListener('pointerdown', ev => {
   if (!gotFrame) return;
   const p = norm(ev);
   if (!p.inside) return;
   cv.focus();
   try { cv.setPointerCapture(ev.pointerId); } catch (e) {}
-  down = { ...p, t: Date.now(), id: ev.pointerId };
+  // Sağ tık / iki parmakla tıklama (Mac) = uzun basma
+  down = { ...p, t: Date.now(), id: ev.pointerId, right: ev.button === 2 };
   ev.preventDefault();
 });
 cv.addEventListener('pointerup', ev => {
@@ -211,7 +212,17 @@ cv.addEventListener('pointerup', ev => {
   const dt = Date.now() - d.t;
   dot(d.cx, d.cy);
   if (moved < 12) {
-    send({ type: dt > 550 ? 'long' : 'tap', x: d.x, y: d.y });
+    if (dt > 550 || d.right) { clearTimeout(tapTimer); tapTimer = null; send({ type: 'long', x: d.x, y: d.y }); }
+    else if (tapTimer && Math.hypot(d.cx - lastTap.cx, d.cy - lastTap.cy) < 30) {
+      // İkinci tıklama: çift tıklama olarak tek seferde gönder (Android'in dosya seçicisi gibi yerlerde açmak için)
+      clearTimeout(tapTimer); tapTimer = null;
+      send({ type: 'double', x: lastTap.x, y: lastTap.y });
+    } else {
+      // Tek tıklama: çift tıklama mı diye kısa süre bekle
+      clearTimeout(tapTimer);
+      lastTap = d;
+      tapTimer = setTimeout(() => { tapTimer = null; send({ type: 'tap', x: d.x, y: d.y }); }, 260);
+    }
   } else {
     send({ type: 'swipe', x1: d.x, y1: d.y, x2: clamp(p.x), y2: clamp(p.y), ms: Math.max(120, Math.min(dt, 1500)) });
   }
