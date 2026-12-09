@@ -497,6 +497,35 @@ function rememberBoxRemux(key) {
   if (!list.includes(key)) { list.push(key); if (list.length > 500) list.shift(); lsSet(BOX_REMUX_KEYS, list); }
 }
 
+// Ses çözülemeyen kanal (Dolby AC-3 / E-AC-3, MP2): hls.js görüntüyü oynatıp sesi sessizce atıyor.
+// Böyle kanallar sunucuda/kutuda yeniden paketlenir (görüntü kopya, ses AAC) ve bu cihazda hatırlanır.
+const AUDIO_REMUX_KEYS = 'tp-audio-remux';
+const AUDIO_UNSUPPORTED = /EC-?3|AC-?3|E-?AC|Dolby|MP2|MPEG.?audio|mp4a\.6[bB]|audio/i;
+function audioRemuxKnown(key) { return !!key && serverHasFfmpeg && lsGet(AUDIO_REMUX_KEYS, []).includes(key); }
+function rememberAudioRemux(key) {
+  if (!key) return;
+  const list = lsGet(AUDIO_REMUX_KEYS, []);
+  if (!list.includes(key)) { list.push(key); if (list.length > 500) list.shift(); lsSet(AUDIO_REMUX_KEYS, list); }
+}
+// hls.js'e bağla: ses izi yoksa ya da "Unsupported EC-3" gibi ayrıştırma hatası gelirse onNoAudio() bir kez çağrılır
+function watchAudio(h, onNoAudio) {
+  let done = false;
+  const fire = why => { if (done) return; done = true; onNoAudio(why); };
+  h.on(Hls.Events.BUFFER_CODECS, (_, d) => { if (d.video && !d.audio) fire('ses izi çözülemedi'); });
+  h.on(Hls.Events.ERROR, (_, d) => {
+    const why = String(d.reason || (d.error && d.error.message) || '');
+    if (d.details === 'fragParsingError' && /Unsupported/i.test(why) && AUDIO_UNSUPPORTED.test(why)) fire(why);
+  });
+}
+function playAudioRemux(item, key, why) {
+  if (!serverHasFfmpeg) { dbg(`${why}: sesi çevirecek ffmpeg yok`); setStatus('Bu kanalın sesi bu cihazda çalınamıyor (Dolby ses).'); return false; }
+  dbg(`${why} -> sunucuda yeniden paketleme (görüntü kopya, ses AAC)`);
+  rememberAudioRemux(key);
+  stopPlayback();
+  playViaSession(item.url, { live: true, mode: 'copy', key, label: item.name });
+  return true;
+}
+
 function playHevcDirect(item, key, attempt = 0) {
   const token = playToken;
   dbg(`oynatıcı: hls.js (4K/HEVC doğrudan)${attempt ? ' tekrar ' + attempt : ''}`);
@@ -520,6 +549,7 @@ function playHevcDirect(item, key, attempt = 0) {
   hls = new Hls({ startFragPrefetch: true, maxBufferLength: 40, backBufferLength: 30 });
   dbgHls(hls, 'kanal-4k');
   hls.on(Hls.Events.BUFFER_CODECS, (_, data) => { if (!data.video) fallback('görüntü izi yok', true); });
+  watchAudio(hls, why => { if (fellBack || token !== playToken) return; fellBack = true; playAudioRemux(item, key, '4K: ' + why); });
   let mediaRecovered = false;
   hls.on(Hls.Events.ERROR, (_, data) => {
     // Ölümcül medya hatasında bir kez hls.js'in kendi kurtarmasını dene (Safari ilk açılışta MediaSource'u kapatabiliyor)
@@ -605,6 +635,12 @@ function playXtreamLive(item) {
     playViaSession(item.url, { live: true, mode: 'copy', key, label: item.name });
     return;
   }
+  // Sesi bu cihazda çalınamayan (Dolby) kanal: doğrudan yeniden paketlemeyle (sesli) aç
+  if (audioRemuxKnown(key)) {
+    dbg('kanal yeniden paketleniyor (sesi bu cihazda çalınamıyor, hatırlanan)');
+    playViaSession(item.url, { live: true, mode: 'copy', key, label: item.name });
+    return;
+  }
   // 4K/UHD (HEVC): cihaz çözebiliyorsa doğrudan, tam kalitede (bu cihazda daha önce olmadıysa)
   // (Box'ta dönüştürme olmadığından daha önceki "olmadı" kayıtlarına bakılmaz: hep doğrudan denenir)
   if (looksLike4K(item.name) && hevcDirectOk() && (!serverCanTranscode || !lsGet('tp-hevc-fail', []).includes(key))) {
@@ -663,6 +699,7 @@ function playXtreamLive(item) {
       playViaSession(item.url, { live: true, mode: 'transcode', key, label: item.name });
     };
     hls.on(Hls.Events.BUFFER_CODECS, (_, data) => { if (!data.video) toServer(); });
+    watchAudio(hls, why => { if (sentToServer || token !== playToken) return; sentToServer = true; playAudioRemux(item, key, why); });
     // Cihaz bu kanalın görüntüsünü çözemiyor (ör. tablette 1080p) -> sunucuda 720p'ye çevir
     onDecodeError = () => {
       if (token !== playToken || sentToServer) return;
