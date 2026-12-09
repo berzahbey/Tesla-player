@@ -254,11 +254,13 @@ function startBoxClient({ url, key, localPort, name = 'kutu', log = console.log 
       const want = crypto.createHash('sha1').update(wsKey + WS_GUID).digest('base64');
       if (res.headers['sec-websocket-accept'] !== want) { socket.destroy(); return retry('geçersiz yanıt'); }
       socket.setKeepAlive(true, 15000);
+      socket.setTimeout(0);           // bağlantı isteğinin 20 sn zaman aşımı kalıcı bağlantıda geçerli olmasın
+      req.removeAllListeners('timeout');
       const m = new Mux(new WsConn(socket, true, head));
       current = m;
       st.state = 'connected'; st.error = ''; st.since = Date.now(); delay = 2000;
       log('kutu tüneli: bağlandı → ' + target.host);
-      m.onframe = (type, id, p) => onFrame(m, type, id, p);
+      m.onframe = (type, id, p) => { try { onFrame(m, type, id, p); } catch (e) { log('kutu tüneli: istek hatası ' + e.message); try { m.send(T.ABORT, id); } catch {} } };
       const ping = setInterval(() => {
         if (m.ws.closed) return clearInterval(ping);
         if (Date.now() - m.ws.lastSeen > 70000) { log('kutu tüneli: yanıt yok, yeniden bağlanılıyor'); return m.ws.close(); }
@@ -289,7 +291,9 @@ function startBoxClient({ url, key, localPort, name = 'kutu', log = console.log 
     if (type === T.OPEN) {
       let o; try { o = JSON.parse(p.toString()); } catch { return m.send(T.ABORT, id); }
       let upRes = null, ended = false;
-      const lr = http.request({ hostname: '127.0.0.1', port: localPort, method: o.m, path: o.u, headers: o.h });
+      let lr;
+      try { lr = http.request({ hostname: '127.0.0.1', port: localPort, method: o.m, path: o.u, headers: o.h }); }
+      catch { return m.send(T.ABORT, id); }   // geçersiz başlık vb.: bu isteği iptal et, bağlantıyı düşürme
       const s = {
         abort: () => { ended = true; m.streams.delete(id); try { lr.destroy(); } catch {} try { upRes && upRes.destroy(); } catch {} },
         write: d => { if (!lr.write(d) && !s.full) { s.full = true; m.send(T.PAUSE, id); lr.once('drain', () => { s.full = false; m.send(T.RESUME, id); }); } },
