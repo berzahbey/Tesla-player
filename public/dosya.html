@@ -358,7 +358,7 @@ async function list(p) {
   if (!r.ok) throw new Error(j.error || 'Hata');
   return j;
 }
-const thumbUrl = it => '/api/fm/thumb?path=' + encodeURIComponent(it.path) + '&v=' + Math.round(it.mtime || 0);
+const thumbUrl = it => '/api/fm/thumb?path=' + encodeURIComponent(it.path) + '&v=' + Math.round(it.mtime || 0) + '&c=2';
 const hasThumb = it => !isRemote(it.path) && ['video', 'image', 'audio', 'folder'].includes(kind(it));
 
 // ---- Sol menü ----

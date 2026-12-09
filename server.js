@@ -2533,9 +2533,9 @@ app.get('/api/media/poster', async (req, res) => {
       img = await videoPoster(full, q);
     }
     if (!img) return res.status(404).end();
-    // Filmden kare geçicidir (internet gelince afiş aranır): tarayıcı kısa saklasın
-    res.set('Cache-Control', 'private, max-age=' + (/^f-/.test(path.basename(img)) ? 600 : 86400));
-    res.sendFile(img);
+    // Tarayıcı her seferinde sorsun (değişmediyse kısa "304" döner): afiş sonradan bulunursa/değişirse hemen görünür
+    res.set('Cache-Control', 'private, no-cache');
+    res.sendFile(img, { lastModified: true, etag: true });
   } catch {
     if (!res.headersSent) res.status(404).end();
   }
@@ -2571,8 +2571,8 @@ app.get('/api/fm/thumb', async (req, res) => {
       if (c && c.data) { res.set('Cache-Control', 'private, max-age=86400'); return res.type(c.mime || 'image/jpeg').send(c.data); }
     }
     if (!img) return res.status(404).end();
-    res.set('Cache-Control', 'private, max-age=' + (/^f-/.test(path.basename(img)) ? 600 : 86400));
-    res.sendFile(img);
+    res.set('Cache-Control', 'private, no-cache');
+    res.sendFile(img, { lastModified: true, etag: true });
   } catch {
     if (!res.headersSent) res.status(404).end();
   }

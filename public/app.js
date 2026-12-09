@@ -1626,7 +1626,7 @@ function mpCard(item, icon, open, acts, rm) {
     img.loading = 'lazy'; img.decoding = 'async'; img.alt = '';
     img.onload = () => th.classList.add('has-img');
     img.onerror = () => img.remove();
-    img.src = '/api/media/poster?path=' + encodeURIComponent(item.path);
+    img.src = '/api/media/poster?path=' + encodeURIComponent(item.path) + '&c=2';
     th.appendChild(img);
   }
   if (item.type === 'folder') { const f = document.createElement('span'); f.className = 'mp-badge'; f.textContent = '📁'; th.appendChild(f); }
