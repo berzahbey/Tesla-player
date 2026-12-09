@@ -1406,6 +1406,14 @@ require('./radio')(app, { getState: () => state, saveState: () => saveState(stat
 
 // ---- Dosyalar: uzak kaynaklar (dedplay, SMB, Google Drive), kopyalama, yükleme ----
 const srcCtx = { DATA_DIR, safeResolve, mime, isBox: BOX, mediaRoots: boxMediaRoots };
+// Kutu: yeni/değişen dosyaları Android'in dosya dizinine (MediaStore) kaydet, diğer uygulamaların dosya seçicisi görsün
+if (BOX) srcCtx.mediaScan = paths => {
+  const body = Buffer.from(JSON.stringify({ paths }));
+  const r = require('http').request({ host: '127.0.0.1', port: parseInt(process.env.BOX_DEVICE_PORT || '8081', 10), path: '/media/scan',
+    method: 'POST', timeout: 5000, headers: { 'Content-Type': 'application/json', 'Content-Length': body.length } }, up => up.resume());
+  r.on('error', () => {}); r.on('timeout', () => r.destroy());
+  r.end(body);
+};
 let musicRescanTimer = null, bookRescanTimer = null;
 // Kopyalama/yükleme/silmeden sonra: müzik klasörlerinden birini etkilediyse kütüphaneyi yenile
 srcCtx.onCopied = dest => {

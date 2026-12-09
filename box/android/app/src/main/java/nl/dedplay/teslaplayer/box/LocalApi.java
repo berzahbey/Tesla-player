@@ -162,6 +162,17 @@ final class LocalApi {
         switch (p) {
             case "/screen/start": return ok(Screen.start(c)).put("screen", Screen.status());
             case "/screen/stop": Screen.stop(c); return ok("Ekran kapatıldı");
+            case "/media/scan": {
+                // Dosyalar sayfasından gelen yeni/değişen dosyaları Android'in dizinine (MediaStore) kaydet:
+                // yoksa diğer uygulamaların dosya seçicisinde (İndirilenler) görünmez ya da seçilemez
+                org.json.JSONArray a = req.optJSONArray("paths");
+                if (a != null && a.length() > 0) {
+                    String[] ps = new String[a.length()];
+                    for (int i = 0; i < ps.length; i++) ps[i] = a.getString(i);
+                    android.media.MediaScannerConnection.scanFile(c, ps, null, null);
+                }
+                return ok("Tarandı");
+            }
             case "/wifi/settings": {
                 // Otel / ev Wi-Fi'si: Android 10+ uygulamaların ağa kendi başına bağlanmasına izin vermiyor;
                 // Wi-Fi ayarları kutuda açılır, Ekran sayfasından dokunarak bağlanılır (hotspot açık kalır)

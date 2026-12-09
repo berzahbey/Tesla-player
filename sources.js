@@ -670,6 +670,7 @@ module.exports = function setupSources(app, ctx) {
     }).catch(async e => { try { await fs.promises.unlink(part); } catch {} throw e; });
     job.abort = null;
     await fs.promises.rename(part, destFile);
+    if (ctx.mediaScan) ctx.mediaScan([destFile]);
     job.filesDone++;
   }
   // Kaynak klasörü (alt klasörleriyle) gezip kopyalanacak dosyaları çıkar
@@ -915,11 +916,12 @@ module.exports = function setupSources(app, ctx) {
     }).array('files', 200);
     up(req, res, async err => {
       if (err) return res.status(500).json({ error: err.message });
-      const done = [];
+      const done = [], scanned = [];
       for (const f of req.files || []) {
         const final = path.join(dir, f.filename.replace(/^\./, '').replace(/\.upload$/, ''));
-        try { await fs.promises.rename(f.path, final); done.push(path.basename(final)); } catch {}
+        try { await fs.promises.rename(f.path, final); done.push(path.basename(final)); scanned.push(final); } catch {}
       }
+      if (ctx.mediaScan && scanned.length) ctx.mediaScan(scanned);
       if (ctx.onCopied) ctx.onCopied(String(req.query.path || ''));
       res.json({ ok: true, files: done });
     });
@@ -990,6 +992,7 @@ module.exports = function setupSources(app, ctx) {
       if (to === from) return res.json({ ok: true });
       if (fs.existsSync(to) && to.toLowerCase() !== from.toLowerCase()) throw new Error('Bu adda bir dosya/klasör zaten var');
       await fs.promises.rename(from, to);
+      if (ctx.mediaScan) ctx.mediaScan([from, to]);
       if (ctx.onCopied) ctx.onCopied(parts.slice(0, -1).join('/'));
       res.json({ ok: true });
     } catch (e) { res.status(400).json({ error: e.code === 'EROFS' || e.code === 'EACCES' || e.code === 'EPERM' ? 'Bu dosyanın adı değiştirilemiyor (izin yok)' : e.message }); }
