@@ -3882,6 +3882,33 @@ function driveSyncBuffered(st, a) {
   return Math.max(0, st.aLast - st.aFirst - a.decodedTime);
 }
 
+// ---- Tek ses: aynı anda yalnız bir şey çalsın ----
+// <audio>/<video> öğeleri birbirini zaten durduruyordu (radyo, müzik, kitap, TV, film), ama sürüş modu (canvas)
+// sesi Web Audio ile çaldığı için bu kuralın dışında kalıyordu: radyo açıkken canlı TV açılınca ikisi birden geliyordu.
+function driveSilenceOthers() {
+  document.querySelectorAll('video, audio').forEach(m => { if (m.id !== 'bg-audio' && !m.paused) m.pause(); });
+  try { if (rd.want || !rdAudio.paused) rdStop(); } catch {}
+  try { bk.recent = false; } catch {}
+}
+// Sürüş modunda kanal/film oynarken başka bir şey (radyo, müzik, kitap, video) çalmaya başlarsa sürüş akışı dursun
+function driveYield() {
+  if (!drivePlayer) return;
+  if (movie.active && movie.mode === 'drive') { driveVideo.pause(); return; }   // film: kaldığı yer saklanır
+  playToken++;                                                                    // canlı: yeniden bağlanma denemesi olmasın
+  driveStop();
+  setStatus('');
+}
+document.addEventListener('play', e => {
+  const el = e.target;
+  if (el instanceof HTMLMediaElement && el.id !== 'bg-audio') driveYield();
+}, true);
+// Jellyfin (ayrı site, iframe) içine dokunulunca orada bir şey izleneceği varsayılır: diğer her şey sussun
+window.addEventListener('blur', () => {
+  setTimeout(() => {
+    if (document.activeElement && document.activeElement.id === 'jellyfin-frame') { driveYield(); driveSilenceOthers(); }
+  }, 0);
+});
+
 // Ortak başlatıcı: o { panel, src, local, live, start, audio, sub, id, onEstablished, onEnd }
 function driveStart(o) {
   if (typeof JSMpeg === 'undefined') { setStatus('Sürüş modu yüklenemedi'); return false; }
@@ -3904,6 +3931,7 @@ function driveStart(o) {
       onDriveEnd: e => { if (o.onEnd) o.onEnd(e); }
     });
     driveSync(drivePlayer);
+    driveSilenceOthers();
     driveResumeAudio();
     return true;
   } catch (e) {
