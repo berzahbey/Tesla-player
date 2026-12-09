@@ -2209,6 +2209,8 @@ function buildArgs({ input, ua, isRemote, live, transcode, hw, dir, lowres, star
   const quickProbe = ['-analyzeduration', '2000000'];
   // Film HLS'i kendi aracımız üzerinden: parça adreslerinin uzantısı yok
   if (hlsInput && !live) { args.push('-allowed_extensions', 'ALL'); if (hlsPickyOpt) args.push('-extension_picky', '0'); }
+  // Kutuda film: ilk 30 sn hemen, sonra izleme hızının 2 katı (filmi boşuna son hızla paketleyip işlemciyi doldurmasın)
+  if (BOX && !live && readrateOk) args.push('-readrate', '2', '-readrate_initial_burst', '30');
   args.push(...quickProbe, '-i', input);
   args.push('-map', '0:v:0?', '-map', `0:a:${aIdx}?`);
 
@@ -2705,6 +2707,9 @@ app.get('/api/session/start', async (req, res) => {
 
   // Aynı anda tek canlı oturum: yeni kanal açılınca eskisini kapat (sağlayıcı bağlantı limiti)
   if (live) for (const [id, s] of sessions) if (s.live) stopSession(id);
+  // Kutu: tek kullanıcılı, zayıf işlemci. Film sarılınca/yeniden açılınca eski film oturumu kapatılsın
+  // (yoksa her biri filmi sonuna kadar paketlemeye devam ediyor, birkaç tanesi işlemciyi dolduruyordu)
+  if (!live && BOX) for (const [id, s] of sessions) if (!s.live) stopSession(id);
 
   // Canlı HLS'yi ffmpeg'e kendi aracı bağlantımız üzerinden ver: sağlayıcı ffmpeg'in doğrudan
   // liste yenilemesini "HTTP 509" ile reddediyor, tarayıcıların kullandığı bu yol ise sorunsuz
