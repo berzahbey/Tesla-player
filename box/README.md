@@ -197,3 +197,16 @@ Ekransız bir kutunun Drive'a girişi süresi dolmayan bir **hizmet hesabıyla**
 
 Paylaştığın her klasör Drive kaynağının altında görünür. İstersen kaynak ayarına klasör bağlantılarını
 yazıp yalnızca onları gösterebilirsin. Google Dokümanlar/E-Tablolar gibi dosyalar (indirilemediği için) görünmez.
+
+## Uzaktan erişim (`box.dedplay.nl`)
+
+Kutu internete bağlıyken (SIM, telefon hotspot'u, otel Wi‑Fi) dedplay'deki Tesla Player'a kendisi bağlanır
+(`wss://tesla.dedplay.nl/api/box-tunnel`, `tunnel.js`). `box.dedplay.nl`'ye gelen istekler bu bağlantı üzerinden kutuya
+iletilir; kutuya dışarıdan port açmak ya da kutuda cloudflared çalıştırmak gerekmez.
+
+1. dedplay'deki Tesla Player konteynerine `BOX_TUNNEL_KEY=<en az 8 karakter>` ortam değişkenini ekle.
+2. Cloudflare Tunnel'da yeni genel ad: `box.dedplay.nl` → tesla.dedplay.nl ile **aynı** servis.
+3. Box sayfası → **Uzaktan erişim**: adres `https://tesla.dedplay.nl`, aynı şifre → Kaydet ve bağlan.
+
+`box.dedplay.nl`'yi açan herkes önce bu şifreyi girer (çerez 1 yıl hatırlanır). Bu yoldan izlenen her şey kutunun
+internetini harcar. Cloudflare'in ücretsiz planında tek seferde 100 MB'tan büyük yükleme geçmez.

@@ -15,6 +15,9 @@ services:
       - XTREAM_SERVER=http://SUNUCU_ADRESI:PORT
       - XTREAM_USERNAME=kullanici_adiniz
       - XTREAM_PASSWORD=sifreniz
+      # Uzaktan erişim: Tesla Player Box bu şifreyle dedplay'e bağlanır, box.dedplay.nl kutuyu açar
+      # (Cloudflare Tunnel'da box.dedplay.nl'yi de bu konteynere yönlendirin). En az 8 karakter.
+      # - BOX_TUNNEL_KEY=uzun-bir-sifre
     # Intel GPU: 4K/HEVC kanalları donanımla dönüştürmek için (yoksa bu iki satırı silin)
     devices:
       - /dev/dri:/dev/dri

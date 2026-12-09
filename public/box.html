@@ -15,7 +15,7 @@
   h2 .pill { font-size: 15px; font-weight: 600; padding: 4px 10px; border-radius: 20px; background: #333; color: #ccc; }
   .pill.on { background: #1d5c2b; color: #bff5c9; } .pill.off { background: #5c1d1d; color: #ffc2c2; }
   label.l { display: block; color: #bbb; margin: 12px 0 6px; font-size: 17px; }
-  input[type=text] { width: 100%; box-sizing: border-box; font-size: 20px; padding: 14px; border-radius: 10px; border: 1px solid #333; background: #0b0b0b; color: #fff; }
+  input[type=text], input[type=password] { width: 100%; box-sizing: border-box; font-size: 20px; padding: 14px; border-radius: 10px; border: 1px solid #333; background: #0b0b0b; color: #fff; }
   .hint { color: #8a8a8a; font-size: 15px; margin-top: 8px; line-height: 1.45; }
   .row { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; align-items: center; }
   button, a.btn { font-size: 19px; padding: 15px 22px; border-radius: 12px; border: 0; background: #2d6cdf; color: #fff;
@@ -168,6 +168,9 @@
     <button class="tile" data-sec="sec-jf">
       <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M10 8.5v7l6-3.5z"/></svg>
       Jellyfin<span class="s" id="t-jf">…</span></button>
+    <button class="tile" data-sec="sec-remote"><span class="badge" id="t-rm-b"></span>
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/></svg>
+      Uzaktan erişim<span class="s" id="t-rm">…</span></button>
     <button class="tile" data-sec="sec-perms"><span class="badge" id="t-pm-b"></span>
       <svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg>
       İzinler<span class="s" id="t-pm">…</span></button>
@@ -232,6 +235,24 @@
     <label class="l"><input type="checkbox" id="JELLYFIN_PROXY_OFF" style="width:24px;height:24px;vertical-align:middle"> Kutu üzerinden aktarma (doğrudan Jellyfin adresini aç)</label>
     <div class="row"><button id="save">Kaydet</button></div>
     <div class="msg" id="jf-msg"></div>
+  </section>
+
+  <section id="sec-remote">
+    <h2>Uzaktan erişim <span class="pill" id="rm-pill">…</span></h2>
+    <div class="kv" id="rm-kv"></div>
+    <label class="l" for="TUNNEL_URL">dedplay'deki Tesla Player adresi</label>
+    <input type="text" id="TUNNEL_URL" placeholder="https://tesla.dedplay.nl" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <label class="l" for="TUNNEL_KEY">Şifre (dedplay'deki BOX_TUNNEL_KEY ile aynı)</label>
+    <input type="password" id="TUNNEL_KEY" placeholder="" autocomplete="new-password">
+    <label class="l" for="TUNNEL_PUBLIC">Kutunun adresi (bilgi için)</label>
+    <input type="text" id="TUNNEL_PUBLIC" placeholder="https://box.dedplay.nl" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <div class="row">
+      <button id="rm-save">Kaydet ve bağlan</button>
+      <button id="rm-off" class="sec">Uzaktan erişimi kapat</button>
+    </div>
+    <div class="hint">Kutu internete bağlıyken (SIM, telefon, otel Wi-Fi) dedplay'e kendisi bağlanır; kutunun adresini açan herkes
+      önce bu şifreyi girer. Bu yoldan izlenen her şey kutunun internetini harcar.</div>
+    <div class="msg" id="rm-msg"></div>
   </section>
 
   <section id="sec-perms">
@@ -445,6 +466,48 @@ $('save').addEventListener('click', async () => {
   msg('jf-msg', 'Kaydedildi. Sunucu yeniden başlıyor…');
   waitServer('jf-msg', 'Hazır.', 60000);
 });
+
+// ---- Uzaktan erişim (box.dedplay.nl) ----
+let rmKeySet = false;
+async function loadRemote() {
+  const [c, t] = await Promise.all([fetch('/api/box/config', { cache: 'no-store' }).then(r => r.json()), fetch('/api/box/tunnel', { cache: 'no-store' }).then(r => r.json())]);
+  if (document.activeElement && document.activeElement.closest && !document.activeElement.closest('#sec-remote')) {
+    $('TUNNEL_URL').value = c.config.TUNNEL_URL || '';
+    $('TUNNEL_PUBLIC').value = c.config.TUNNEL_PUBLIC || '';
+  }
+  rmKeySet = !!c.config.TUNNEL_KEY_SET;
+  $('TUNNEL_KEY').placeholder = rmKeySet ? '•••••••• (değiştirmek için yaz)' : 'en az 8 karakter';
+  const st = !t.enabled ? ['kapalı', ''] : t.state === 'connected' ? ['bağlı', 'ok'] : t.state === 'error' ? ['bağlanamıyor', 'bad'] : ['bağlanıyor…', ''];
+  $('rm-pill').textContent = st[0];
+  tileSet('t-rm', !t.enabled ? 'kapalı' : t.state === 'connected' ? (t.public ? t.public.replace(/^https?:\/\//, '') : 'bağlı') : st[0], st[1]);
+  const rows = [['Durum', esc(st[0])]];
+  if (t.enabled) rows.push(['Sunucu', esc(c.config.TUNNEL_URL)]);
+  if (t.state === 'connected' && t.since) rows.push(['Bağlandığı an', new Date(t.since).toLocaleTimeString('tr-TR')]);
+  if (t.state === 'connected' && t.public) rows.push(['Adres', `<a href="${esc(t.public)}" target="_blank">${esc(t.public)}</a>`]);
+  if (t.error && t.state !== 'connected') rows.push(['Sorun', esc(t.error)]);
+  kv($('rm-kv'), rows);
+}
+$('rm-save').addEventListener('click', async () => {
+  const url = $('TUNNEL_URL').value.trim(), key = $('TUNNEL_KEY').value;
+  if (!/^https?:\/\/[^/]+/.test(url)) return msg('rm-msg', 'Adres https:// ile başlamalı (ör. https://tesla.dedplay.nl)', true);
+  if (!key && !rmKeySet) return msg('rm-msg', 'Şifreyi gir', true);
+  if (key && key.length < 8) return msg('rm-msg', 'Şifre en az 8 karakter olmalı', true);
+  msg('rm-msg', 'Kaydediliyor…');
+  const j = await post('/api/box/config', { TUNNEL_URL: url.replace(/\/+$/, ''), TUNNEL_KEY: key, TUNNEL_PUBLIC: $('TUNNEL_PUBLIC').value.trim().replace(/\/+$/, '') });
+  if (j.error) return msg('rm-msg', j.error, true);
+  $('TUNNEL_KEY').value = '';
+  msg('rm-msg', 'Kaydedildi. Sunucu yeniden başlıyor, sonra bağlanır…');
+  waitServer('rm-msg', 'Hazır.', 60000);
+});
+$('rm-off').addEventListener('click', async () => {
+  if (!confirm('Uzaktan erişim kapatılsın mı?')) return;
+  const j = await post('/api/box/config', { TUNNEL_OFF: true });
+  if (j.error) return msg('rm-msg', j.error, true);
+  msg('rm-msg', 'Kapatıldı. Sunucu yeniden başlıyor…');
+  waitServer('rm-msg', 'Hazır.', 60000);
+});
+loadRemote().catch(() => {});
+setInterval(() => { if (!document.hidden) loadRemote().catch(() => {}); }, 5000);
 
 // ---- Sol sütun: saat, sistem, depolama, ağ, bağlantı ----
 const fmtB = n => n == null ? '—' : n >= 1e12 ? (n / 1e12).toFixed(2) + ' TB' : n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : (n / 1e6).toFixed(0) + ' MB';

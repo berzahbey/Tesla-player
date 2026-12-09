@@ -26,7 +26,7 @@ if (BOX) {
   }
 }
 const BOX_CONFIG_FILE = process.env.BOX_CONFIG || '';
-const BOX_CONFIG_KEYS = ['JELLYFIN_URL', 'JELLYFIN_INTERNAL_URL', 'JELLYFIN_PROXY'];
+const BOX_CONFIG_KEYS = ['JELLYFIN_URL', 'JELLYFIN_INTERNAL_URL', 'JELLYFIN_PROXY', 'TUNNEL_URL', 'TUNNEL_KEY', 'TUNNEL_PUBLIC'];
 function readBoxConfig() {
   try { return JSON.parse(fs.readFileSync(BOX_CONFIG_FILE, 'utf-8')) || {}; } catch { return {}; }
 }
@@ -43,6 +43,25 @@ const HAS_FFMPEG = !BOX || (!!process.env.FFMPEG_BIN && fs.existsSync(process.en
 const NO_VIDEO_ENCODE = BOX && process.env.TP_VIDEO_ENCODE !== '1';
 
 const app = express();
+
+// ---- Uzaktan erişim: box.dedplay.nl → bu sunucu → kutunun açtığı kalıcı bağlantı → kutu (tunnel.js) ----
+// dedplay'de BOX_TUNNEL_KEY ayarlıysa açılır. Kutu aynı şifreyle bağlanır; box.dedplay.nl'yi açan da bu şifreyle girer.
+const tunnel = require('./tunnel');
+const BOX_TUNNEL_KEY = BOX ? '' : String(process.env.BOX_TUNNEL_KEY || '').trim();
+const BOX_TUNNEL_HOST = String(process.env.BOX_TUNNEL_HOST || 'box.').toLowerCase();
+if (BOX_TUNNEL_KEY && BOX_TUNNEL_KEY.length < 8) console.log('Kutu tüneli kapalı: BOX_TUNNEL_KEY en az 8 karakter olmalı');
+const boxHub = BOX_TUNNEL_KEY.length >= 8 ? tunnel.createHub({ key: BOX_TUNNEL_KEY }) : null;
+function isBoxHost(req) {
+  const h = String(req.headers.host || '').toLowerCase().split(':')[0];
+  return BOX_TUNNEL_HOST.endsWith('.') ? h.startsWith(BOX_TUNNEL_HOST) : h === BOX_TUNNEL_HOST;
+}
+if (boxHub) {
+  console.log(`Kutu tüneli açık: ${BOX_TUNNEL_HOST.endsWith('.') ? BOX_TUNNEL_HOST + '*' : BOX_TUNNEL_HOST} adresi kutuya yönlendirilir`);
+  // box.* adresine gelen her şey (gövdesi çözülmeden) kutuya gider
+  app.use((req, res, next) => (isBoxHost(req) ? boxHub.handle(req, res) : next()));
+  app.get('/api/box-tunnel/status', (req, res) => res.json(boxHub.status()));
+}
+let boxTunnel = null;   // kutu tarafı: dedplay'e açılan bağlantı
 const PORT = process.env.PORT || 3000;
 
 // Kutunun ffmpeg'inde HTTPS yok (TLS kütüphanesi eklenmedi): https adresleri ffmpeg'e sunucunun kendi
@@ -357,10 +376,16 @@ if (BOX) {
     res.setHeader('Cache-Control', 'no-store');
     res.send(lines.slice(-n).join('\n') + '\n');
   });
+  app.get('/api/box/tunnel', (req, res) => {
+    const c = readBoxConfig();
+    res.json({ enabled: !!(c.TUNNEL_URL && c.TUNNEL_KEY), public: c.TUNNEL_PUBLIC || '', ...(boxTunnel ? boxTunnel.status() : { state: 'off' }) });
+  });
   app.get('/api/box/config', (req, res) => {
     const cfg = readBoxConfig();
     const out = {};
     for (const k of BOX_CONFIG_KEYS) out[k] = cfg[k] != null ? String(cfg[k]) : '';
+    out.TUNNEL_KEY = '';                       // şifre geri gönderilmez, yalnızca ayarlı olup olmadığı
+    out.TUNNEL_KEY_SET = !!cfg.TUNNEL_KEY;
     res.json({ config: out, roots: boxMediaRoots().map(r => r.name), ffmpeg: HAS_FFMPEG, node: process.version });
   });
   // Kutu uygulamasının kontrol kapısı (127.0.0.1:8081): durum, hotspot, Bluetooth, güncelleme
@@ -557,6 +582,9 @@ if (BOX) {
     const b = req.body || {};
     const cfg = readBoxConfig();
     for (const k of BOX_CONFIG_KEYS) if (typeof b[k] === 'string') cfg[k] = b[k].trim();
+    // Boş şifre alanı "değiştirme" demek; uzaktan erişimi kapatmak için TUNNEL_OFF gönderilir
+    if (b.TUNNEL_KEY === '' ) { const old = readBoxConfig().TUNNEL_KEY; if (old) cfg.TUNNEL_KEY = old; }
+    if (b.TUNNEL_OFF) { cfg.TUNNEL_URL = ''; cfg.TUNNEL_KEY = ''; }
     try {
       writeFileDurable(BOX_CONFIG_FILE, JSON.stringify(cfg, null, 2));
     } catch (e) { return res.status(500).json({ error: e.message }); }
@@ -2615,9 +2643,21 @@ app.use((req, res, next) => {
 const server = app.listen(PORT, () => {
   console.log(`Tesla Player ${PORT} portunda çalışıyor, medya kökü: ${BOX && !process.env.MEDIA_ROOT ? boxMediaRoots().map(r => r.dir).join(', ') || '(depolama izni yok)' : MEDIA_ROOT}`);
   if (JF_PROXY) console.log(`Jellyfin bu adres üzerinden açılıyor (kaynak: ${JF_UPSTREAM})`);
+  if (BOX) {
+    const c = readBoxConfig();
+    if (c.TUNNEL_URL && c.TUNNEL_KEY) {
+      boxTunnel = tunnel.startBoxClient({ url: c.TUNNEL_URL, key: c.TUNNEL_KEY, localPort: PORT, name: 'Tesla Player Box' });
+    }
+  }
 });
 // Jellyfin canlı bağlantısı (websocket) aktarımı
 server.on('upgrade', (req, socket, head) => {
+  // Kutunun tünel bağlantısı
+  if (req.url.startsWith('/api/box-tunnel')) {
+    if (boxHub && !isBoxHost(req)) return boxHub.acceptBox(req, socket, head);
+    return socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
+  }
+  if (boxHub && isBoxHost(req)) return socket.destroy();   // tünelden websocket geçmiyor (gerek de yok)
   if (!JF_PROXY || req.url.startsWith('/api/')) return socket.destroy();
   const u = jfTarget(req.url);
   const mod = u.protocol === 'https:' ? https : http;

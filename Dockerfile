@@ -4,7 +4,7 @@ RUN apk add --no-cache ffmpeg \
  && (apk add --no-cache intel-media-driver libva-intel-driver 2>/dev/null || true)
 COPY package.json ./
 RUN npm install --production
-COPY server.js sources.js smb-ntlmv2.js cover-art.js radio.js ./
+COPY server.js sources.js smb-ntlmv2.js cover-art.js radio.js tunnel.js ./
 COPY public ./public
 ARG APP_VERSION=dev
 ENV APP_VERSION=$APP_VERSION
