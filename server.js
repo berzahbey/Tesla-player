@@ -2192,7 +2192,10 @@ function buildArgs({ input, ua, isRemote, live, transcode, hw, dir, lowres, star
   }
   // Film: istenen saniyeden başla (ileri/geri sarma) ve seçilen ses dilini al
   // -copyts: altyazılar filmin gerçek saatiyle yazılır (atlanan kısmın altyazıları yanlış yere düşmesin)
-  if (!live && start > 0) args.push('-ss', String(start), '-copyts');
+  // Görüntü kopyalanırken (dönüştürmeden) atlama ancak bir ana kareden başlayabilir; ses ise tam istenen saniyeden
+  // başlıyordu: aradaki fark (MKV'lerde 2-10 sn) ses-görüntü kayması olarak kalıyordu. -noaccurate_seek ile ses de
+  // aynı ana kareden başlar.
+  if (!live && start > 0) { if (!transcode) args.push('-noaccurate_seek'); args.push('-ss', String(start), '-copyts'); }
   const aIdx = Number.isInteger(audio) && audio >= 0 ? audio : 0;
   const quickProbe = ['-analyzeduration', '2000000'];
   // Film HLS'i kendi aracımız üzerinden: parça adreslerinin uzantısı yok
