@@ -62,6 +62,12 @@ if (boxHub) {
   app.get('/api/box-tunnel/status', (req, res) => res.json(boxHub.status()));
 }
 let boxTunnel = null;   // kutu tarafı: dedplay'e açılan bağlantı
+// Bir kanal/film oynarken (son 30 sn içinde yayın isteği geldiyse) ağır işler (kapak için filmden kare çıkarma) bekler
+let mediaBusyUntil = 0;
+app.use((req, res, next) => {
+  if (/^\/(stream|api\/xtream-stream|api\/session\/|api\/drive|api\/hls)/.test(req.path)) mediaBusyUntil = Date.now() + 30000;
+  next();
+});
 const PORT = process.env.PORT || 3000;
 
 // Kutunun ffmpeg'inde HTTPS yok (TLS kütüphanesi eklenmedi): https adresleri ffmpeg'e sunucunun kendi
@@ -2339,7 +2345,7 @@ function makeQueue(n, gapMs) {
   };
   return job => new Promise(resolve => { q.push({ job, resolve }); pump(); });
 }
-const ffQueue = makeQueue(2);          // ffmpeg: kutunun işlemcisi için 2
+const ffQueue = makeQueue(1);          // ffmpeg: kutunun işlemcisi için tek iş
 const netQueue = makeQueue(1, 300);    // afiş araması: sırayla (iTunes dakikada ~20 istek kabul ediyor)
 const inflight = new Map();
 function once(key, fn) {
@@ -2471,14 +2477,19 @@ function folderInfo(dir) {
   return { image: img ? path.join(dir, img) : null, videos: vids.map(v => path.join(dir, v)) };
 }
 // Gömülü kapak ya da filmden kare (ffmpeg); kind: 'embed' | 'frame'
-async function posterFfmpeg(file, st, kind) {
+async function posterFfmpeg(file, st, kind, alive) {
   if (!HAS_FFMPEG) return null;
+  // Kare/küçük resim çıkarmak ağır: yayın oynarken yapma (kayıt bırakılmaz, sonra yeniden denenir)
+  const heavy = kind !== 'embed';
+  if (heavy && Date.now() < mediaBusyUntil) return null;
   const key = sha1(kind + '|' + file + '|' + st.size + '|' + st.mtimeMs);
   const out = path.join(POSTER_DIR, kind[0] + '-' + key + '.jpg'), none = path.join(POSTER_DIR, kind[0] + '-' + key + '.none');
   if (fileOk(out)) return out;
   if (fs.existsSync(none)) return null;
   if (kind === 'embed' && !/\.(mp4|m4v|mov|mkv)$/i.test(file)) return null;
   return once(key, () => ffQueue(async () => {
+    // Sıra gelene kadar istek bırakıldıysa (sayfa değişti) ya da yayın başladıysa: boşuna çalışma
+    if ((alive && !alive()) || (heavy && Date.now() < mediaBusyUntil)) return null;
     fs.mkdirSync(POSTER_DIR, { recursive: true });
     const tmp = out + '.tmp.jpg';
     try { fs.rmSync(tmp, { force: true }); } catch {}
@@ -2507,15 +2518,16 @@ async function posterFfmpeg(file, st, kind) {
 // Film dosyasının kapağı; q: internette aranacak ad (yoksa dosya adından)
 // Telefon/kamera kaydı gibi adlar (VID_20240101…, IMG_…, WhatsApp Video …) film değildir: internette aranmaz
 const CAMERA_NAME = /^(vid|img|pxl|mvimg|mov|dsc|dji|gopr|gx|screen[ _-]?record\w*|screenrecorder|record|whatsapp|signal|telegram|snapchat|video)[ _-]?\d|^\d[\d _.-]{5,}$/i;
-async function videoPoster(file, q) {
+async function videoPoster(file, q, alive) {
   const st = fs.statSync(file);
   const camera = CAMERA_NAME.test(path.basename(file, path.extname(file)));
   return posterBeside(file)
-    || await posterFfmpeg(file, st, 'embed')
+    || await posterFfmpeg(file, st, 'embed', alive)
     || (camera ? null : await posterOnline(q || movieQuery(path.basename(file))))
-    || await posterFfmpeg(file, st, 'frame');
+    || await posterFfmpeg(file, st, 'frame', alive);
 }
 app.get('/api/media/poster', async (req, res) => {
+  const alive = () => !req.socket.destroyed;
   try {
     const rel = String(req.query.path || '');
     if (!rel || srcCtx.isRemote(rel)) return res.status(404).end();
@@ -2526,7 +2538,7 @@ app.get('/api/media/poster', async (req, res) => {
       const fi = folderInfo(full);
       const q = movieQuery(path.basename(full));
       if (fi && fi.image) img = fi.image;
-      else if (fi && fi.videos.length === 1) img = posterBeside(fi.videos[0]) || await posterOnline(q) || await videoPoster(fi.videos[0], q);
+      else if (fi && fi.videos.length === 1) img = posterBeside(fi.videos[0]) || await posterOnline(q) || await videoPoster(fi.videos[0], q, alive);
       else if (fi && fi.videos.length > 1) img = await posterOnline({ ...q, tv: true }) || await posterOnline(q);
     } else if (VIDEO_EXT_P.includes(path.extname(full).toLowerCase())) {
       // Klasörde tek film varsa klasörün adı genelde daha temizdir ("Film Adı (2010)/film.mkv")
@@ -2536,7 +2548,7 @@ app.get('/api/media/poster', async (req, res) => {
       const pq = movieQuery(parent);
       const generic = /^(film|movie|video|main|feature|sample|\d+)$/i.test(fq.title) || fq.title.length < 2;
       const q = fi && fi.videos.length === 1 && (generic || (!fq.year && pq.year)) ? pq : fq;
-      img = await videoPoster(full, q);
+      img = await videoPoster(full, q, alive);
     }
     if (!img) return res.status(404).end();
     // Tarayıcı her seferinde sorsun (değişmediyse kısa "304" döner): afiş sonradan bulunursa/değişirse hemen görünür
@@ -2556,6 +2568,7 @@ const FM_KIND_EXT = {
 };
 // Küçük resim: film → kapak/kare, resim → küçültülmüş, müzik → gömülü kapak, klasör → içindeki kapak
 app.get('/api/fm/thumb', async (req, res) => {
+  const alive = () => !req.socket.destroyed;
   try {
     const rel = String(req.query.path || '');
     if (!rel || srcCtx.isRemote(rel)) return res.status(404).end();
@@ -2567,11 +2580,11 @@ app.get('/api/fm/thumb', async (req, res) => {
       if (fi && fi.image) img = fi.image;
       else if (fi && fi.videos.length === 1) img = posterBeside(fi.videos[0]) || await posterFfmpeg(fi.videos[0], fs.statSync(fi.videos[0]), 'embed');
     } else if (FM_KIND_EXT.video.test(full)) {
-      img = await videoPoster(full);
+      img = await videoPoster(full, null, alive);
     } else if (FM_KIND_EXT.image.test(full)) {
       // Küçükse olduğu gibi; büyükse ffmpeg ile küçült (ffmpeg yoksa 3 MB'a kadar olduğu gibi)
       if (st.size < 300 * 1024 || /\.gif$/i.test(full)) img = full;
-      else img = await posterFfmpeg(full, st, 'thumb') || (st.size < 3 * 1024 * 1024 ? full : null);
+      else img = await posterFfmpeg(full, st, 'thumb', alive) || (st.size < 3 * 1024 * 1024 ? full : null);
     } else if (FM_KIND_EXT.audio.test(full)) {
       const c = await extractCover(full).catch(() => null);
       if (c && c.data) { res.set('Cache-Control', 'private, max-age=86400'); return res.type(c.mime || 'image/jpeg').send(c.data); }
