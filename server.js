@@ -2403,7 +2403,8 @@ async function lookupItunes(q) {
     const u = `${ITUNES_BASE}/search?term=${encodeURIComponent(q.title)}&media=${media}&entity=${entity}&country=${country}&limit=10`;
     const j = JSON.parse((await httpBuf(u)).toString());
     const rs = (j.results || []).filter(r => r.artworkUrl100);
-    const norm = x => String(x || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+    // Kutunun Node'unda tam Unicode (ICU) yok: \p{L} kullanılamaz, harfler açıkça yazıldı
+    const norm = x => String(x || '').toLowerCase().replace(/[^a-z0-9çğıöşüâîûéèêëáàäãóòôõúùûñßæøå]+/g, ' ').trim();
     const t = norm(q.title);
     const nameOf = r => r.trackName || r.collectionName || r.artistName;
     const hit = rs.find(r => norm(nameOf(r)).startsWith(t) && (!q.year || String(r.releaseDate || '').startsWith(String(q.year))))
