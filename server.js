@@ -2234,7 +2234,10 @@ function buildArgs({ input, ua, isRemote, live, transcode, hw, dir, lowres, star
   if (live) {
     // Dönüştürmede her 1 sn'de anahtar kare var: 1 sn'lik parçalar -> oynatıcı 2-3 sn'de başlar
     // (Safari/hls.js canlıda ~3 parça bekliyor; 6 sn'lik parçalarda bu ~18 sn ediyordu)
-    args.push('-hls_time', transcode ? '1' : '6', '-hls_list_size', transcode ? '40' : '15', '-hls_delete_threshold', '10',
+    // Kopyalamada da (Dolby sesli kanallar: görüntü kopya, ses AAC) aynı sorun vardı: 6 sn'lik parçalarla
+    // Safari ~18 sn bekliyor, kullanıcı kanalı "açılmıyor" sanıyordu. Parça ana karede kesilir;
+    // IPTV yayınlarında ana kare 1-2 sn'de bir geldiği için 2 sn'lik parçalar mümkün.
+    args.push('-hls_time', transcode ? '1' : '2', '-hls_list_size', transcode ? '40' : '30', '-hls_delete_threshold', '10',
       '-hls_flags', 'delete_segments+independent_segments+omit_endlist');
   } else {
     args.push('-hls_time', '6', '-hls_list_size', '0', '-hls_playlist_type', 'event',
