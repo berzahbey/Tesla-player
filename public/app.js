@@ -1558,6 +1558,31 @@ function renderList(items, data) {
     list.appendChild(fxRow('▶', `Kaldığın yerden: ${half.it.name} · ${fmtTime(r.position)}${r.duration ? ' / ' + fmtTime(r.duration) : ''}`,
       () => playVideo(half.it.path), null, 'fx-tool fx-resume'));
   }
+  // Film klasörlerinde kapaklı ızgara: klasörde film varsa ya da alt klasörlerin kapağı varsa
+  const gridMode = !!p && !remote && items.some(it => it.type === 'video' || (it.type === 'folder' && it.poster));
+  let grid = null;
+  if (gridMode) { grid = document.createElement('div'); grid.className = 'mp-grid'; list.appendChild(grid); }
+  // Bir şey oynamıyorsa ızgara tüm ekranı kaplar; film açılınca liste yana çekilir
+  const au = document.getElementById('mp-audio');
+  const busy = (movie.active && movie.ctx === mpCtx) || (au && au.currentSrc && !au.ended);
+  mpSetWide(gridMode && !busy);
+  if (gridMode && busy) {
+    list.insertBefore(fxRow('⊞', 'Kapakları büyük göster', () => {
+      try { if (drivePlayer && movie.active && movie.mode === 'drive') driveVideo.pause(); } catch {}
+      try { mpVideoEl.pause(); } catch {}
+      if (au) au.pause();
+      mpSetWide(true);
+    }, null, 'fx-tool'), grid);
+  }
+  // Izgarada kapak olarak kullanılan resimleri listede gösterme (film.jpg, poster.jpg, folder.jpg …)
+  if (gridMode) {
+    const bases = new Set(items.filter(it => it.type === 'video').map(it => it.name.replace(/\.[^.]+$/, '').toLowerCase()));
+    items = items.filter(it => {
+      if (it.type !== 'other' || !/\.(jpe?g|png|webp)$/i.test(it.name)) return true;
+      const b = it.name.replace(/\.[^.]+$/, '').toLowerCase().replace(/[-.](poster|cover)$/, '');
+      return !(bases.has(b) || ['poster', 'folder', 'cover', 'movie', 'default', 'fanart', 'backdrop', 'banner', 'logo', 'thumb', 'landscape', 'clearart', 'disc'].includes(b));
+    });
+  }
   items.forEach(item => {
     const isSrc = String(item.path).startsWith('@') && !String(item.path).includes('/');
     const icon = isSrc ? '' : item.type === 'folder' ? '📁' : item.type === 'video' ? '🎬' : item.type === 'audio' ? '🎵' : item.type === 'playlist' ? '📃' : '📄';
@@ -1573,14 +1598,61 @@ function renderList(items, data) {
       acts.push({ label: '🗑', title: 'Sil', onClick: () => fxDelete(item) });
     }
     const size = item.size ? ' · ' + fxSize(item.size) : '';
-    list.appendChild(fxRow(icon, item.name + (item.type !== 'folder' ? size : ''), () => {
+    const open = () => {
       if (item.type === 'folder') loadDir(item.path);
       else if (item.type === 'video') playVideo(item.path);
       else if (item.type === 'audio') playAudio(item.path);
       else if (item.remote) fxCopy(item.path, false, item.name);
-    }, acts));
+    };
+    if (grid && (item.type === 'video' || item.type === 'folder')) grid.appendChild(mpCard(item, icon, open, acts, rm));
+    else list.appendChild(fxRow(icon, item.name + (item.type !== 'folder' ? size : ''), open, acts));
   });
   if (!p) list.appendChild(fxRow('＋', 'Kaynak ekle (dedplay, ağ paylaşımı, Google Drive)', () => fxEditSource(null), null, 'fx-tool'));
+}
+
+function mpSetWide(on) {
+  const l = document.querySelector('#mediaplayer .mp-layout');
+  if (l) l.classList.toggle('mp-wide', !!on);
+}
+// Izgara kartı: kapak (yoksa simge), ad, yarım kalan filmde ilerleme çubuğu, düzenleme düğmeleri
+function mpCard(item, icon, open, acts, rm) {
+  const card = document.createElement('div');
+  card.className = 'mp-card' + (item.type === 'folder' ? ' mp-card-folder' : '');
+  card.tabIndex = 0;
+  const th = document.createElement('div'); th.className = 'mp-thumb';
+  const ph = document.createElement('span'); ph.className = 'mp-ph'; ph.textContent = icon; th.appendChild(ph);
+  if (item.type === 'video' || item.poster) {
+    const img = document.createElement('img');
+    img.loading = 'lazy'; img.decoding = 'async'; img.alt = '';
+    img.onload = () => th.classList.add('has-img');
+    img.onerror = () => img.remove();
+    img.src = '/api/media/poster?path=' + encodeURIComponent(item.path);
+    th.appendChild(img);
+  }
+  if (item.type === 'folder') { const f = document.createElement('span'); f.className = 'mp-badge'; f.textContent = '📁'; th.appendChild(f); }
+  const r = item.type === 'video' && rm ? rm['/stream?path=' + encodeURIComponent(item.path)] : null;
+  if (r && r.position > 0 && r.duration > 0) {
+    const bar = document.createElement('div'); bar.className = 'mp-prog';
+    const fill = document.createElement('i'); fill.style.width = Math.min(100, r.position / r.duration * 100).toFixed(1) + '%';
+    bar.appendChild(fill); th.appendChild(bar);
+  }
+  card.appendChild(th);
+  const name = document.createElement('div'); name.className = 'mp-name';
+  name.textContent = item.type === 'video' ? item.name.replace(/\.[a-z0-9]{2,4}$/i, '') : item.name;
+  name.title = item.name;
+  card.appendChild(name);
+  if (acts && acts.length) {
+    const row = document.createElement('div'); row.className = 'mp-acts';
+    acts.forEach(a => {
+      const b = document.createElement('button'); b.className = 'fx-act'; b.textContent = a.label; b.title = a.title || '';
+      b.addEventListener('click', e => { e.stopPropagation(); a.onClick(); });
+      row.appendChild(b);
+    });
+    card.appendChild(row);
+  }
+  card.addEventListener('click', open);
+  card.addEventListener('keydown', e => { if (e.key === 'Enter') open(); });
+  return card;
 }
 
 function fxSize(n) {
@@ -1885,6 +1957,7 @@ const MP_REMUX_EXT = ['mkv', 'avi', 'flv', 'wmv', 'ts', 'mpg', 'mpeg', 'm2ts', '
 
 // Videolar film oynatıcıyla: durdur/oynat, sarma, ses dili, altyazı, kaldığı yerden devam
 function playVideo(p) {
+  mpSetWide(false);
   const audio = document.getElementById('mp-audio');
   audio.pause(); audio.style.display = 'none';
   mpVideoEl.style.display = 'block';
@@ -1893,6 +1966,7 @@ function playVideo(p) {
 }
 
 function playAudio(p) {
+  mpSetWide(false);
   if (movie.active && movie.ctx === mpCtx) mpCtx.stop();
   const video = document.getElementById('mp-video');
   const audio = document.getElementById('mp-audio');

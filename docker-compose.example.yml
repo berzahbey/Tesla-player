@@ -18,6 +18,8 @@ services:
       # Uzaktan erişim: Tesla Player Box bu şifreyle dedplay'e bağlanır, box.dedplay.nl kutuyu açar
       # (Cloudflare Tunnel'da box.dedplay.nl'yi de bu konteynere yönlendirin). En az 8 karakter.
       # - BOX_TUNNEL_KEY=uzun-bir-sifre
+      # Media Player film afişleri: themoviedb.org'dan ücretsiz anahtar (yoksa Apple iTunes araması kullanılır)
+      # - TMDB_API_KEY=anahtariniz
     # Intel GPU: 4K/HEVC kanalları donanımla dönüştürmek için (yoksa bu iki satırı silin)
     devices:
       - /dev/dri:/dev/dri

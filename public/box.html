@@ -233,6 +233,12 @@
     <input type="text" id="JELLYFIN_URL" placeholder="https://jellyfin.ornek.nl" autocomplete="off" autocapitalize="off" spellcheck="false">
     <div class="hint">Kutu bu adrese SIM internetiyle bağlanır ve Jellyfin'i bu kutudan açar; böylece Jellyfin girişi hatırlanır.</div>
     <label class="l"><input type="checkbox" id="JELLYFIN_PROXY_OFF" style="width:24px;height:24px;vertical-align:middle"> Kutu üzerinden aktarma (doğrudan Jellyfin adresini aç)</label>
+    <h2 style="margin-top:22px">Film afişleri</h2>
+    <label class="l" for="TMDB_API_KEY">TMDB API anahtarı (isteğe bağlı)</label>
+    <input type="text" id="TMDB_API_KEY" placeholder="boş: Apple'ın film aramasından bulunur" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <div class="hint">Media Player'da yanında resim olmayan filmlerin afişi internetten bulunur. Anahtar yoksa Apple (iTunes)
+      aramasıyla bulunur; themoviedb.org'dan ücretsiz alınan bir anahtarla Türk filmleri ve diziler çok daha iyi bulunur.
+      İnternet yokken filmden bir kare gösterilir.</div>
     <div class="row"><button id="save">Kaydet</button></div>
     <div class="msg" id="jf-msg"></div>
   </section>
@@ -451,6 +457,7 @@ function waitServer(msgId, doneText, maxMs) {
 async function loadConfig() {
   const r = await fetch('/api/box/config').then(r => r.json());
   $('JELLYFIN_URL').value = r.config.JELLYFIN_URL || '';
+  $('TMDB_API_KEY').value = r.config.TMDB_API_KEY || '';
   $('JELLYFIN_PROXY_OFF').checked = r.config.JELLYFIN_PROXY === '0';
   let jf = '';
   try { jf = r.config.JELLYFIN_URL ? new URL(r.config.JELLYFIN_URL).host : ''; } catch { jf = r.config.JELLYFIN_URL; }
@@ -461,7 +468,7 @@ async function loadConfig() {
 }
 $('save').addEventListener('click', async () => {
   msg('jf-msg', 'Kaydediliyor…');
-  const j = await post('/api/box/config', { JELLYFIN_URL: $('JELLYFIN_URL').value, JELLYFIN_PROXY: $('JELLYFIN_PROXY_OFF').checked ? '0' : '' });
+  const j = await post('/api/box/config', { JELLYFIN_URL: $('JELLYFIN_URL').value, JELLYFIN_PROXY: $('JELLYFIN_PROXY_OFF').checked ? '0' : '', TMDB_API_KEY: $('TMDB_API_KEY').value });
   if (j.error) return msg('jf-msg', j.error, true);
   msg('jf-msg', 'Kaydedildi. Sunucu yeniden başlıyor…');
   waitServer('jf-msg', 'Hazır.', 60000);

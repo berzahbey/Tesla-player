@@ -26,7 +26,7 @@ if (BOX) {
   }
 }
 const BOX_CONFIG_FILE = process.env.BOX_CONFIG || '';
-const BOX_CONFIG_KEYS = ['JELLYFIN_URL', 'JELLYFIN_INTERNAL_URL', 'JELLYFIN_PROXY', 'TUNNEL_URL', 'TUNNEL_KEY', 'TUNNEL_PUBLIC'];
+const BOX_CONFIG_KEYS = ['JELLYFIN_URL', 'JELLYFIN_INTERNAL_URL', 'JELLYFIN_PROXY', 'TUNNEL_URL', 'TUNNEL_KEY', 'TUNNEL_PUBLIC', 'TMDB_API_KEY'];
 function readBoxConfig() {
   try { return JSON.parse(fs.readFileSync(BOX_CONFIG_FILE, 'utf-8')) || {}; } catch { return {}; }
 }
@@ -1593,7 +1593,10 @@ app.get('/api/files', async (req, res) => {
         if (e.isDirectory()) type = 'folder';
         else if (videoExt.includes(ext)) type = 'video';
         else if (audioExt.includes(ext)) type = 'audio';
-        return { name: e.name, type, path: path.posix.join(relPath, e.name) };
+        const it = { name: e.name, type, path: path.posix.join(relPath, e.name) };
+        // Klasörün kapağı var mı (poster.jpg vb. ya da içinde tek film): ızgara görünümüne geçmek için
+        if (type === 'folder' && relPath) { try { const fi = folderInfo(path.join(dirPath, e.name)); if (fi && (fi.image || fi.videos.length)) it.poster = true; } catch {} }
+        return it;
       })
       .sort((a, b) => {
         if (a.type === 'folder' && b.type !== 'folder') return -1;
@@ -2303,6 +2306,234 @@ async function runFfmpeg(session, opts) {
 // ---- Film bilgisi: süre, ses dilleri, altyazılar ----
 const TEXT_SUBS = new Set(['subrip', 'srt', 'ass', 'ssa', 'webvtt', 'mov_text', 'text']);
 const mediaInfoCache = new Map();
+// ---- Film kapakları (Media Player ızgarası) ----
+// Sıra: filmin yanındaki resim (poster.jpg, folder.jpg, <ad>.jpg …) → dosyaya gömülü kapak →
+// internetten film afişi (TMDB anahtarı varsa TMDB, yoksa Apple iTunes araması; anahtar gerekmez) → filmden bir kare.
+// Sonuçlar data/posters altında saklanır; internet yokken kare gösterilir, internet gelince afiş yeniden aranır.
+// Ağ kaynaklarında (@…) kapak yok (404).
+const POSTER_DIR = path.join(DATA_DIR, 'posters');
+const IMG_EXT = ['.jpg', '.jpeg', '.png', '.webp'];
+const VIDEO_EXT_P = ['.mp4', '.mkv', '.avi', '.mov', '.webm', '.m4v', '.ts'];
+const POSTER_NAMES = ['poster', 'folder', 'cover', 'movie', 'default'];
+const TMDB_BASE = process.env.TMDB_BASE || 'https://api.themoviedb.org/3';
+const TMDB_IMG = process.env.TMDB_IMG || 'https://image.tmdb.org/t/p/w342';
+const ITUNES_BASE = process.env.ITUNES_BASE || 'https://itunes.apple.com';
+const sha1 = x => require('crypto').createHash('sha1').update(x).digest('hex');
+const fileOk = f => { try { return fs.statSync(f).size > 500; } catch { return false; } };
+
+// İş kuyruğu (aynı anda en fazla n iş)
+function makeQueue(n, gapMs) {
+  const q = []; let running = 0;
+  const pump = () => {
+    while (running < n && q.length) {
+      const { job, resolve } = q.shift();
+      running++;
+      job().catch(() => null).then(r => { resolve(r); setTimeout(() => { running--; pump(); }, gapMs || 0); });
+    }
+  };
+  return job => new Promise(resolve => { q.push({ job, resolve }); pump(); });
+}
+const ffQueue = makeQueue(2);          // ffmpeg: kutunun işlemcisi için 2
+const netQueue = makeQueue(1, 300);    // afiş araması: sırayla (iTunes dakikada ~20 istek kabul ediyor)
+const inflight = new Map();
+function once(key, fn) {
+  if (inflight.has(key)) return inflight.get(key);
+  const p = fn().finally(() => inflight.delete(key));
+  inflight.set(key, p);
+  return p;
+}
+function ffRun(args, ms) {
+  return new Promise(resolve => {
+    let done = false;
+    const p = ffSpawn(FFMPEG_BIN, args, { stdio: ['ignore', 'ignore', 'ignore'] });
+    const t = setTimeout(() => { try { p.kill('SIGKILL'); } catch {} }, ms);
+    const fin = code => { if (done) return; done = true; clearTimeout(t); resolve(code); };
+    p.on('exit', fin); p.on('error', () => fin(-1));
+  });
+}
+
+// Dosya / klasör adından film adı ve yılı: "The.Matrix.1999.1080p.BluRay.x264.mkv" → { title: 'The Matrix', year: 1999 }
+const JUNK = /^(2160p|1080p|1080i|720p|576p|480p|4k|uhd|fhd|hd|sd|hdr|hdr10|hdr10\+|dv|dovi|sdr|x264|x265|h264|h265|h\.264|h\.265|hevc|avc|xvid|divx|av1|10bit|8bit|web|web-?dl|webrip|web-?rip|bluray|blu-ray|brrip|bdrip|bdremux|remux|dvdrip|dvd|hdtv|hdrip|tvrip|cam|ts|aac|aac2|ac3|eac3|dts|dts-hd|truehd|atmos|ddp|ddp5|dd5|5\.1|7\.1|2\.0|proper|repack|extended|unrated|uncut|remastered|imax|internal|limited|tr|eng|en|turkce|türkçe|dublaj|dublajli|dublajlı|altyazi|altyazı|altyazili|altyazılı|dual|multi|subbed|nf|amzn|dsnp|hmax|blutv|exxen|gain|yify|yts|rarbg|psa|ettv|eztv|nl|nlsub)$/i;
+function movieQuery(name) {
+  let s = String(name).replace(/\.[a-z0-9]{2,4}$/i, '');
+  s = s.replace(/^\s*(tr|en)\s*[|:-]\s*/i, '');
+  let tv = false, m;
+  if ((m = s.match(/^(.*?)[\s._-]*(?:s(\d{1,2})[\s._-]*e\d{1,3}|(\d{1,2})x\d{2}\b|sezon[\s._-]*\d+|season[\s._-]*\d+|\d+\.?\s*sezon|\d+\.?\s*bölüm)/i))) { tv = true; s = m[1]; }
+  s = s.replace(/[._]+/g, ' ').replace(/\[\s*((?:19|20)\d\d)\s*\]/g, ' $1 ').replace(/\[[^\]]*\]/g, ' ').replace(/\{[^}]*\}/g, ' ');
+  let year = null;
+  const words = s.split(/\s+/).filter(Boolean);
+  const out = [];
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i].replace(/^[(\[-]+|[)\]-]+$/g, '');
+    if (/^(19[2-9]\d|20[0-4]\d)$/.test(w) && out.length) { year = +w; break; }   // yıl: ardından gelenler çöp
+    if (JUNK.test(w) && out.length) break;
+    if (/^\(.*\)$/.test(words[i])) continue;
+    out.push(words[i]);
+  }
+  const title = out.join(' ').replace(/[()]/g, ' ').replace(/\s+-\s*$/, '').replace(/\s+/g, ' ').trim();
+  return { title, year, tv };
+}
+
+async function httpBuf(url, opts) {
+  const r = await fetch(url, { ...(opts || {}), signal: AbortSignal.timeout(12000) });
+  if (r.status === 429 || r.status === 403) { const e = new Error('yoğun'); e.busy = true; throw e; }
+  if (!r.ok) { const e = new Error('HTTP ' + r.status); e.status = r.status; throw e; }
+  return Buffer.from(await r.arrayBuffer());
+}
+async function lookupTmdb(q) {
+  const key = String(process.env.TMDB_API_KEY || '').trim();
+  const bearer = key.length > 40;                          // v4 "okuma erişim belirteci"
+  const auth = bearer ? { headers: { Authorization: 'Bearer ' + key, accept: 'application/json' } } : {};
+  const ak = bearer ? '' : '&api_key=' + encodeURIComponent(key);
+  const kinds = q.tv ? ['tv', 'movie'] : ['movie', 'tv'];
+  for (const kind of kinds) {
+    for (const withYear of q.year ? [true, false] : [false]) {
+      const yp = withYear ? (kind === 'movie' ? '&primary_release_year=' : '&first_air_date_year=') + q.year : '';
+      const u = `${TMDB_BASE}/search/${kind}?query=${encodeURIComponent(q.title)}&language=tr-TR&include_adult=false${yp}${ak}`;
+      const j = JSON.parse((await httpBuf(u, auth)).toString());
+      const hit = (j.results || []).find(r => r.poster_path);
+      if (hit) return TMDB_IMG + hit.poster_path;
+    }
+  }
+  return null;
+}
+async function lookupItunes(q) {
+  const media = q.tv ? 'tvShow' : 'movie', entity = q.tv ? 'tvSeason' : 'movie';
+  for (const country of ['tr', 'us', 'nl']) {
+    const u = `${ITUNES_BASE}/search?term=${encodeURIComponent(q.title)}&media=${media}&entity=${entity}&country=${country}&limit=10`;
+    const j = JSON.parse((await httpBuf(u)).toString());
+    const rs = (j.results || []).filter(r => r.artworkUrl100);
+    const norm = x => String(x || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+    const t = norm(q.title);
+    const nameOf = r => r.trackName || r.collectionName || r.artistName;
+    const hit = rs.find(r => norm(nameOf(r)).startsWith(t) && (!q.year || String(r.releaseDate || '').startsWith(String(q.year))))
+      || rs.find(r => norm(nameOf(r)).startsWith(t))
+      || (q.year ? rs.find(r => String(r.releaseDate || '').startsWith(String(q.year))) : null);
+    if (hit) return hit.artworkUrl100.replace(/\/\d+x\d+(bb)?\.(jpg|png)$/, '/400x600bb.jpg');
+  }
+  return null;
+}
+// İnternetten afiş: başarılıysa dosya yolu; bulunamadıysa null (3 gün sonra yeniden denenir);
+// internet yoksa / servis yoğunsa null ama işaret bırakılmaz (sonra yeniden denenir)
+const netFailUntil = new Map();
+async function posterOnline(q) {
+  if (!q || !q.title || q.title.length < 2) return null;
+  const key = sha1('online|' + q.title.toLowerCase() + '|' + (q.year || '') + '|' + (q.tv ? 'tv' : 'm') + '|' + (process.env.TMDB_API_KEY ? 't' : 'i'));
+  const out = path.join(POSTER_DIR, 'o-' + key + '.jpg'), none = path.join(POSTER_DIR, 'o-' + key + '.none');
+  if (fileOk(out)) return out;
+  try { if (Date.now() - fs.statSync(none).mtimeMs < 3 * 86400e3) return null; } catch {}
+  if ((netFailUntil.get('all') || 0) > Date.now()) return null;
+  return once(key, () => netQueue(async () => {
+    try {
+      let url = null;
+      if (process.env.TMDB_API_KEY) { try { url = await lookupTmdb(q); } catch (e) { if (e.status !== 401) throw e; } }
+      if (!url) url = await lookupItunes(q);
+      fs.mkdirSync(POSTER_DIR, { recursive: true });
+      if (!url) { fs.writeFileSync(none, ''); return null; }
+      const img = await httpBuf(url);
+      if (img.length < 500) { fs.writeFileSync(none, ''); return null; }
+      fs.writeFileSync(out, img);
+      return out;
+    } catch (e) {
+      // İnternet yok / servis yoğun: bir süre deneme
+      netFailUntil.set('all', Date.now() + (e.busy ? 60e3 : 5 * 60e3));
+      return null;
+    }
+  }));
+}
+
+// Filmin yanındaki resim
+function posterBeside(file) {
+  const dir = path.dirname(file), base = path.basename(file, path.extname(file)).toLowerCase();
+  let names; try { names = fs.readdirSync(dir); } catch { return null; }
+  const imgs = names.filter(n => IMG_EXT.includes(path.extname(n).toLowerCase()));
+  const pick = want => imgs.find(n => want.includes(path.basename(n, path.extname(n)).toLowerCase()));
+  // <ad>.jpg, <ad>-poster.jpg önce; klasörde tek film varsa poster/folder/cover da olur
+  let n = pick([base, base + '-poster', base + '.poster', base + '-cover']);
+  if (!n) {
+    const vids = names.filter(x => VIDEO_EXT_P.includes(path.extname(x).toLowerCase()));
+    if (vids.length <= 1) n = pick(POSTER_NAMES);
+  }
+  return n ? path.join(dir, n) : null;
+}
+// Klasörün içeriği: kapak resmi, filmler
+function folderInfo(dir) {
+  let names; try { names = fs.readdirSync(dir); } catch { return null; }
+  const img = names.find(x => IMG_EXT.includes(path.extname(x).toLowerCase()) && POSTER_NAMES.includes(path.basename(x, path.extname(x)).toLowerCase()));
+  const vids = names.filter(x => VIDEO_EXT_P.includes(path.extname(x).toLowerCase()) && !x.startsWith('.'));
+  return { image: img ? path.join(dir, img) : null, videos: vids.map(v => path.join(dir, v)) };
+}
+// Gömülü kapak ya da filmden kare (ffmpeg); kind: 'embed' | 'frame'
+async function posterFfmpeg(file, st, kind) {
+  if (!HAS_FFMPEG) return null;
+  const key = sha1(kind + '|' + file + '|' + st.size + '|' + st.mtimeMs);
+  const out = path.join(POSTER_DIR, kind[0] + '-' + key + '.jpg'), none = path.join(POSTER_DIR, kind[0] + '-' + key + '.none');
+  if (fileOk(out)) return out;
+  if (fs.existsSync(none)) return null;
+  if (kind === 'embed' && !/\.(mp4|m4v|mov|mkv)$/i.test(file)) return null;
+  return once(key, () => ffQueue(async () => {
+    fs.mkdirSync(POSTER_DIR, { recursive: true });
+    const tmp = out + '.tmp.jpg';
+    try { fs.rmSync(tmp, { force: true }); } catch {}
+    if (kind === 'embed') {
+      // MP4'te kapak resmi, MKV'de resim eki: ffmpeg ikisini de "attached_pic" görüntü akışı olarak verir
+      await ffRun(['-v', 'error', '-y', '-i', file, '-map', '0:v', '-map', '-0:V', '-frames:v', '1', '-c', 'copy', '-f', 'image2', tmp], 20000);
+      if (!fileOk(tmp) && /\.mkv$/i.test(file)) {
+        await ffRun(['-v', 'error', '-y', '-dump_attachment:m:mimetype:image/jpeg', tmp, '-i', file, '-t', '0', '-f', 'null', '-'], 20000);
+      }
+    } else {
+      // Başı jenerik/siyah olmasın diye ilerden; kısa videoda baştan
+      for (const at of ['420', '60', '3']) {
+        await ffRun(['-v', 'error', '-y', '-ss', at, '-i', file, '-map', '0:V:0', '-frames:v', '1', '-an', '-sn',
+          '-vf', 'scale=400:-2,format=yuvj420p', '-q:v', '5', '-f', 'image2', tmp], 45000);
+        if (fileOk(tmp)) break;
+      }
+    }
+    if (fileOk(tmp)) { fs.renameSync(tmp, out); return out; }
+    try { fs.rmSync(tmp, { force: true }); fs.writeFileSync(none, ''); } catch {}
+    return null;
+  }));
+}
+// Film dosyasının kapağı; q: internette aranacak ad (yoksa dosya adından)
+async function videoPoster(file, q) {
+  const st = fs.statSync(file);
+  return posterBeside(file)
+    || await posterFfmpeg(file, st, 'embed')
+    || await posterOnline(q || movieQuery(path.basename(file)))
+    || await posterFfmpeg(file, st, 'frame');
+}
+app.get('/api/media/poster', async (req, res) => {
+  try {
+    const rel = String(req.query.path || '');
+    if (!rel || srcCtx.isRemote(rel)) return res.status(404).end();
+    const full = safeResolve(rel);
+    const st = fs.statSync(full);
+    let img = null;
+    if (st.isDirectory()) {
+      const fi = folderInfo(full);
+      const q = movieQuery(path.basename(full));
+      if (fi && fi.image) img = fi.image;
+      else if (fi && fi.videos.length === 1) img = posterBeside(fi.videos[0]) || await posterOnline(q) || await videoPoster(fi.videos[0], q);
+      else if (fi && fi.videos.length > 1) img = await posterOnline({ ...q, tv: true }) || await posterOnline(q);
+    } else if (VIDEO_EXT_P.includes(path.extname(full).toLowerCase())) {
+      // Klasörde tek film varsa klasörün adı genelde daha temizdir ("Film Adı (2010)/film.mkv")
+      const parent = path.basename(path.dirname(full));
+      const fq = movieQuery(path.basename(full));
+      const fi = folderInfo(path.dirname(full));
+      const pq = movieQuery(parent);
+      const generic = /^(film|movie|video|main|feature|sample|\d+)$/i.test(fq.title) || fq.title.length < 2;
+      const q = fi && fi.videos.length === 1 && (generic || (!fq.year && pq.year)) ? pq : fq;
+      img = await videoPoster(full, q);
+    }
+    if (!img) return res.status(404).end();
+    // Filmden kare geçicidir (internet gelince afiş aranır): tarayıcı kısa saklasın
+    res.set('Cache-Control', 'private, max-age=' + (/^f-/.test(path.basename(img)) ? 600 : 86400));
+    res.sendFile(img);
+  } catch {
+    if (!res.headersSent) res.status(404).end();
+  }
+});
+
 app.get('/api/media/info', async (req, res) => {
   const isLocal = req.query.local === '1';
   let input;
