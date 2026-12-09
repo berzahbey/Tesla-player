@@ -2481,6 +2481,9 @@ async function posterFfmpeg(file, st, kind) {
       if (!fileOk(tmp) && /\.mkv$/i.test(file)) {
         await ffRun(['-v', 'error', '-y', '-dump_attachment:m:mimetype:image/jpeg', tmp, '-i', file, '-t', '0', '-f', 'null', '-'], 20000);
       }
+    } else if (kind === 'thumb') {
+      // Resim önizlemesi (Dosyalar): küçült
+      await ffRun(['-v', 'error', '-y', '-i', file, '-frames:v', '1', '-vf', "scale='min(360,iw)':-2,format=yuvj420p", '-q:v', '5', '-f', 'image2', tmp], 30000);
     } else {
       // Başı jenerik/siyah olmasın diye ilerden; kısa videoda baştan
       for (const at of ['420', '60', '3']) {
@@ -2495,11 +2498,14 @@ async function posterFfmpeg(file, st, kind) {
   }));
 }
 // Film dosyasının kapağı; q: internette aranacak ad (yoksa dosya adından)
+// Telefon/kamera kaydı gibi adlar (VID_20240101…, IMG_…, WhatsApp Video …) film değildir: internette aranmaz
+const CAMERA_NAME = /^(vid|img|pxl|mvimg|mov|dsc|dji|gopr|gx|screen[ _-]?record\w*|screenrecorder|record|whatsapp|signal|telegram|snapchat|video)[ _-]?\d|^\d[\d _.-]{5,}$/i;
 async function videoPoster(file, q) {
   const st = fs.statSync(file);
+  const camera = CAMERA_NAME.test(path.basename(file, path.extname(file)));
   return posterBeside(file)
     || await posterFfmpeg(file, st, 'embed')
-    || await posterOnline(q || movieQuery(path.basename(file)))
+    || (camera ? null : await posterOnline(q || movieQuery(path.basename(file))))
     || await posterFfmpeg(file, st, 'frame');
 }
 app.get('/api/media/poster', async (req, res) => {
@@ -2532,6 +2538,75 @@ app.get('/api/media/poster', async (req, res) => {
   } catch {
     if (!res.headersSent) res.status(404).end();
   }
+});
+
+// ---- Dosyalar: küçük resimler ve kategoriler ----
+const FM_KIND_EXT = {
+  video: /\.(mp4|mkv|avi|mov|webm|m4v|ts|wmv|flv|3gp)$/i,
+  audio: /\.(mp3|flac|wav|aac|m4a|m4b|ogg|oga|opus|wma)$/i,
+  image: /\.(jpe?g|png|gif|webp|heic|bmp)$/i,
+  doc: /\.(pdf|epub|mobi|azw3|docx?|xlsx?|pptx?|odt|txt|md|csv|json|zip|rar|7z|apk|srt|m3u8?)$/i
+};
+// Küçük resim: film → kapak/kare, resim → küçültülmüş, müzik → gömülü kapak, klasör → içindeki kapak
+app.get('/api/fm/thumb', async (req, res) => {
+  try {
+    const rel = String(req.query.path || '');
+    if (!rel || srcCtx.isRemote(rel)) return res.status(404).end();
+    const full = safeResolve(rel);
+    const st = fs.statSync(full);
+    let img = null;
+    if (st.isDirectory()) {
+      const fi = folderInfo(full);
+      if (fi && fi.image) img = fi.image;
+      else if (fi && fi.videos.length === 1) img = posterBeside(fi.videos[0]) || await posterFfmpeg(fi.videos[0], fs.statSync(fi.videos[0]), 'embed');
+    } else if (FM_KIND_EXT.video.test(full)) {
+      img = await videoPoster(full);
+    } else if (FM_KIND_EXT.image.test(full)) {
+      // Küçükse olduğu gibi; büyükse ffmpeg ile küçült (ffmpeg yoksa 3 MB'a kadar olduğu gibi)
+      if (st.size < 300 * 1024 || /\.gif$/i.test(full)) img = full;
+      else img = await posterFfmpeg(full, st, 'thumb') || (st.size < 3 * 1024 * 1024 ? full : null);
+    } else if (FM_KIND_EXT.audio.test(full)) {
+      const c = await extractCover(full).catch(() => null);
+      if (c && c.data) { res.set('Cache-Control', 'private, max-age=86400'); return res.type(c.mime || 'image/jpeg').send(c.data); }
+    }
+    if (!img) return res.status(404).end();
+    res.set('Cache-Control', 'private, max-age=' + (/^f-/.test(path.basename(img)) ? 600 : 86400));
+    res.sendFile(img);
+  } catch {
+    if (!res.headersSent) res.status(404).end();
+  }
+});
+// Kategori: tüm yerel depolamada bu türdeki dosyalar (en yeniler önce). Android'in kendi klasörleri ve gizli klasörler atlanır.
+app.get('/api/fm/find', async (req, res) => {
+  const kind = String(req.query.kind || '');
+  const re = FM_KIND_EXT[kind];
+  if (!re) return res.status(400).json({ error: 'Bilinmeyen tür' });
+  const roots = BOX && !process.env.MEDIA_ROOT ? boxMediaRoots() : [{ name: 'Medya', dir: MEDIA_ROOT }];
+  const out = [], t0 = Date.now();
+  let dirs = 0, truncated = false;
+  const walk = async (dir, relParts, depth) => {
+    if (out.length >= 3000 || dirs > 20000 || Date.now() - t0 > 10000) { truncated = true; return; }
+    dirs++;
+    let ents; try { ents = await fs.promises.readdir(dir, { withFileTypes: true }); } catch { return; }
+    for (const e of ents) {
+      if (e.name.startsWith('.')) continue;
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) {
+        if (depth >= 9 || FM_ALWAYS_HIDE.test(e.name) || e.name === 'node_modules') continue;
+        await walk(full, relParts.concat(e.name), depth + 1);
+      } else if (re.test(e.name)) {
+        let st; try { st = await fs.promises.stat(full); } catch { continue; }
+        out.push({ name: e.name, type: 'file', path: relParts.concat(e.name).join('/'), size: st.size, mtime: st.mtimeMs, folder: relParts.join('/') });
+        if (out.length >= 3000) { truncated = true; return; }
+      }
+    }
+  };
+  try {
+    // MEDIA_ROOT'lu kurulumda yollar kökten başlar (safeResolve ile aynı)
+    for (const r of roots) if (fs.existsSync(r.dir)) await walk(r.dir, BOX && !process.env.MEDIA_ROOT ? [r.name] : [], 0);
+    out.sort((a, b) => (b.mtime || 0) - (a.mtime || 0));
+    res.json({ kind, items: out, truncated });
+  } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
 app.get('/api/media/info', async (req, res) => {
