@@ -1912,13 +1912,16 @@ app.get('/api/xtream-stream', async (req, res) => {
   const contentType = String(up.headers['content-type'] || '');
   const isM3U8 = up.finalUrl.toLowerCase().includes('.m3u8') || contentType.toLowerCase().includes('mpegurl');
 
+  // Bozuk/garip satırda (geçersiz adres) tüm sunucu çökmesin: o satır olduğu gibi kalır
+  const absUrl = u => { try { return new URL(u, up.finalUrl).href; } catch { return null; } };
   const sendPlaylist = text => {
     const rewritten = text.split('\n').map(line => {
       const trimmed = line.trim();
       if (!trimmed) return line;
       // Etiket içindeki adresler de (şifre anahtarı, başlangıç parçası, ses/altyazı listeleri) sunucu üzerinden
-      if (trimmed.startsWith('#')) return line.replace(/URI="([^"]+)"/g, (m, u) => `URI="/api/xtream-stream?url=${encodeURIComponent(new URL(u, up.finalUrl).href)}"`);
-      const absolute = new URL(trimmed, up.finalUrl).href;
+      if (trimmed.startsWith('#')) return line.replace(/URI="([^"]+)"/g, (m, u) => { const h = absUrl(u); return h ? `URI="/api/xtream-stream?url=${encodeURIComponent(h)}"` : m; });
+      const absolute = absUrl(trimmed);
+      if (!absolute) return line;
       // Resim gibi adlandırılmış parça (.png/.jpg/.gif): ffmpeg adından resim sanmasın
       const hint = /\.(png|jpe?g|gif|webp|bmp|ico)(\?|#|$)/i.test(absolute) && !/^#/.test(trimmed) ? '&as=.ts' : '';
       return '/api/xtream-stream?url=' + encodeURIComponent(absolute) + hint;
