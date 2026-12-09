@@ -2523,8 +2523,8 @@ async function videoPoster(file, q, alive) {
   const camera = CAMERA_NAME.test(path.basename(file, path.extname(file)));
   return posterBeside(file)
     || await posterFfmpeg(file, st, 'embed', alive)
-    || (camera ? null : await posterOnline(q || movieQuery(path.basename(file))))
-    || await posterFfmpeg(file, st, 'frame', alive);
+    || (camera ? null : await posterOnline(q || movieQuery(path.basename(file))));
+  // Filmden kare çıkarma kaldırıldı: kutunun işlemcisini ve kartını yorup kanal/filmleri yavaşlatıyordu
 }
 app.get('/api/media/poster', async (req, res) => {
   const alive = () => !req.socket.destroyed;
