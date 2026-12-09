@@ -40,6 +40,8 @@
 
     <!-- Ana ekranken diğer uygulamaları listeleyebilmek için -->
     <queries>
+        <!-- Dosyalar → "dedplay'e yükle": yedeği dedplay IP TV'ye vermek için -->
+        <package android:name="nl.dedplay.iptv" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
@@ -107,6 +109,13 @@
             android:excludeFromRecents="true"
             android:taskAffinity=""
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- Kutudaki bir dosyayı başka uygulamaya geçici izinle verme (dedplay yedeği) -->
+        <provider
+            android:name=".ShareProvider"
+            android:authorities="nl.dedplay.teslaplayer.box.share"
+            android:exported="false"
+            android:grantUriPermissions="true" />
 
         <service
             android:name=".ScreenService"

@@ -174,6 +174,21 @@ final class LocalApi {
                 }
                 return ok("Tarandı");
             }
+            case "/dedplay/restore": {
+                // dedplay IP TV yedeğini (iptv_backup.json) dosya seçicisiz doğrudan dedplay'e ver
+                java.io.File f = new java.io.File(req.getString("path"));
+                if (!f.isFile()) throw new Exception("Dosya bulunamadı");
+                android.content.Intent i = new android.content.Intent("nl.dedplay.iptv.RESTORE_BACKUP")
+                        .setPackage("nl.dedplay.iptv")
+                        .setDataAndType(ShareProvider.uriFor(f), "application/json")
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                try {
+                    c.startActivity(i);
+                } catch (android.content.ActivityNotFoundException e) {
+                    throw new Exception("dedplay kurulu değil ya da eski sürüm (v1.9.47 ve sonrası gerekli)");
+                }
+                return ok("Yedek dedplay'e verildi; dedplay açılıp geri yükleyecek");
+            }
             case "/wifi/settings": {
                 // Otel / ev Wi-Fi'si: Android 10+ uygulamaların ağa kendi başına bağlanmasına izin vermiyor;
                 // Wi-Fi ayarları kutuda açılır, Ekran sayfasından dokunarak bağlanılır (hotspot açık kalır)

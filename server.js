@@ -491,6 +491,25 @@ if (BOX) {
       res.status(502).json({ error: 'Hız testi yapılamadı (internet yok mu?): ' + e.message });
     } finally { speedBusy = false; }
   });
+  // dedplay IP TV yedeğini (iptv_backup.json) dosya seçicisiz doğrudan dedplay'e ver
+  app.post('/api/fm/dedplay-restore', async (req, res) => {
+    let f;
+    try {
+      const p = String((req.body || {}).path || '');
+      if (!p || srcCtx.isRemote(p)) throw new Error('Önce yedeği kutuya kopyala');
+      f = safeResolve(p);
+      if (!fs.statSync(f).isFile()) throw new Error('Dosya değil');
+    } catch (e) { return res.status(400).json({ error: e.message }); }
+    const body = Buffer.from(JSON.stringify({ path: f }));
+    const up = require('http').request({ host: '127.0.0.1', port: DEVICE_PORT, path: '/dedplay/restore', method: 'POST', timeout: 10000,
+      headers: { 'Content-Type': 'application/json', 'Content-Length': body.length } }, r => {
+      let b = ''; r.on('data', d => { b += d; });
+      r.on('end', () => { try { res.status(r.statusCode).json(JSON.parse(b)); } catch { res.status(502).json({ error: 'Kutu uygulaması cevap vermedi' }); } });
+    });
+    up.on('timeout', () => up.destroy(new Error('zaman aşımı')));
+    up.on('error', e => { if (!res.headersSent) res.status(502).json({ error: 'Kutu uygulamasına ulaşılamadı (' + e.message + ')' }); });
+    up.end(body);
+  });
   // Kutunun sesi: ham PCM akışı (48 kHz stereo 16 bit), Ekran sayfası Web Audio ile çalar
   app.get('/api/box/screen/audio', (req, res) => {
     const up = require('http').get({ host: '127.0.0.1', port: DEVICE_PORT, path: '/screen/audio', timeout: 15000 }, r => {

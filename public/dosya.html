@@ -49,6 +49,7 @@
   .row .n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .row .m { color: #888; font-size: 15px; white-space: nowrap; width: 90px; text-align: right; }
   .row .d { color: #777; font-size: 15px; white-space: nowrap; width: 150px; text-align: right; }
+  .row .dpr { min-height: 40px; font-size: 15px; padding: 0 14px; }
   .row .dl { width: 46px; height: 46px; min-height: 46px; padding: 0; justify-content: center; background: transparent; }
   .row .dl:hover { background: #333; }
   .empty { padding: 40px; text-align: center; color: #777; }
@@ -255,6 +256,7 @@ function render(j) {
   $('view').innerHTML = '<div class="list">' + items.map((it, i) => `<div class="row${selected.has(it.path) ? ' sel' : ''}" data-i="${i}" draggable="true">
     <span class="ck"><svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg></span>${svg(kind(it), 'ic ' + kind(it))}
     <span class="n">${esc(it.name)}</span><span class="m">${it.type === 'folder' ? '' : size(it.size)}</span><span class="d">${date(it.mtime)}</span>
+    ${isDedplayBackup(it) ? `<button class="pri dpr" data-p="${esc(it.path)}">dedplay'e yükle</button>` : ''}
     ${it.type === 'folder' ? '<span style="width:46px"></span>' : `<a class="btn dl" title="İndir" href="/api/fm/download?path=${encodeURIComponent(it.path)}" download><svg viewBox="0 0 24 24"><path d="M12 4v12M7 11l5 5 5-5M4 20h16"/></svg></a>`}
   </div>`).join('') + '</div>' + hidNote;
   bindHid();
@@ -262,6 +264,7 @@ function render(j) {
     const it = items[+row.dataset.i];
     row.querySelector('.ck').onclick = e => { e.stopPropagation(); toggle(it, row); };
     const dl = row.querySelector('.dl'); if (dl) dl.onclick = e => e.stopPropagation();
+    const dp = row.querySelector('.dpr'); if (dp) dp.onclick = e => { e.stopPropagation(); dedplayRestore(it); };
     row.onclick = () => { if (it.type === 'folder') open(it.path); else toggle(it, row); };
     row.ondblclick = () => { if (it.type !== 'folder') download([it]); };
     row.addEventListener('dragstart', e => {
@@ -272,6 +275,13 @@ function render(j) {
     if (it.type === 'folder' && writable) dropTarget(row, it.path);
   });
   updateBar();
+}
+// dedplay IP TV yedeği: dosya seçicisiz doğrudan dedplay'e (kutuda dedplay açılıp geri yükler)
+const isDedplayBackup = it => it.type !== 'folder' && !isRemote(it.path) && /^iptv_backup.*\.json$/i.test(it.name);
+async function dedplayRestore(it) {
+  if (!confirm('Bu yedek kutudaki dedplay IP TV\'ye yüklensin mi?\nKaynaklar, favoriler ve ayarlar yedektekiyle değişir.')) return;
+  try { const j = await post('/api/fm/dedplay-restore', { path: it.path }); toast(j.message || 'Verildi'); }
+  catch (e) { toast(e.message, true); }
 }
 function bindHid() { const b = $('hid-btn'); if (b) b.onclick = () => { showAll = !showAll; open(cur); }; }
 function toggle(it, row) {
@@ -504,6 +514,7 @@ let polling = false;
 async function pollJobs() {
   if (polling) return;
   polling = true;
+  let saw = false;
   try {
     for (;;) {
       const j = await fetch('/api/files/jobs', { cache: 'no-store' }).then(r => r.json()).catch(() => ({ jobs: [] }));
@@ -516,12 +527,12 @@ async function pollJobs() {
         el.querySelector('i').style.width = (job.status === 'done' ? 100 : pct) + '%';
         el.classList.toggle('done', job.status === 'done');
         el.classList.toggle('err', job.status === 'error' || job.status === 'cancelled');
-        if (['queued', 'running'].includes(job.status)) active = true;
+        if (['queued', 'running'].includes(job.status)) { active = true; saw = true; }
       }
       if (!active) break;
       await new Promise(r => setTimeout(r, 1500));
     }
-  } finally { polling = false; refresh(); }
+  } finally { polling = false; if (saw) refresh(); }
 }
 
 // ---- Kaynak ekle / kaldır ----
@@ -561,7 +572,7 @@ async function delSource(id, name) {
 // Kaynak adları (doğrudan bir kaynağın içinde açılırsa yol çubuğunda adı görünsün)
 fetch('/api/sources').then(r => r.json()).then(j => {
   (j.sources || []).forEach(x => { srcNames['@' + x.id] = x.name; });
-}).catch(() => {}).finally(() => { open(decodeURIComponent(location.hash.slice(1))); pollJobs(); });
+}).catch(() => {}).finally(async () => { await open(decodeURIComponent(location.hash.slice(1))); pollJobs(); });
 </script>
 </body>
 </html>
