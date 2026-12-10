@@ -191,6 +191,13 @@ final class LocalApi {
                 }
                 return ok("Yedek dedplay'e verildi; dedplay açılıp geri yükleyecek");
             }
+            case "/android/settings": {
+                // Box'un Android ayarları: Ekran sayfasından dokunarak kullanılır
+                android.content.Intent i = new android.content.Intent(android.provider.Settings.ACTION_SETTINGS)
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK);
+                c.startActivity(i);
+                return ok("Android ayarları Box'ta açıldı");
+            }
             case "/wifi/settings": {
                 // Otel / ev Wi-Fi'si: Android 10+ uygulamaların ağa kendi başına bağlanmasına izin vermiyor;
                 // Wi-Fi ayarları kutuda açılır, Ekran sayfasından dokunarak bağlanılır (hotspot açık kalır)
