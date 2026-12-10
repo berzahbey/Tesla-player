@@ -95,9 +95,8 @@ final class Hotspot {
         try {
             builderCls.getMethod("setShouldShowEntitlementUi", boolean.class).invoke(builder, false);
         } catch (Throwable ignored) {}
-        try {
-            builderCls.getMethod("setExemptFromEntitlementCheck", boolean.class).invoke(builder, true);
-        } catch (Throwable ignored) {}
+        // NOT: setExemptFromEntitlementCheck(true) KULLANMA. Android bunu yalnızca sistem uygulamalarına tanıyor;
+        // normal uygulamada istek "hata 14" (NO_CHANGE_TETHERING_PERMISSION) ile tamamen reddediliyordu.
         Object request = builderCls.getMethod("build").invoke(builder);
 
         Object callback = Proxy.newProxyInstance(cbCls.getClassLoader(), new Class<?>[]{cbCls}, (proxy, method, args) -> {
@@ -107,7 +106,8 @@ final class Hotspot {
                     Log.i(TAG, "Hotspot açıldı");
                     return null;
                 case "onTetheringFailed":
-                    String why = "Sistem reddetti" + (args != null && args.length > 0 ? " (hata " + args[0] + ")" : "");
+                    int code = args != null && args.length > 0 && args[0] instanceof Integer ? (Integer) args[0] : -1;
+                    String why = "Sistem reddetti (hata " + code + (code == 14 ? ": izin yok" : code == 13 ? ": operatör onayı" : code == 3 ? ": desteklenmiyor" : "") + ")";
                     Prefs.setLastHotspotResult(c, why);
                     Log.w(TAG, "Hotspot: " + why);
                     return null;
