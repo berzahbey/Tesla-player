@@ -43,6 +43,9 @@ public class KeeperService extends Service {
     private long lastHotspotTry = 0;
     private long lastWifiNudge = 0;
     private long lastWifiOff = 0;
+    private int offTries = 0;                 // Wi-Fi açıkken (bağlı değilken) yapılan hotspot denemeleri
+    private boolean wifiOnByUs = false, lastWifiOnState = false, userWifiOn = false;
+    private long wifiOnSince = 0, lastWifiConnAt = 0;
 
     private boolean isWifiOn() {
         try { return ((WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE)).isWifiEnabled(); } catch (Throwable t) { return false; }
@@ -193,27 +196,74 @@ public class KeeperService extends Service {
         }
     }
 
+    /*
+     * Kural: "Bildiği bir Wi-Fi varsa Wi-Fi, yoksa hotspot."
+     * Bu kutu çoğu ağda (5 GHz) Wi-Fi'a bağlıyken hotspot açamıyor; 2.4 GHz ağda ikisi birlikte olabiliyor.
+     *  - Elektrik gelince ~40 sn kayıtlı bir Wi-Fi'a bağlanması beklenir (otelde aynı yerdeysen Wi-Fi'da kalır).
+     *    Bağlanamazsa hotspot açılır (gerekirse Wi-Fi kapatılır).
+     *  - Wi-Fi 2 dk'dan uzun koparsa (otelden ayrıldın) hotspot'a geçilir.
+     *  - Box Wi-Fi'ı kendisi kapattıysa bir sonraki açılışta yeniden açar ve önce Wi-Fi'ı dener.
+     *  - Kullanıcı Wi-Fi'ı elle açtıysa ağ seçip şifre yazması için 5 dk beklenir.
+     */
+    private static final long BOOT_WIFI_WAIT_MS = 40_000, LOST_WIFI_MS = 120_000, USER_WIFI_GRACE_MS = 300_000;
+
     private void checkHotspot() {
         Boolean on = Hotspot.isEnabled(this);
         long now = System.currentTimeMillis();
+        boolean wifiOn = Wifi.isOn(this), wifiConn = Wifi.connected(this);
+        if (wifiOn && !lastWifiOnState) {
+            // Wi-Fi yeni açıldı: açılış penceresinden sonraysa bunu kullanıcı yaptı (ağ seçmesi için süre tanı)
+            wifiOnSince = now;
+            userWifiOn = now - bootAt >= BOOT_WIFI_WAIT_MS;
+        }
+        lastWifiOnState = wifiOn;
+        if (wifiConn) { lastWifiConnAt = now; offTries = 0; if (Prefs.wifiAutoOff(this)) Prefs.setWifiAutoOff(this, false); }
+
         if (Boolean.TRUE.equals(on)) {
             if (hotspotOnAt == 0) { hotspotOnAt = now; Log.i(TAG, "Hotspot açık"); saveBootInfo(); }
             return;
         }
         hotspotOnAt = 0;
-        // Bu kutu Wi-Fi'ye bağlıyken hotspot açamıyor: Wi-Fi açıksa önce kapat (hotspot her zaman öncelikli)
-        if (Wifi.connected(this) || isWifiOn()) {
-            if (now - lastWifiOff > 120_000) {
-                lastWifiOff = now;
-                String r = Wifi.turnOffViaUi(this);
-                Log.i(TAG, "Hotspot için Wi-Fi: " + r);
-                Prefs.setLastHotspotResult(this, "Wi-Fi açıktı, kapatılıyor (Box aynı anda ikisini yapamıyor)");
+
+        // 1) Açılış: önce kayıtlı Wi-Fi'ı dene
+        if (now - bootAt < BOOT_WIFI_WAIT_MS) {
+            if (!wifiOn && Prefs.wifiAutoOff(this) && !wifiOnByUs) {
+                // Erişilebilirlik hizmeti açılışta birkaç saniye geç bağlanabilir: hazır değilse sonraki turda tekrar dene
+                String r = Wifi.turnOnViaUi(this);
+                wifiOnByUs = !r.startsWith("Otomatik onay kapalı");
+                Log.i(TAG, "Açılış: Wi-Fi'ı Box kapatmıştı, kayıtlı ağlar için yeniden açılıyor: " + r);
             }
+            if (!wifiConn && (wifiOn || wifiOnByUs)) return;   // bağlanmasını bekle
+        }
+
+        // 2) Wi-Fi bağlı: Wi-Fi kazanır. Arada bir hotspot'u dene (2.4 GHz ağda birlikte açılabilir)
+        if (wifiConn) {
+            Prefs.setLastHotspotResult(this, "Wi-Fi'a bağlı (hotspot bu ağla birlikte açılmıyorsa kapalı kalır)");
+            if (now - lastHotspotTry < 120_000) return;
+            lastHotspotTry = now;
+            Hotspot.enable(this);
             return;
+        }
+
+        // 3) Wi-Fi yok: hotspot gerekli
+        if (wifiOn) {
+            if (lastWifiConnAt > 0 && now - lastWifiConnAt < LOST_WIFI_MS) return;          // kısa kopma: bekle
+            if (userWifiOn && now - wifiOnSince < USER_WIFI_GRACE_MS) return;              // kullanıcı ağ seçiyor
+            if (offTries >= 2) {                                                           // Wi-Fi açıkken olmadı: kapat
+                if (now - lastWifiOff > 30_000) {
+                    lastWifiOff = now;
+                    userWifiOn = false;
+                    Prefs.setWifiAutoOff(this, true);
+                    Log.i(TAG, "Wi-Fi yok, hotspot için Wi-Fi kapatılıyor: " + Wifi.turnOffViaUi(this));
+                    Prefs.setLastHotspotResult(this, "Wi-Fi bağlantısı yok: Wi-Fi kapatılıp hotspot açılıyor");
+                }
+                return;
+            }
         }
         // Çok sık deneme (sistem açarken birkaç saniye sürebilir)
         if (now - lastHotspotTry < (now - bootAt < FAST_FOR_MS ? 8_000 : 25_000)) return;
         lastHotspotTry = now;
+        if (wifiOn) offTries++;
         Hotspot.enable(this);
     }
 

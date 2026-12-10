@@ -137,9 +137,10 @@ public class AutoConfirmService extends AccessibilityService {
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null) return;
         try {
-            if ("wifioff".equals(Expect.what())) {
-                if (clickWifiSwitchOff(root)) {
-                    Log.i(TAG, "Wi-Fi kapatıldı (hotspot için)");
+            String w = Expect.what();
+            if ("wifioff".equals(w) || "wifion".equals(w)) {
+                if (clickWifiSwitch(root, "wifion".equals(w))) {
+                    Log.i(TAG, "Wi-Fi anahtarı: " + w);
                     Expect.clear();
                     performGlobalAction(GLOBAL_ACTION_BACK);
                 }
@@ -171,14 +172,14 @@ public class AutoConfirmService extends AccessibilityService {
         return false;
     }
 
-    /** Açık durumdaki Wi-Fi anahtarını bul ve kapat (Wi-Fi paneli / ayarları) */
-    private boolean clickWifiSwitchOff(AccessibilityNodeInfo root) {
+    /** Wi-Fi anahtarını bul ve istenen duruma getir (Wi-Fi paneli / ayarları) */
+    private boolean clickWifiSwitch(AccessibilityNodeInfo root, boolean wantOn) {
         for (String t : Arrays.asList("Kablosuz", "Wi-Fi", "Wi‑Fi", "WLAN", "Wi-Fi'yi kullan", "Use Wi-Fi")) {
             for (AccessibilityNodeInfo n : root.findAccessibilityNodeInfosByText(t)) {
                 AccessibilityNodeInfo sw = findSwitch(n.getParent() != null ? n.getParent() : n, 0);
                 if (sw == null && n.getParent() != null && n.getParent().getParent() != null) sw = findSwitch(n.getParent().getParent(), 0);
                 if (sw == null) continue;
-                if (!sw.isChecked()) { Expect.clear(); return false; }   // zaten kapalı
+                if (sw.isChecked() == wantOn) { Expect.clear(); performGlobalAction(GLOBAL_ACTION_BACK); return false; }   // zaten istenen durumda
                 AccessibilityNodeInfo c = sw.isClickable() ? sw : clickableAncestor(sw);
                 if (c != null) return c.performAction(AccessibilityNodeInfo.ACTION_CLICK);
             }

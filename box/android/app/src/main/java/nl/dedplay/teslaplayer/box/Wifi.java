@@ -122,27 +122,49 @@ final class Wifi {
      * Wi-Fi açılmışsa kapatılır: Android 10+ uygulamaya bunu doğrudan yaptırmıyor, Wi-Fi paneli açılır ve
      * Otomatik onay (erişilebilirlik) Wi-Fi anahtarını kapatır.
      */
-    static String turnOffViaUi(Context ctx) {
+    static String turnOffViaUi(Context ctx) { return switchViaUi(ctx, false); }
+    static String turnOnViaUi(Context ctx) { return switchViaUi(ctx, true); }
+
+    private static String switchViaUi(Context ctx, boolean on) {
         Context c = ctx.getApplicationContext();
         if (Build.VERSION.SDK_INT < 29) {
-            try { wm(c).setWifiEnabled(false); return "Wi-Fi kapatıldı"; } catch (Throwable ignored) {}
+            try { wm(c).setWifiEnabled(on); return on ? "Wi-Fi açıldı" : "Wi-Fi kapatıldı"; } catch (Throwable ignored) {}
         }
-        if (AutoConfirmService.instance == null) return "Otomatik onay kapalı: Wi-Fi kapatılamadı";
+        if (AutoConfirmService.instance == null) return "Otomatik onay kapalı: Wi-Fi " + (on ? "açılamadı" : "kapatılamadı");
         try {
             Intent i = new Intent(Build.VERSION.SDK_INT >= 29 ? Settings.Panel.ACTION_WIFI : Settings.ACTION_WIFI_SETTINGS)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            Expect.set("wifioff", 15_000);
+            Expect.set(on ? "wifion" : "wifioff", 15_000);
             c.startActivity(i);
-            return "Wi-Fi kapatılıyor";
+            return on ? "Wi-Fi açılıyor" : "Wi-Fi kapatılıyor";
         } catch (Throwable t) {
             Expect.clear();
             return "Wi-Fi paneli açılamadı: " + t.getMessage();
         }
     }
 
+    static boolean isOn(Context c) {
+        try { return wm(c).isWifiEnabled(); } catch (Throwable t) { return false; }
+    }
+
+    /** Wi-Fi üzerinden gerçekten internete çıkılıyor mu (Android'in doğruladığı bağlantı) */
+    static boolean hasInternet(Context c) {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) c.getSystemService(Context.CONNECTIVITY_SERVICE);
+            for (Network n : cm.getAllNetworks()) {
+                NetworkCapabilities nc = cm.getNetworkCapabilities(n);
+                if (nc != null && nc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                        && nc.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) return true;
+            }
+        } catch (Throwable ignored) {}
+        return false;
+    }
+
+
     static JSONObject status(Context c) throws Exception {
         WifiManager wm = wm(c);
-        return new JSONObject().put("enabled", wm.isWifiEnabled()).put("connected", connected(c)).put("networks", list(c))
+        return new JSONObject().put("enabled", wm.isWifiEnabled()).put("connected", connected(c)).put("internet", hasInternet(c))
+                .put("networks", list(c))
                 .put("android", Build.VERSION.SDK_INT);
     }
 }

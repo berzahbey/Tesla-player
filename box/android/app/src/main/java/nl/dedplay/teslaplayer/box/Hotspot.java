@@ -82,6 +82,31 @@ final class Hotspot {
         return result;
     }
 
+    /** Hotspot'u kapatır (otel modu: Box Wi-Fi'a geçerken). Açma ile aynı izinle çalışır. */
+    static String disable(Context ctx) {
+        Context c = ctx.getApplicationContext();
+        bypass();
+        try {
+            if (Build.VERSION.SDK_INT >= 30) {
+                Object tm = c.getSystemService("tethering");
+                Class.forName("android.net.TetheringManager").getMethod("stopTethering", int.class).invoke(tm, 0);
+            } else if (Build.VERSION.SDK_INT >= 26) {
+                ConnectivityManager cm = (ConnectivityManager) c.getSystemService(Context.CONNECTIVITY_SERVICE);
+                Method m = ConnectivityManager.class.getDeclaredMethod("stopTethering", int.class);
+                m.setAccessible(true);
+                m.invoke(cm, 0);
+            } else {
+                WifiManager wm = (WifiManager) c.getSystemService(Context.WIFI_SERVICE);
+                WifiManager.class.getMethod("setWifiApEnabled", android.net.wifi.WifiConfiguration.class, boolean.class).invoke(wm, null, false);
+            }
+            return "Hotspot kapatıldı";
+        } catch (Throwable t) {
+            Throwable cause = t.getCause() != null ? t.getCause() : t;
+            Log.w(TAG, "Hotspot kapatılamadı", cause);
+            return "Hotspot kapatılamadı: " + cause.getClass().getSimpleName();
+        }
+    }
+
     // Android 11+ : TetheringManager.startTethering(TetheringRequest, Executor, StartTetheringCallback)
     private static String enableTetheringManager(Context c) throws Exception {
         Object tm = c.getSystemService("tethering");

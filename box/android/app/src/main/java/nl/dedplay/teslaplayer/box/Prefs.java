@@ -20,6 +20,10 @@ final class Prefs {
         /* artık kullanılmıyor */
     }
 
+    /** Box Wi-Fi'ı hotspot için kendisi kapattı mı (açılışta yeniden açıp kayıtlı ağları dener) */
+    static boolean wifiAutoOff(Context c) { return get(c).getBoolean("wifiAutoOff", false); }
+    static void setWifiAutoOff(Context c, boolean v) { get(c).edit().putBoolean("wifiAutoOff", v).apply(); }
+
     /** Son hotspot denemesinin sonucu (kurulum ekranında gösterilir) */
     static String lastHotspotResult(Context c) {
         return get(c).getString("hotspotResult", "");

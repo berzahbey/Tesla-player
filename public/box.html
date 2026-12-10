@@ -139,8 +139,15 @@
     <div class="card">
       <h3>Bağlantı</h3>
       <div class="info" id="conn"></div>
-      <div class="hint">Box interneti <b>SIM'den</b> alır ve hotspot ile paylaşır. Bu kutu aynı anda hem Wi‑Fi ağına bağlanıp
-        hem hotspot açamıyor; bu yüzden Box'un Wi‑Fi'ı hep kapalı tutulur (açılırsa Box kendisi kapatır, hotspot geri gelir).</div>
+      <div class="st-row" style="gap:8px;flex-wrap:wrap">
+        <button id="wifi-btn">Wi‑Fi ayarları (otel)</button>
+        <button class="sec" id="wifi-off">Wi‑Fi'ı kapat, hotspot'a dön</button>
+      </div>
+      <div class="msg" id="wifi-msg"></div>
+      <div class="hint"><b>Bildiği bir Wi‑Fi varsa Wi‑Fi, yoksa hotspot.</b> Elektrik gelince Box ~40 sn kayıtlı bir Wi‑Fi'a
+        bağlanmayı bekler (otelde aynı yerdeysen Wi‑Fi'da kalır); bağlanamazsa hotspot açılır, internet SIM'den gelir.
+        Wi‑Fi 2 dk'dan uzun koparsa Box kendiliğinden hotspot'a geçer. Wi‑Fi'ı elle açınca ağ seçmen için 5 dk süren var.
+        Bazı ağlarda (genelde 5 GHz) Wi‑Fi'a bağlıyken hotspot açılamaz. Otel giriş sayfası çıkarsa Kutunun ekranı → Bildirimler.</div>
     </div>
   </aside>
   <div id="right">
@@ -603,6 +610,15 @@ function renderConn() {
   rows.push(['Bu sayfa', esc(location.host)]);
   $('conn').innerHTML = rows.map(([k, v]) => `<span>${esc(k)}</span><b>${v}</b>`).join('');
 }
+$('wifi-btn').addEventListener('click', async () => {
+  const j = await post('/api/device/wifi/settings');
+  if (j.error) return msg('wifi-msg', j.error, true);
+  location.href = '/ekran';
+});
+$('wifi-off').addEventListener('click', async () => {
+  const j = await post('/api/device/wifi/off');
+  msg('wifi-msg', j.error || j.message, !!j.error);
+});
 $('st-btn').addEventListener('click', async () => {
   const b = $('st-btn');
   b.disabled = true; b.textContent = 'Ölçülüyor… (~20 sn)';
