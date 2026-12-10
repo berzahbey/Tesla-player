@@ -319,7 +319,10 @@ function safeResolve(relPath) {
     return target;
   }
   const root = path.normalize(MEDIA_ROOT);
-  const target = path.normalize(path.join(root, relPath || ''));
+  // Dosyalar sayfası tek kökü "Medya" adıyla gösteriyor ("Medya/Filmler/x.mkv"): bu ad klasör değil, atla
+  let rel = String(relPath || '');
+  if ((rel === 'Medya' || rel.startsWith('Medya/')) && !fs.existsSync(path.join(root, 'Medya'))) rel = rel.slice(5);
+  const target = path.normalize(path.join(root, rel));
   if (!target.startsWith(root)) {
     throw new Error('Geçersiz yol');
   }
