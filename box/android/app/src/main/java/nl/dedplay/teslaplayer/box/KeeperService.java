@@ -42,6 +42,11 @@ public class KeeperService extends Service {
     private long startedAt;
     private long lastHotspotTry = 0;
     private long lastWifiNudge = 0;
+    private long lastWifiOff = 0;
+
+    private boolean isWifiOn() {
+        try { return ((WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE)).isWifiEnabled(); } catch (Throwable t) { return false; }
+    }
     private long hotspotOnAt = 0;
     private String startedBy = "";
     private long bootAt = System.currentTimeMillis();   // bekçinin başladığı an (sunucu yeniden başlasa da değişmez)
@@ -150,7 +155,6 @@ public class KeeperService extends Service {
             try {
                 checkServer();
                 checkHotspot();
-                checkWifi();
                 checkUpdate();
                 BootJob.arm(KeeperService.this);   // yedek başlatıcıyı ileri ertele (kutu açıkken çalışmasın)
                 saveBootInfo();
@@ -197,9 +201,16 @@ public class KeeperService extends Service {
             return;
         }
         hotspotOnAt = 0;
-        // Açılışta Wi-Fi'ye kayıtlı ağa bağlanması için ~15 sn fırsat ver (bazı kutularda hotspot önce açılırsa
-        // Wi-Fi bağlanamıyor); bağlandıysa ya da süre dolduysa hotspot hemen açılır
-        if (now - bootAt < 15_000 && !Wifi.connected(this)) return;
+        // Bu kutu Wi-Fi'ye bağlıyken hotspot açamıyor: Wi-Fi açıksa önce kapat (hotspot her zaman öncelikli)
+        if (Wifi.connected(this) || isWifiOn()) {
+            if (now - lastWifiOff > 120_000) {
+                lastWifiOff = now;
+                String r = Wifi.turnOffViaUi(this);
+                Log.i(TAG, "Hotspot için Wi-Fi: " + r);
+                Prefs.setLastHotspotResult(this, "Wi-Fi açıktı, kapatılıyor (Box aynı anda ikisini yapamıyor)");
+            }
+            return;
+        }
         // Çok sık deneme (sistem açarken birkaç saniye sürebilir)
         if (now - lastHotspotTry < (now - bootAt < FAST_FOR_MS ? 8_000 : 25_000)) return;
         lastHotspotTry = now;

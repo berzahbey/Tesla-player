@@ -137,6 +137,14 @@ public class AutoConfirmService extends AccessibilityService {
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null) return;
         try {
+            if ("wifioff".equals(Expect.what())) {
+                if (clickWifiSwitchOff(root)) {
+                    Log.i(TAG, "Wi-Fi kapatıldı (hotspot için)");
+                    Expect.clear();
+                    performGlobalAction(GLOBAL_ACTION_BACK);
+                }
+                return;
+            }
             if (clickPositive(root)) {
                 Log.i(TAG, "Otomatik onay: " + Expect.what() + " (" + pkg + ")");
                 Expect.clear();
@@ -161,6 +169,32 @@ public class AutoConfirmService extends AccessibilityService {
             }
         }
         return false;
+    }
+
+    /** Açık durumdaki Wi-Fi anahtarını bul ve kapat (Wi-Fi paneli / ayarları) */
+    private boolean clickWifiSwitchOff(AccessibilityNodeInfo root) {
+        for (String t : Arrays.asList("Kablosuz", "Wi-Fi", "Wi‑Fi", "WLAN", "Wi-Fi'yi kullan", "Use Wi-Fi")) {
+            for (AccessibilityNodeInfo n : root.findAccessibilityNodeInfosByText(t)) {
+                AccessibilityNodeInfo sw = findSwitch(n.getParent() != null ? n.getParent() : n, 0);
+                if (sw == null && n.getParent() != null && n.getParent().getParent() != null) sw = findSwitch(n.getParent().getParent(), 0);
+                if (sw == null) continue;
+                if (!sw.isChecked()) { Expect.clear(); return false; }   // zaten kapalı
+                AccessibilityNodeInfo c = sw.isClickable() ? sw : clickableAncestor(sw);
+                if (c != null) return c.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+            }
+        }
+        return false;
+    }
+
+    private static AccessibilityNodeInfo findSwitch(AccessibilityNodeInfo n, int depth) {
+        if (n == null || depth > 4) return null;
+        CharSequence cls = n.getClassName();
+        if (n.isCheckable() && cls != null && (cls.toString().contains("Switch") || cls.toString().contains("Toggle"))) return n;
+        for (int i = 0; i < n.getChildCount(); i++) {
+            AccessibilityNodeInfo r = findSwitch(n.getChild(i), depth + 1);
+            if (r != null) return r;
+        }
+        return null;
     }
 
     private static AccessibilityNodeInfo clickableAncestor(AccessibilityNodeInfo n) {

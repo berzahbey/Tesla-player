@@ -139,22 +139,8 @@
     <div class="card">
       <h3>Bağlantı</h3>
       <div class="info" id="conn"></div>
-      <div class="st-row"><button id="wifi-btn">Wi‑Fi'ye bağlan (otel, ev)</button></div>
-      <div class="hint">Box'ta Wi‑Fi ayarları açılır, Ekran sayfasında ağı seçip şifreyi Klavye ile girersin. Hotspot açık kalır,
-        bu adres değişmez. Otelin giriş sayfası çıkarsa Ekran'da <b>Bildirimler</b> → "Ağda oturum açın".</div>
-    </div>
-    <div class="card">
-      <h3>Kayıtlı Wi‑Fi ağları</h3>
-      <div class="hint" style="margin-top:0">Box elektriğe takılınca bunlardan hangisi yakındaysa ona <b>kendiliğinden</b> bağlanır
-        (ev, iPhone hotspot'u, 4G modem). Ağ adını büyük/küçük harfiyle aynen yaz.</div>
-      <div id="wn-list" class="info" style="margin-top:10px"></div>
-      <div class="st-row" style="flex-wrap:wrap;gap:8px">
-        <input id="wn-ssid" placeholder="Ağ adı (SSID)" autocomplete="off" autocapitalize="off" style="flex:1;min-width:140px">
-        <input id="wn-pass" placeholder="Şifre" type="password" autocomplete="off" style="flex:1;min-width:140px">
-        <button id="wn-save">Kaydet</button>
-      </div>
-      <div class="msg" id="wn-msg"></div>
-      <div class="hint" id="wn-boot"></div>
+      <div class="hint">Box interneti <b>SIM'den</b> alır ve hotspot ile paylaşır. Bu kutu aynı anda hem Wi‑Fi ağına bağlanıp
+        hem hotspot açamıyor; bu yüzden Box'un Wi‑Fi'ı hep kapalı tutulur (açılırsa Box kendisi kapatır, hotspot geri gelir).</div>
     </div>
   </aside>
   <div id="right">
@@ -617,37 +603,6 @@ function renderConn() {
   rows.push(['Bu sayfa', esc(location.host)]);
   $('conn').innerHTML = rows.map(([k, v]) => `<span>${esc(k)}</span><b>${v}</b>`).join('');
 }
-$('wifi-btn').addEventListener('click', async () => {
-  const j = await post('/api/device/wifi/settings');
-  if (j.error) return alert(j.error);
-  location.href = '/ekran';
-});
-// ---- Kayıtlı Wi-Fi ağları ----
-function wnRender(w, boot) {
-  const nets = (w && w.networks) || [];
-  $('wn-list').innerHTML = nets.length ? nets.map(n => `<span>📶</span><b style="display:flex;justify-content:space-between;gap:8px">${esc(n)}
-    <button class="sec" data-forget="${esc(n)}" style="padding:2px 10px">Çıkar</button></b>`).join('')
-    : '<span></span><b style="font-weight:400;color:#999">Henüz ağ eklenmedi</b>';
-  if (boot != null) $('wn-boot').textContent = boot ? 'Son açılış: ' + boot : '';
-}
-async function wnLoad() {
-  try { const j = await fetch('/api/device/wifi/status').then(r => r.json()); if (j.wifi) wnRender(j.wifi, j.boot || ''); } catch {}
-}
-$('wn-save').addEventListener('click', async () => {
-  const ssid = $('wn-ssid').value.trim(), password = $('wn-pass').value;
-  if (!ssid) return msg('wn-msg', 'Ağ adını yaz', true);
-  msg('wn-msg', 'Kaydediliyor…');
-  const j = await post('/api/device/wifi/save', { ssid, password });
-  msg('wn-msg', j.error || j.message, !!j.error);
-  if (!j.error) { $('wn-pass').value = ''; $('wn-ssid').value = ''; wnRender(j.wifi); }
-});
-$('wn-list').addEventListener('click', async e => {
-  const b = e.target.closest('[data-forget]');
-  if (!b) return;
-  const j = await post('/api/device/wifi/forget', { ssid: b.dataset.forget });
-  if (j.wifi) wnRender(j.wifi);
-});
-wnLoad(); setInterval(() => { if (!document.hidden) wnLoad(); }, 15000);
 $('st-btn').addEventListener('click', async () => {
   const b = $('st-btn');
   b.disabled = true; b.textContent = 'Ölçülüyor… (~20 sn)';

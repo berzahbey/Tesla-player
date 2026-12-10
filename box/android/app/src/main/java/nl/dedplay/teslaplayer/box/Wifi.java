@@ -117,6 +117,29 @@ final class Wifi {
         }
     }
 
+    /**
+     * Bu kutu aynı anda Wi-Fi ağına bağlanıp hotspot açamıyor (denendi: Android "Hata" veriyor).
+     * Wi-Fi açılmışsa kapatılır: Android 10+ uygulamaya bunu doğrudan yaptırmıyor, Wi-Fi paneli açılır ve
+     * Otomatik onay (erişilebilirlik) Wi-Fi anahtarını kapatır.
+     */
+    static String turnOffViaUi(Context ctx) {
+        Context c = ctx.getApplicationContext();
+        if (Build.VERSION.SDK_INT < 29) {
+            try { wm(c).setWifiEnabled(false); return "Wi-Fi kapatıldı"; } catch (Throwable ignored) {}
+        }
+        if (AutoConfirmService.instance == null) return "Otomatik onay kapalı: Wi-Fi kapatılamadı";
+        try {
+            Intent i = new Intent(Build.VERSION.SDK_INT >= 29 ? Settings.Panel.ACTION_WIFI : Settings.ACTION_WIFI_SETTINGS)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            Expect.set("wifioff", 15_000);
+            c.startActivity(i);
+            return "Wi-Fi kapatılıyor";
+        } catch (Throwable t) {
+            Expect.clear();
+            return "Wi-Fi paneli açılamadı: " + t.getMessage();
+        }
+    }
+
     static JSONObject status(Context c) throws Exception {
         WifiManager wm = wm(c);
         return new JSONObject().put("enabled", wm.isWifiEnabled()).put("connected", connected(c)).put("networks", list(c))

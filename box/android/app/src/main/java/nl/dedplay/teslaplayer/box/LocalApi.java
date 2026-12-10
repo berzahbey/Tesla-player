@@ -159,6 +159,8 @@ final class LocalApi {
             for (String[] v : Util.removableVolumes(c)) arr.put(new JSONObject().put("path", v[0]).put("description", v[1]));
             return new JSONObject().put("volumes", arr);
         }
+        // Kayıtlı Wi-Fi ağları ve son açılış bilgisi (sayfa GET ile okur)
+        if (p.equals("/wifi/status")) return ok("ok").put("wifi", Wifi.status(c)).put("boot", Prefs.get(c).getString("bootInfo", ""));
         if (!method.equals("POST")) return null;
         switch (p) {
             case "/screen/start": return ok(Screen.start(c)).put("screen", Screen.status());
@@ -202,7 +204,6 @@ final class LocalApi {
             case "/hotspot/auto": return ok("Hotspot her zaman açık");
             case "/wifi/save": return ok(Wifi.save(c, req.optString("ssid"), req.optString("password"))).put("wifi", Wifi.status(c));
             case "/wifi/forget": Wifi.forget(c, req.optString("ssid")); return ok("Listeden çıkarıldı").put("wifi", Wifi.status(c));
-            case "/wifi/status": return ok("ok").put("wifi", Wifi.status(c)).put("boot", Prefs.get(c).getString("bootInfo", ""));
             case "/bt/enable": return ok(Bt.setEnabled(c, req.optBoolean("on", true)));
             case "/bt/scan": return ok(Bt.scan(c));
             case "/bt/pair": return ok(Bt.pair(c, req.getString("address")));
