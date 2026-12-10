@@ -3133,7 +3133,8 @@ const mu = {
   repeat: 'all',        // off | all | one
   lastSave: 0,
   allLimit: 300,
-  pendingResume: null
+  pendingResume: null,
+  pendingOpen: null      // Dosyalar sayfasından "Oynat" ile gelen şarkı yolu
 };
 const muAudio = document.getElementById('mu-audio');
 const $mu = id => document.getElementById(id);
@@ -3206,6 +3207,28 @@ async function muLoadLibrary() {
   if (mu.lib && mu.lib.scanning) setTimeout(muLoadLibrary, 2500);
   muRender();
   if (mu.pendingResume && mu.lib && mu.lib.tracks.length) muApplyResume();
+  if (mu.pendingOpen && mu.lib && !mu.lib.scanning) muOpenPath(mu.pendingOpen);
+}
+
+// Dosyalar sayfasından açılan şarkı: Müzik'te, bulunduğu klasörün şarkılarıyla birlikte çal.
+// Kütüphanede yoksa (Müzik ayarlarında seçilmemiş klasör) Media Player'da çalınır.
+function muOpenPath(p) {
+  mu.pendingOpen = null;
+  const L = mu.lib;
+  const idx = L ? L.tracks.findIndex((t, i) => muPath(i) === p) : -1;
+  if (idx < 0) {
+    const mpBtn = document.querySelector('.tab-btn[data-tab="mediaplayer"]');
+    if (mpBtn) mpBtn.click();
+    playAudio(p);
+    return;
+  }
+  const dir = muDir(idx);
+  const ids = [];
+  L.tracks.forEach((t, i) => { if (L.dirs[t[0]] === dir) ids.push(i); });
+  ids.sort((a, b) => muCmp(L.tracks[a][1], L.tracks[b][1]));
+  mu.folder = dir;
+  muPlayList(ids, ids.indexOf(idx), { type: 'folder', key: dir }, false);
+  muRender();
 }
 
 // Klasörde (alt klasörler dahil) olan şarkılar
@@ -3796,9 +3819,16 @@ async function init() {
   const oynat = new URLSearchParams(location.search).get('oynat');
   if (oynat) {
     try { history.replaceState(null, '', location.pathname); } catch {}
-    const mpBtn = document.querySelector('.tab-btn[data-tab="mediaplayer"]');
-    if (mpBtn) mpBtn.click();
-    if (/\.(mp3|m4a|m4b|aac|flac|wav|ogg|opus|wma)$/i.test(oynat)) playAudio(oynat); else playVideo(oynat);
+    if (/\.(mp3|m4a|aac|flac|wav|ogg|opus|wma)$/i.test(oynat)) {
+      // Şarkı: Müzik sekmesinde (kütüphane yüklenince çalınır)
+      const muBtn = document.querySelector('.tab-btn[data-tab="music"]');
+      if (muBtn) muBtn.click();
+      mu.pendingOpen = oynat;
+    } else {
+      const mpBtn = document.querySelector('.tab-btn[data-tab="mediaplayer"]');
+      if (mpBtn) mpBtn.click();
+      if (/\.m4b$/i.test(oynat)) playAudio(oynat); else playVideo(oynat);
+    }
   }
   // Son kanalı hemen başlat (liste yüklenmesini bekleme)
   const lc = appState.lastChannel;
