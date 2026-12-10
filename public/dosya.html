@@ -618,7 +618,9 @@ function sheet(it) {
   const k = kind(it), local = !isRemote(it.path);
   const ops = [];
   if (it.type === 'folder') ops.push(['open', 'Aç', () => open(it.path)]);
-  else if (local && ['video', 'audio', 'image'].includes(k) || (local && /\.(pdf|txt)$/i.test(it.name))) ops.push(['open', k === 'image' ? 'Resmi aç' : k === 'file' ? 'Aç' : 'Oynat (yeni sekmede)', () => window.open('/stream?path=' + encodeURIComponent(it.path), '_blank')]);
+  // Video/ses: Tesla Player'ın kendi oynatıcısında (MKV vb. Safari'de tarayıcının yalın oynatıcısıyla açılmıyordu)
+  else if (local && (k === 'video' || k === 'audio')) ops.push(['open', 'Oynat (Tesla Player\'da)', () => window.open('/?oynat=' + encodeURIComponent(it.path), '_blank')]);
+  else if (local && (k === 'image' || /\.(pdf|txt)$/i.test(it.name))) ops.push(['open', k === 'image' ? 'Resmi aç' : 'Aç', () => window.open('/stream?path=' + encodeURIComponent(it.path), '_blank')]);
   if (mode === 'find' && it.folder) ops.push(['move', 'Bulunduğu klasörü aç', () => open(it.folder)]);
   if (isDedplayBackup(it)) ops.push(['restore', "dedplay'e yükle", () => dedplayRestore(it)]);
   if (it.type !== 'folder') ops.push(['dl', 'İndir', () => download([it])]);

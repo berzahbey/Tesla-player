@@ -3792,10 +3792,18 @@ async function init() {
   renderM3uPicker();
   renderXtreamAccounts();
 
+  // Dosyalar sayfasından "Oynat": /?oynat=<yol> → Media Player'da oynat (son kanal başlatılmaz)
+  const oynat = new URLSearchParams(location.search).get('oynat');
+  if (oynat) {
+    try { history.replaceState(null, '', location.pathname); } catch {}
+    const mpBtn = document.querySelector('.tab-btn[data-tab="mediaplayer"]');
+    if (mpBtn) mpBtn.click();
+    if (/\.(mp3|m4a|m4b|aac|flac|wav|ogg|opus|wma)$/i.test(oynat)) playAudio(oynat); else playVideo(oynat);
+  }
   // Son kanalı hemen başlat (liste yüklenmesini bekleme)
   const lc = appState.lastChannel;
-  restoreTab();
-  if (lc && lc.url && startTab() === 'iptv') {
+  if (!oynat) restoreTab();
+  if (!oynat && lc && lc.url && startTab() === 'iptv') {
     if (lc.xtream) playXtreamLive({ name: lc.name, url: lc.url, tsUrl: lc.tsUrl, key: lc.key });
     else playChannel(lc.name, lc.url);
   }
