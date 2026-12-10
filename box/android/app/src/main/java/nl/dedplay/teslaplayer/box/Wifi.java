@@ -1,0 +1,125 @@
+package nl.dedplay.teslaplayer.box;
+
+import android.content.Context;
+import android.content.Intent;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.wifi.WifiConfiguration;
+import android.net.wifi.WifiManager;
+import android.net.wifi.WifiNetworkSuggestion;
+import android.os.Build;
+import android.provider.Settings;
+import android.util.Log;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.Collections;
+
+/**
+ * Kutunun internete çıktığı Wi-Fi ağları (ev, iPhone hotspot'u, 4G modem, otel).
+ * Ağ, Android'in kendi kayıtlı ağlarına eklenir: kutu her açılışta (elektriğe takılınca) kendiliğinden bağlanır.
+ *  - Android 11+: sistemin "Bu ağ kaydedilsin mi?" penceresi açılır, Otomatik onay "Kaydet"e basar
+ *  - Android 10: ağ "önerilen ağ" olarak eklenir (ilk seferde bildirimden onay gerekebilir)
+ *  - Android 9 ve öncesi: ağ doğrudan kaydedilir
+ */
+final class Wifi {
+    private static final String TAG = "TeslaPlayerBox";
+    private Wifi() {}
+
+    private static WifiManager wm(Context c) {
+        return (WifiManager) c.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+    }
+
+    static String save(Context ctx, String ssid, String pass) throws Exception {
+        Context c = ctx.getApplicationContext();
+        ssid = ssid == null ? "" : ssid.trim();
+        if (ssid.isEmpty()) throw new Exception("Ağ adı boş");
+        if (pass == null) pass = "";
+        if (!pass.isEmpty() && pass.length() < 8) throw new Exception("Wi-Fi şifresi en az 8 karakter olmalı");
+        WifiManager wm = wm(c);
+        try { if (!wm.isWifiEnabled() && Build.VERSION.SDK_INT < 29) wm.setWifiEnabled(true); } catch (Throwable ignored) {}
+        String result;
+        if (Build.VERSION.SDK_INT >= 30) {
+            WifiNetworkSuggestion.Builder b = new WifiNetworkSuggestion.Builder().setSsid(ssid);
+            if (!pass.isEmpty()) b.setWpa2Passphrase(pass);
+            ArrayList<WifiNetworkSuggestion> list = new ArrayList<>(Collections.singletonList(b.build()));
+            Intent i = new Intent(Settings.ACTION_WIFI_ADD_NETWORKS)
+                    .putParcelableArrayListExtra(Settings.EXTRA_WIFI_NETWORK_LIST, list)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            Expect.set("wifi", 30_000);
+            c.startActivity(i);
+            result = "Kaydediliyor (Otomatik onay \"Kaydet\"e basar; açık değilse Ekran'dan Kaydet'e dokun)";
+        } else if (Build.VERSION.SDK_INT == 29) {
+            WifiNetworkSuggestion.Builder b = new WifiNetworkSuggestion.Builder().setSsid(ssid).setIsAppInteractionRequired(false);
+            if (!pass.isEmpty()) b.setWpa2Passphrase(pass);
+            int st = wm.addNetworkSuggestions(Collections.singletonList(b.build()));
+            if (st != WifiManager.STATUS_NETWORK_SUGGESTIONS_SUCCESS && st != WifiManager.STATUS_NETWORK_SUGGESTIONS_ERROR_ADD_DUPLICATE)
+                throw new Exception("Android ağı kabul etmedi (kod " + st + ")");
+            result = "Eklendi (ilk seferde kutuda çıkan bildirimden izin ver)";
+        } else {
+            WifiConfiguration wc = new WifiConfiguration();
+            wc.SSID = "\"" + ssid + "\"";
+            if (pass.isEmpty()) wc.allowedKeyManagement.set(WifiConfiguration.KeyMgmt.NONE);
+            else wc.preSharedKey = "\"" + pass + "\"";
+            int id = wm.addNetwork(wc);
+            if (id < 0) throw new Exception("Android ağı kaydetmedi");
+            wm.enableNetwork(id, false);
+            wm.saveConfiguration();
+            result = "Kaydedildi";
+        }
+        remember(c, ssid);
+        Log.i(TAG, "Wi-Fi ağı: " + ssid + " – " + result);
+        return result;
+    }
+
+    // Kutu ayarları sayfasında göstermek için ağ adlarını sakla (Android 10+ uygulamaya kayıtlı ağları göstermiyor)
+    private static void remember(Context c, String ssid) {
+        JSONArray a = list(c), out = new JSONArray();
+        out.put(ssid);
+        for (int i = 0; i < a.length(); i++) if (!ssid.equals(a.optString(i))) out.put(a.optString(i));
+        Prefs.get(c).edit().putString("wifiNets", out.toString()).apply();
+    }
+
+    static JSONArray list(Context c) {
+        try { return new JSONArray(Prefs.get(c).getString("wifiNets", "[]")); } catch (Throwable t) { return new JSONArray(); }
+    }
+
+    static void forget(Context c, String ssid) {
+        JSONArray a = list(c), out = new JSONArray();
+        for (int i = 0; i < a.length(); i++) if (!a.optString(i).equals(ssid)) out.put(a.optString(i));
+        Prefs.get(c).edit().putString("wifiNets", out.toString()).apply();
+    }
+
+    /** Wi-Fi ile (hotspot değil, istemci olarak) bir ağa bağlı mı */
+    static boolean connected(Context c) {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) c.getSystemService(Context.CONNECTIVITY_SERVICE);
+            for (Network n : cm.getAllNetworks()) {
+                NetworkCapabilities nc = cm.getNetworkCapabilities(n);
+                if (nc != null && nc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return true;
+            }
+        } catch (Throwable ignored) {}
+        return false;
+    }
+
+    /** Bağlı değilse Wi-Fi'yi dürt: açık değilse aç (eski Android), ağları taratır, yeniden bağlanmayı dener */
+    static void nudge(Context c) {
+        WifiManager wm = wm(c);
+        try {
+            if (!wm.isWifiEnabled() && Build.VERSION.SDK_INT < 29) wm.setWifiEnabled(true);
+            wm.startScan();
+            if (Build.VERSION.SDK_INT < 29) wm.reconnect();
+        } catch (Throwable t) {
+            Log.w(TAG, "Wi-Fi dürtme: " + t.getMessage());
+        }
+    }
+
+    static JSONObject status(Context c) throws Exception {
+        WifiManager wm = wm(c);
+        return new JSONObject().put("enabled", wm.isWifiEnabled()).put("connected", connected(c)).put("networks", list(c))
+                .put("android", Build.VERSION.SDK_INT);
+    }
+}

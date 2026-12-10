@@ -13,11 +13,11 @@ final class Prefs {
 
     /** Hotspot kapanınca uygulama kendisi yeniden açsın mı (varsayılan: evet) */
     static boolean autoHotspot(Context c) {
-        return get(c).getBoolean("autoHotspot", true);
+        return true;   // hotspot her zaman açık (kapatma seçeneği kaldırıldı)
     }
 
     static void setAutoHotspot(Context c, boolean v) {
-        get(c).edit().putBoolean("autoHotspot", v).apply();
+        /* artık kullanılmıyor */
     }
 
     /** Son hotspot denemesinin sonucu (kurulum ekranında gösterilir) */

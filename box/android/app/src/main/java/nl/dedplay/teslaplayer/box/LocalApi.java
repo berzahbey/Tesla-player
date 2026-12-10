@@ -199,7 +199,10 @@ final class LocalApi {
             }
             case "/screen/input": return screenInput(req);
             case "/hotspot/enable": return ok(Hotspot.enable(c));
-            case "/hotspot/auto": Prefs.setAutoHotspot(c, req.optBoolean("on", true)); return ok("Kaydedildi");
+            case "/hotspot/auto": return ok("Hotspot her zaman açık");
+            case "/wifi/save": return ok(Wifi.save(c, req.optString("ssid"), req.optString("password"))).put("wifi", Wifi.status(c));
+            case "/wifi/forget": Wifi.forget(c, req.optString("ssid")); return ok("Listeden çıkarıldı").put("wifi", Wifi.status(c));
+            case "/wifi/status": return ok("ok").put("wifi", Wifi.status(c)).put("boot", Prefs.get(c).getString("bootInfo", ""));
             case "/bt/enable": return ok(Bt.setEnabled(c, req.optBoolean("on", true)));
             case "/bt/scan": return ok(Bt.scan(c));
             case "/bt/pair": return ok(Bt.pair(c, req.getString("address")));

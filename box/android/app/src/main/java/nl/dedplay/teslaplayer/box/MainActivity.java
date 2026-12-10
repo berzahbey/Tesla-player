@@ -162,10 +162,8 @@ public class MainActivity extends Activity {
             ui.post(() -> Toast.makeText(this, "Hotspot: " + r, Toast.LENGTH_LONG).show());
         }).start()));
         root.addView(button("Hotspot adı ve şifresi (Android ayarları)", v -> openTetherSettings()));
-        autoHotspotBtn = button("", v -> {
-            Prefs.setAutoHotspot(this, !Prefs.autoHotspot(this));
-            render();
-        });
+        autoHotspotBtn = button("", v -> {});
+        autoHotspotBtn.setEnabled(false);
         root.addView(autoHotspotBtn);
 
         root.addView(text("İnternet (SIM)", 22, true));
@@ -202,7 +200,7 @@ public class MainActivity extends Activity {
         if (pend > BuildConfig.VERSION_CODE) s.append("\n\nYeni sürüm var: 1.0.").append(pend).append(" → \"Güncellemeleri denetle\"");
         status.setText(s.toString());
 
-        autoHotspotBtn.setText("Hotspot kapanınca otomatik aç: " + (Prefs.autoHotspot(this) ? "AÇIK" : "KAPALI"));
+        autoHotspotBtn.setText("Hotspot her zaman açık (kapanırsa kendiliğinden yeniden açılır)");
 
         // Adım düğmelerini yalnızca durumları değişince yeniden çiz (yoksa kumandanın seçimi kaybolur)
         boolean notif = Build.VERSION.SDK_INT < 33

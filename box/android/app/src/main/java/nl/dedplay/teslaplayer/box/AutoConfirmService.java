@@ -33,9 +33,9 @@ public class AutoConfirmService extends AccessibilityService {
             "com.android.systemui"));
     // Olumlu düğme yazıları (Türkçe / İngilizce); önce Android'in standart "button1"i denenir
     private static final List<String> POSITIVE = Arrays.asList(
-            "Eşle", "Eşleştir", "İzin ver", "Yükle", "Güncelle", "Tamam", "Evet", "Aç", "Şimdi başlat", "Başlat",
+            "Kaydet", "Eşle", "Eşleştir", "İzin ver", "Yükle", "Güncelle", "Tamam", "Evet", "Aç", "Şimdi başlat", "Başlat",
             "Uygulamayı kullanırken", "Uygulama kullanılırken", "Uygulamayı kullanırken izin ver", "Yalnızca bu sefer",
-            "Pair", "Allow", "Install", "Update", "OK", "Yes", "Turn on", "Start now", "Start",
+            "Save", "Pair", "Allow", "Install", "Update", "OK", "Yes", "Turn on", "Start now", "Start",
             "While using the app", "Allow while using the app", "Only this time");
 
     @Override

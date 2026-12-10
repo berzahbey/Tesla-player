@@ -41,9 +41,17 @@ public class KeeperService extends Service {
     private int failedChecks = 0;
     private long startedAt;
     private long lastHotspotTry = 0;
+    private long lastWifiNudge = 0;
+    private long hotspotOnAt = 0;
+    private String startedBy = "";
+    private long bootAt = System.currentTimeMillis();   // bekçinin başladığı an (sunucu yeniden başlasa da değişmez)
+    // Açılışta hotspot sık denenir (ilk 3 dk 5 sn'de bir), sonra 30 sn'de bir
+    private static final long FAST_MS = 5_000, FAST_FOR_MS = 180_000;
 
-    static void start(Context c) {
-        Intent i = new Intent(c, KeeperService.class);
+    static void start(Context c) { start(c, "uygulama"); }
+
+    static void start(Context c, String why) {
+        Intent i = new Intent(c, KeeperService.class).putExtra("why", why);
         try {
             if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i);
             else c.startService(i);
@@ -90,11 +98,34 @@ public class KeeperService extends Service {
         // Kutu ayarları sayfasının kullandığı yerel kontrol kapısı (127.0.0.1:8081)
         LocalApi.start(this);
         handler.post(tick);
+        handler.post(fastHotspot);
+        BootJob.arm(this);
+    }
+
+    private final Runnable fastHotspot = new Runnable() {
+        @Override public void run() {
+            try { checkHotspot(); } catch (Throwable t) { Log.w(TAG, "Hotspot", t); }
+            if (System.currentTimeMillis() - bootAt < FAST_FOR_MS && hotspotOnAt == 0) handler.postDelayed(this, FAST_MS);
+        }
+    };
+
+    /** Kutu ayarları sayfasında gösterilir: son açılışta bekçi ne zaman/ne ile başladı, hotspot ne zaman açıldı */
+    private void saveBootInfo() {
+        long upSec = android.os.SystemClock.elapsedRealtime() / 1000;
+        String hs = hotspotOnAt > 0 ? (" · hotspot " + ((hotspotOnAt - bootAt) / 1000) + " sn sonra açıldı") : " · hotspot henüz açılmadı";
+        String wifi = Wifi.connected(this) ? " · Wi-Fi bağlı" : " · Wi-Fi bağlı değil";
+        Prefs.get(this).edit().putString("bootInfo", "Bekçi " + startedBy + " ile başladı (kutu açıldıktan "
+                + (upSec - (System.currentTimeMillis() - bootAt) / 1000) + " sn sonra)" + hs + wifi).apply();
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         goForeground();
+        if (startedBy.isEmpty()) {
+            startedBy = intent != null && intent.getStringExtra("why") != null ? intent.getStringExtra("why") : "sistem";
+            Log.i(TAG, "Bekçi başladı: " + startedBy);
+            saveBootInfo();
+        }
         if (!bound) bindNode();
         return START_STICKY;
     }
@@ -119,7 +150,10 @@ public class KeeperService extends Service {
             try {
                 checkServer();
                 checkHotspot();
+                checkWifi();
                 checkUpdate();
+                BootJob.arm(KeeperService.this);   // yedek başlatıcıyı ileri ertele (kutu açıkken çalışmasın)
+                saveBootInfo();
                 updateNotification();
             } catch (Throwable t) {
                 Log.e(TAG, "Bekçi turu hatası", t);
@@ -156,14 +190,29 @@ public class KeeperService extends Service {
     }
 
     private void checkHotspot() {
-        if (!Prefs.autoHotspot(this)) return;
         Boolean on = Hotspot.isEnabled(this);
-        if (Boolean.TRUE.equals(on)) return;
-        // Çok sık deneme (sistem açarken birkaç saniye sürebilir)
         long now = System.currentTimeMillis();
-        if (now - lastHotspotTry < 25_000) return;
+        if (Boolean.TRUE.equals(on)) {
+            if (hotspotOnAt == 0) { hotspotOnAt = now; Log.i(TAG, "Hotspot açık"); saveBootInfo(); }
+            return;
+        }
+        hotspotOnAt = 0;
+        // Açılışta Wi-Fi'ye kayıtlı ağa bağlanması için ~15 sn fırsat ver (bazı kutularda hotspot önce açılırsa
+        // Wi-Fi bağlanamıyor); bağlandıysa ya da süre dolduysa hotspot hemen açılır
+        if (now - bootAt < 15_000 && !Wifi.connected(this)) return;
+        // Çok sık deneme (sistem açarken birkaç saniye sürebilir)
+        if (now - lastHotspotTry < (now - bootAt < FAST_FOR_MS ? 8_000 : 25_000)) return;
         lastHotspotTry = now;
         Hotspot.enable(this);
+    }
+
+    /** Kayıtlı bir ağa bağlı değilse Wi-Fi'yi dakikada bir dürt (tarama → kayıtlı ağ görünürse Android bağlanır) */
+    private void checkWifi() {
+        if (Wifi.connected(this)) return;
+        long now = System.currentTimeMillis();
+        if (now - lastWifiNudge < 60_000) return;
+        lastWifiNudge = now;
+        Wifi.nudge(this);
     }
 
     private void checkUpdate() {
@@ -219,6 +268,21 @@ public class KeeperService extends Service {
     private void updateNotification() {
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         try { nm.notify(NOTIF_ID, buildNotification()); } catch (Throwable ignored) {}
+    }
+
+    // Uygulama "son uygulamalar"dan kaydırılıp kapatılırsa (bazı kutular bununla servisi de öldürüyor) 3 sn sonra yeniden başla
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        Log.w(TAG, "Uygulama kapatıldı, bekçi yeniden başlatılacak");
+        try {
+            android.app.AlarmManager am = (android.app.AlarmManager) getSystemService(ALARM_SERVICE);
+            int fl = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
+            Intent i = new Intent(this, KeeperService.class).putExtra("why", "kapatıldıktan sonra");
+            PendingIntent pi = Build.VERSION.SDK_INT >= 26 ? PendingIntent.getForegroundService(this, 7, i, fl) : PendingIntent.getService(this, 7, i, fl);
+            am.set(android.app.AlarmManager.ELAPSED_REALTIME_WAKEUP, android.os.SystemClock.elapsedRealtime() + 3000, pi);
+        } catch (Throwable t) { Log.w(TAG, "Yeniden başlatma alarmı", t); }
+        BootJob.arm(this);
+        super.onTaskRemoved(rootIntent);
     }
 
     @Override
