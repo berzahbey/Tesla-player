@@ -8,6 +8,7 @@
 // Türler: OPEN (istek başlığı, JSON), DATA, END, RESP (yanıt başlığı, JSON), ABORT, PAUSE, RESUME
 'use strict';
 const crypto = require('crypto');
+const os = require('os');
 const http = require('http');
 const https = require('https');
 
@@ -236,12 +237,13 @@ ${wrong ? '<div class="e">Şifre yanlış.</div>' : ''}</form></html>`);
 // ================= kutu tarafı (istemci) =================
 function startBoxClient({ url, key, localPort, name = 'kutu', log = console.log }) {
   const st = { state: 'connecting', error: '', since: 0, url };
-  let delay = 2000, timer = null, current = null, stopped = false;
+  let delay = 2000, timer = null, current = null, stopped = false, gen = 0;   // gen: yalnızca en son deneme geçerli
   const target = new URL('/api/box-tunnel', url);
   const mod = target.protocol === 'https:' ? https : http;
 
   function connect() {
     if (stopped) return;
+    const my = ++gen;
     st.state = 'connecting';
     const wsKey = crypto.randomBytes(16).toString('base64');
     const req = mod.request({
@@ -251,6 +253,7 @@ function startBoxClient({ url, key, localPort, name = 'kutu', log = console.log 
       timeout: 20000
     });
     req.on('upgrade', (res, socket, head) => {
+      if (my !== gen) { socket.destroy(); return; }   // bu arada daha yeni bir deneme başladı
       const want = crypto.createHash('sha1').update(wsKey + WS_GUID).digest('base64');
       if (res.headers['sec-websocket-accept'] !== want) { socket.destroy(); return retry('geçersiz yanıt'); }
       socket.setKeepAlive(true, 15000);
@@ -263,21 +266,48 @@ function startBoxClient({ url, key, localPort, name = 'kutu', log = console.log 
       m.onframe = (type, id, p) => { try { onFrame(m, type, id, p); } catch (e) { log('kutu tüneli: istek hatası ' + e.message); try { m.send(T.ABORT, id); } catch {} } };
       const ping = setInterval(() => {
         if (m.ws.closed) return clearInterval(ping);
-        if (Date.now() - m.ws.lastSeen > 70000) { log('kutu tüneli: yanıt yok, yeniden bağlanılıyor'); return m.ws.close(); }
+        if (Date.now() - m.ws.lastSeen > 45000) { log('kutu tüneli: yanıt yok, yeniden bağlanılıyor'); return m.ws.close(); }
         m.ws.ping();
-      }, 20000);
-      m.ws.onclose = () => { clearInterval(ping); m.closeAll(); if (current === m) current = null; retry('bağlantı koptu'); };
+      }, 15000);
+      m.ws.onclose = () => { clearInterval(ping); m.closeAll(); if (current === m) current = null; if (my === gen) retry('bağlantı koptu'); };
     });
     req.on('response', res => {
       res.resume();
+      if (my !== gen) return;
       retry(res.statusCode === 403 ? 'şifre yanlış (dedplay\'deki BOX_TUNNEL_KEY ile aynı olmalı)' :
         res.statusCode === 404 || res.statusCode === 400 ? 'dedplay\'deki Tesla Player güncel değil ya da tünel kapalı (BOX_TUNNEL_KEY yok)' :
         'sunucu yanıtı ' + res.statusCode);
     });
     req.on('timeout', () => req.destroy(new Error('zaman aşımı')));
-    req.on('error', e => retry(e.message));
+    req.on('error', e => { if (my === gen) retry(e.message); });
     req.end();
   }
+  // İnternet yolu değişince (Wi-Fi koptu → SIM, ya da tersi) eski bağlantı ölü kalır ama bunu ancak sessizlikten
+  // anlayabiliyorduk (~2 dk). Ağ adreslerine 3 sn'de bir bak: değişince tüneli hemen yeniden kur.
+  // Hotspot arayüzü (kutunun kendi yayını) internet yolu değil: sayılmaz.
+  function netSig() {
+    const out = [];
+    for (const [name, list] of Object.entries(os.networkInterfaces())) {
+      if (/^(lo|ap|swlan|softap|wlan1|p2p|dummy|tun)/.test(name)) continue;
+      for (const a of list || []) if (a.family === 'IPv4' || a.family === 4) if (!a.internal && !a.address.startsWith('192.168.43.')) out.push(name + '=' + a.address);
+    }
+    return out.sort().join(',');
+  }
+  let lastSig = netSig();
+  const netWatch = setInterval(() => {
+    if (stopped) return clearInterval(netWatch);
+    const sig = netSig();
+    if (sig === lastSig) return;
+    log('kutu tüneli: ağ değişti (' + (lastSig || 'yok') + ' → ' + (sig || 'yok') + '), yeniden bağlanılıyor');
+    lastSig = sig;
+    if (!sig) return;                       // hiç internet yolu yok: gelince tekrar denenecek
+    delay = 2000;
+    if (timer) { clearTimeout(timer); timer = null; }
+    if (current) { const m = current; current = null; m.ws.onclose = null; try { m.ws.close(); } catch {} m.closeAll(); }
+    connect();
+  }, 3000);
+  if (netWatch.unref) netWatch.unref();
+
   function retry(why) {
     if (stopped || timer) return;
     st.state = 'error'; st.error = why;
