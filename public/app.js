@@ -3708,6 +3708,7 @@ muAudio.addEventListener('playing', () => { mu.errStreak = 0; });
 document.addEventListener('play', e => {
   const el = e.target;
   if (!(el instanceof HTMLMediaElement)) return;
+  if (el.id === 'bg-audio' && !bg) return;   // iPhone'un sessiz hazırlama sesi
   if (el === muAudio) {
     document.querySelectorAll('video, audio').forEach(m => { if (m !== muAudio && !m.paused) m.pause(); });
   } else if (!muAudio.paused) muAudio.pause();
@@ -3823,21 +3824,48 @@ function steerZap(step, how) {
 }
 // Medya tuşları: müzik çalıyorsa müzik, canlı TV'de kanal, filmde sarma
 function musicActive() { return !!(muAudio && muAudio.getAttribute('src') && !muAudio.paused); }
+// En son ne çaldı? Kilit ekranında ▶ / ⏭ hep ona gider (radyo durdurulunca müziğe atlamasın)
+let lastMedia = '';
+document.addEventListener('play', e => {
+  const el = e.target;
+  if (!(el instanceof HTMLMediaElement)) return;
+  if (el.id === 'bg-audio') { if (bg) lastMedia = 'video'; return; }   // iPhone'un sessiz "hazırlama" sesi sayılmaz
+  lastMedia = { 'rd-audio': 'radio', 'mu-audio': 'music', 'bk-audio': 'book' }[el.id] || 'video';
+}, true);
+function radioLast() { return lastMedia === 'radio' && !!rd.cur; }
+// Kilit ekranında radyoyu duraklat: yayını hemen kapatma, yoksa iPhone "Şimdi Çalıyor"u müziğe verir
+let rdPauseTimer = null;
+function rdLockPause() {
+  rd.want = false;
+  clearTimeout(rd.retryTimer);
+  rdAudio.pause();
+  rdStatus('');
+  rdSyncButtons();
+  clearTimeout(rdPauseTimer);
+  rdPauseTimer = setTimeout(() => { if (!rd.want && rdAudio.paused && !rd.hls) rdTeardown(); }, 120000);   // 2 dk sonra bağlantıyı bırak
+}
 if ('mediaSession' in navigator) {
   const set = (a, fn) => { try { navigator.mediaSession.setActionHandler(a, fn); } catch {} };
-  set('play', () => { if (rd.want && rd.cur && !rdActive()) return rdPlay(rd.cur); if (bk.recent && bkAudio.getAttribute('src')) return bkAudio.play().catch(() => {}); if (musicActive() || (muAudio.getAttribute('src') && activeVideo().paused && !movie.active)) muAudio.play().catch(() => {}); else nowTarget().play().catch(() => {}); });
-  set('pause', () => { if (rdActive()) return rdStop(); if (bkActive()) return bkAudio.pause(); if (musicActive()) muAudio.pause(); else nowTarget().pause(); });
+  set('play', () => {
+    if (radioLast()) { clearTimeout(rdPauseTimer); if (!rdActive()) rdPlay(rd.cur); return; }   // canlı yayın: baştan bağlan
+    if (rd.want && rd.cur && !rdActive()) return rdPlay(rd.cur);
+    if (lastMedia === 'book' && bkAudio.getAttribute('src')) return bkAudio.play().catch(() => {});
+    if (bk.recent && bkAudio.getAttribute('src')) return bkAudio.play().catch(() => {});
+    if (lastMedia === 'video') return nowTarget().play().catch(() => {});
+    if (musicActive() || (muAudio.getAttribute('src') && activeVideo().paused && !movie.active)) muAudio.play().catch(() => {}); else nowTarget().play().catch(() => {});
+  });
+  set('pause', () => { if (rdActive() || (radioLast() && rd.want)) return rdLockPause(); if (bkActive()) return bkAudio.pause(); if (musicActive()) muAudio.pause(); else nowTarget().pause(); });
   set('seekbackward', () => { if (bkActive()) bkSkip(-30); else seekAnyBy(-10); });
   set('seekforward', () => { if (bkActive()) bkSkip(30); else seekAnyBy(30); });
   set('nexttrack', () => {
-    if (rdActive()) return rdStep(1);
+    if (rdActive() || radioLast()) return rdStep(1);
     if (bkActive()) return bkSkip(30);
     if (musicActive()) return muNext(false);
     if (liveChannelPlaying()) return steerZap(1, 'medya ileri');
     seekAnyBy(30);
   });
   set('previoustrack', () => {
-    if (rdActive()) return rdStep(-1);
+    if (rdActive() || radioLast()) return rdStep(-1);
     if (bkActive()) return bkSkip(-30);
     if (musicActive()) return muPrev();
     if (liveChannelPlaying()) return steerZap(-1, 'medya geri');
@@ -4924,6 +4952,7 @@ function rdInit() {
   });
   // Başka bir şey çalmaya başlarsa radyo dursun
   document.addEventListener('play', e => {
+    if (e.target.id === 'bg-audio' && !bg) return;   // iPhone'un sessiz hazırlama sesi
     if (e.target !== rdAudio && e.target instanceof HTMLMediaElement && (rd.want || !rdAudio.paused)) rdStop();
   }, true);
   rd.nowTimer = setInterval(rdPollNow, 8000);
