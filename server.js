@@ -2809,6 +2809,43 @@ app.post('/api/session/stop', (req, res) => {
   res.json({ ok: true });
 });
 
+// ---- Canlı kanal, yalnızca ses (iPhone ekranı kilitliyken) ----
+// Kilit ekranında görüntü gösterilmiyor ama yayın adresi çalınırsa görüntü de indiriliyor (UHD'de saatte GB'larca
+// mobil veri, boşuna pil). Burada kanalın sadece sesi ~96 kbps AAC olarak akıtılır.
+app.get('/api/live-audio', (req, res) => {
+  if (!HAS_FFMPEG) return res.status(501).send('ffmpeg yok');
+  let src = String(req.query.src || '');
+  if (src.startsWith('/') && !src.startsWith('//')) src = `http://127.0.0.1:${PORT}${src}`;   // kendi oturumumuz / aracımız
+  else if (/^https?:\/\//i.test(src)) src = `http://127.0.0.1:${PORT}/api/xtream-stream?url=${encodeURIComponent(src)}`;
+  else return res.status(400).send('Adres geçersiz');
+  const args = ['-hide_banner', '-loglevel', 'error', '-fflags', '+genpts+discardcorrupt',
+    '-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_delay_max', '5', '-rw_timeout', '15000000'];
+  if (/\.m3u8(\?|$)|m3u8/i.test(src)) {
+    args.push('-live_start_index', '-2', '-http_multiple', '0', '-allowed_extensions', 'ALL');
+    if (hlsPickyOpt) args.push('-extension_picky', '0');
+  }
+  args.push('-analyzeduration', '2000000', '-i', src, '-vn', '-map', '0:a:0', '-c:a', 'aac', '-b:a', '96k', '-ac', '2',
+    '-f', 'adts', 'pipe:1');
+  const ff = ffSpawn(FFMPEG_BIN, args);
+  let started = false;
+  const kill = () => { try { ff.kill('SIGKILL'); } catch {} };
+  req.on('close', kill);
+  ff.stdout.on('data', d => {
+    if (!started) {
+      started = true;
+      res.writeHead(200, { 'Content-Type': 'audio/aac', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+    }
+    res.write(d);
+  });
+  let err = '';
+  ff.stderr.on('data', d => { if (err.length < 2000) err += d; });
+  ff.on('exit', code => {
+    if (code && err) console.error('canlı ses ffmpeg:', redact(err.trim().split('\n').slice(-2).join(' | ')));
+    if (!started && !res.headersSent) res.status(502).send('Ses alınamadı'); else res.end();
+  });
+  ff.on('error', () => { if (!res.headersSent) res.status(500).send('ffmpeg başlatılamadı'); });
+});
+
 // ---- Sürüş modu (Tesla): araç hareket halindeyken Tesla tarayıcısı <video> öğesini donduruyor.
 // Görüntü <canvas>'a JSMpeg ile çizilirse etkilenmiyor. Burada kanal/film ffmpeg ile MPEG-1 + MP2
 // olarak MPEG-TS'e çevrilip HTTP üzerinden akıtılır (gerçek zamanlı). Diğer cihazlar bu ucu kullanmaz.

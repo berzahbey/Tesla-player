@@ -2746,8 +2746,14 @@ function bgHandoff() {
   if (!src || src.startsWith('blob:')) return;
   const live = v === iptvVideo && !(movie.active && movie.ctx === iptvCtx);
   const t = v.currentTime;
-  bg = { video: v, src, live, h: h && h.url ? h : null };
-  bgAudio.src = src;
+  bg = { video: v, src, live, h: h && h.url ? h : null, audioOnly: false };
+  // Canlı kanal: görüntüyü boşuna indirme, sunucudan yalnızca sesi al (pil + mobil veri tasarrufu)
+  if (live && serverHasFfmpeg) {
+    const u = new URL(src, location.href);
+    const rel = u.origin === location.origin ? u.pathname + u.search : u.href;
+    bg.audioOnly = true;
+    bgAudio.src = '/api/live-audio?src=' + encodeURIComponent(rel);
+  } else bgAudio.src = src;
   if (!live && t > 0) bgAudio.addEventListener('loadedmetadata', () => { try { bgAudio.currentTime = t; } catch {} }, { once: true });
   const p = bgAudio.play();
   if (p && p.catch) p.catch(e => dbg('arka plan sesi başlamadı: ' + (e && e.message)));
@@ -2780,6 +2786,13 @@ function bgStop() {
   bg = null;
   bgAudio.pause(); bgAudio.removeAttribute('src'); bgAudio.load();
 }
+bgAudio.addEventListener('error', () => {
+  if (!bg || !bg.audioOnly) return;
+  dbg('arka plan: yalnızca ses açılamadı, tam yayına dönülüyor');
+  bg.audioOnly = false;
+  bgAudio.src = bg.src;
+  bgAudio.play().catch(() => {});
+});
 document.addEventListener('visibilitychange', () => { if (document.hidden) bgHandoff(); else bgRestore(); });
 
 // Kilit ekranı / Denetim Merkezi: başlık, oynat/durdur, sarma
