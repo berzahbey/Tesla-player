@@ -292,6 +292,8 @@ async function post(url, body) {
   return j;
 }
 let st = null;
+// Box'un kendi portu: sayfa box.dedplay.nl'den (https, port yok) açılınca location.port boş kalıyordu
+function boxPort() { return (location.port && !/dedplay\.nl$/.test(location.hostname)) ? location.port : '8080'; }
 let showUnnamed = false;
 function kv(el, rows) { el.innerHTML = rows.filter(Boolean).map(([k, v]) => `<span>${esc(k)}</span><b>${v}</b>`).join(''); }
 function fmtTime(t) { return t ? new Date(t).toLocaleString('tr-TR') : '—'; }
@@ -321,7 +323,7 @@ function render() {
   $('hs-pill').textContent = hs.enabled == null ? 'bilinmiyor' : on ? 'açık' : 'kapalı';
   $('hs-pill').className = 'pill ' + (on ? 'on' : hs.enabled === false ? 'off' : '');
   kv($('hs-kv'), [
-    ['Tesla adresi', hs.address ? esc('http://' + hs.address + ':' + location.port + '/arac') : '—'],
+    ['Tesla adresi', hs.address ? esc('http://' + hs.address + ':' + boxPort() + '/arac') : '—'],
     ['Son deneme', esc(hs.lastResult || '—')]
   ]);
   // Bluetooth
@@ -598,7 +600,7 @@ function renderConn() {
   if (st) {
     const hs = st.hotspot || {};
     rows.push(['Hotspot', `<span class="dot ${hs.enabled ? 'ok' : 'bad'}"></span>${hs.enabled == null ? 'bilinmiyor' : hs.enabled ? 'açık' : 'kapalı'}`]);
-    if (hs.address) rows.push(['Tesla adresi', esc('http://' + hs.address + ':' + location.port + '/arac')]);
+    if (hs.address) rows.push(['Tesla adresi', esc('http://' + hs.address + ':' + boxPort() + '/arac')]);
   }
   const via = { wifi: 'Wi‑Fi', mobil: 'SIM (mobil veri)', kablo: 'Kablo', 'diğer': 'Diğer', yok: 'Yok' }[j.via];
   if (via) rows.push(['İnternet', `<span class="dot ${j.internet ? 'ok' : 'bad'}"></span>${via}${j.internet === false && j.via !== 'yok' ? ' (internete çıkamıyor)' : ''}`]);
