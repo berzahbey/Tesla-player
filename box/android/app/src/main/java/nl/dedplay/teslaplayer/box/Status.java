@@ -73,7 +73,10 @@ final class Status {
         a.put(perm("notifications", "Bildirim izni", hasNotifications(c)));
         a.put(perm("home", "Ana ekran (açılışta ilk bu uygulama)", isHome(c)));
         a.put(perm("overlay", "Diğer uygulamaların üzerinde gösterme", canOverlay(c)));
-        a.put(perm("accessibility", "Otomatik onay (erişilebilirlik hizmeti)", accessibilityOn(c)));
+        // Ayarlarda açık görünüp hizmet çalışmıyor olabilir (Android çökmüş hizmeti yeniden başlatmıyor): ikisine de bak
+        boolean accOn = accessibilityOn(c), accRun = AutoConfirmService.instance != null;
+        a.put(perm("accessibility", accOn && !accRun ? "Otomatik onay (erişilebilirlik): ayarda açık ama ÇALIŞMIYOR – kapatıp yeniden açın"
+                : "Otomatik onay (erişilebilirlik hizmeti)", accOn && accRun));
         a.put(perm("bluetooth", "Bluetooth izni", hasBluetoothPerm(c)));
         return a;
     }
