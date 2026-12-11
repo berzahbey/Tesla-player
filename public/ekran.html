@@ -207,15 +207,45 @@ cv.addEventListener('pointerdown', ev => {
   try { cv.setPointerCapture(ev.pointerId); } catch (e) {}
   // Sağ tık / iki parmakla tıklama (Mac) = uzun basma
   down = { ...p, t: Date.now(), id: ev.pointerId, right: ev.button === 2 };
+  // Basılı tutunca (ana ekranda uygulama taşımak için): yarım saniye kıpırdamazsa "tutuldu" say ve göster
+  const my = down;
+  clearTimeout(holdTimer);
+  holdTimer = setTimeout(() => { if (down === my && !my.moved) { my.held = true; holdDot(my.cx, my.cy); } }, 450);
   ev.preventDefault();
+});
+let holdTimer = null;
+function holdDot(cx, cy) {
+  const d = document.createElement('div');
+  d.className = 'dot';
+  d.style.left = cx + 'px'; d.style.top = cy + 'px';
+  d.style.background = 'rgba(255,200,60,.55)'; d.style.transform = 'scale(1.6)';
+  document.getElementById('wrap').appendChild(d);
+  setTimeout(() => { d.style.opacity = '0'; }, 500);
+  setTimeout(() => d.remove(), 900);
+}
+cv.addEventListener('pointermove', ev => {
+  if (!down || ev.pointerId !== down.id || down.moved) return;
+  const p = norm(ev);
+  if (Math.hypot(p.cx - down.cx, p.cy - down.cy) >= 12) {
+    down.moved = true; down.moveAt = Date.now();
+    if (!down.held) clearTimeout(holdTimer);
+  }
 });
 cv.addEventListener('pointerup', ev => {
   if (!down || ev.pointerId !== down.id) return;
   const p = norm(ev), d = down;
   down = null;
+  clearTimeout(holdTimer);
   const moved = Math.hypot(p.cx - d.cx, p.cy - d.cy);
   const dt = Date.now() - d.t;
   dot(d.cx, d.cy);
+  if (moved >= 12 && (d.held || d.right)) {
+    // Basılı tutup sürükle: uygulama simgesini taşı / "Kaldır" alanına bırak
+    const holdMs = (d.moveAt || Date.now()) - d.t;
+    send({ type: 'drag', x1: d.x, y1: d.y, x2: clamp(p.x), y2: clamp(p.y), hold: Math.max(700, holdMs), ms: Math.max(400, Math.min(Date.now() - (d.moveAt || d.t), 3000)) });
+    ev.preventDefault();
+    return;
+  }
   if (moved < 12) {
     if (dt > 550 || d.right) { clearTimeout(tapTimer); tapTimer = null; send({ type: 'long', x: d.x, y: d.y }); }
     else if (tapTimer && Math.hypot(d.cx - lastTap.cx, d.cy - lastTap.cy) < 30) {

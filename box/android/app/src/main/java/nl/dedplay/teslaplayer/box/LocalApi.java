@@ -136,6 +136,7 @@ final class LocalApi {
             case "tap": res = s.tap(r.getDouble("x"), r.getDouble("y"), 90); break;
             case "double": res = s.doubleTap(r.getDouble("x"), r.getDouble("y")); break;
             case "long": res = s.tap(r.getDouble("x"), r.getDouble("y"), 800); break;
+            case "drag": res = s.drag(r.getDouble("x1"), r.getDouble("y1"), r.getDouble("x2"), r.getDouble("y2"), r.optLong("hold", 700), r.optLong("ms", 600)); break;
             case "swipe": res = s.swipe(r.getDouble("x1"), r.getDouble("y1"), r.getDouble("x2"), r.getDouble("y2"), r.optLong("ms", 300)); break;
             case "key": res = s.key(r.optString("key")); break;
             case "text": res = s.text(r.has("text") ? r.optString("text") : null, r.optBoolean("back"), r.optBoolean("enter")); break;

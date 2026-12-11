@@ -80,6 +80,33 @@ public class AutoConfirmService extends AccessibilityService {
         return gesture(p, Math.max(50, Math.min(ms, 3000)));
     }
 
+    /**
+     * Basılı tutup sürükle (ana ekranda uygulamayı taşımak / kaldırmak için): başlangıçta basılı tutar, parmağı
+     * kaldırmadan hedefe götürür, hedefte kısa bekleyip bırakır (başlatıcı "buraya bırak" alanını görsün).
+     */
+    @android.annotation.TargetApi(26)
+    String drag(double x1, double y1, double x2, double y2, long hold, long move) {
+        if (Build.VERSION.SDK_INT < 26) return swipe(x1, y1, x2, y2, hold + move);
+        int[] s = Screen.realSize(this);
+        final float ax = px(x1, s[0]), ay = px(y1, s[1]), bx = px(x2, s[0]), by = px(y2, s[1]);
+        Path p1 = new Path(); p1.moveTo(ax, ay); p1.lineTo(ax + 1, ay);          // basılı tut (kıpırdamadan)
+        final GestureDescription.StrokeDescription st1 = new GestureDescription.StrokeDescription(p1, 0, Math.max(400, Math.min(hold, 3000)), true);
+        Path p2 = new Path(); p2.moveTo(ax + 1, ay); p2.lineTo(bx, by);           // sürükle
+        final GestureDescription.StrokeDescription st2 = st1.continueStroke(p2, 0, Math.max(200, Math.min(move, 4000)), true);
+        Path p3 = new Path(); p3.moveTo(bx, by); p3.lineTo(bx + 1, by);           // hedefte bekle, sonra bırak
+        final GestureDescription.StrokeDescription st3 = st2.continueStroke(p3, 0, 500, false);
+        boolean ok = dispatchGesture(new GestureDescription.Builder().addStroke(st1).build(), new GestureResultCallback() {
+            @Override public void onCompleted(GestureDescription g) {
+                dispatchGesture(new GestureDescription.Builder().addStroke(st2).build(), new GestureResultCallback() {
+                    @Override public void onCompleted(GestureDescription g2) {
+                        dispatchGesture(new GestureDescription.Builder().addStroke(st3).build(), null, null);
+                    }
+                }, null);
+            }
+        }, null);
+        return ok ? "ok" : "Dokunma uygulanamadı";
+    }
+
     private static float px(double v, int size) {
         return (float) Math.max(0, Math.min(size - 1, v * size));
     }
