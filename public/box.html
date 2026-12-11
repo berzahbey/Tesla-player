@@ -37,38 +37,40 @@
   .kv { display: grid; grid-template-columns: max-content 1fr; gap: 6px 18px; font-size: 17px; color: #ccc; }
   .kv b { color: #fff; font-weight: 600; }
   /* Box: solda bilgi kartları, sağda düğmeler / açılan ayar */
-  .dash { display: grid; grid-template-columns: 420px 1fr; gap: 22px; align-items: start; }
+  .dash { display: grid; grid-template-columns: 320px 1fr; gap: 22px; align-items: start; }
   @media (max-width: 960px) { .dash { grid-template-columns: 1fr; } }
   #side { display: flex; flex-direction: column; gap: 16px; }
   .card { background: #1c1c1c; border-radius: 18px; padding: 20px 22px; }
   .card h3 { margin: 0 0 14px; font-size: 20px; font-weight: 600; display: flex; align-items: center; gap: 10px; }
+  #side .card { padding: 14px 16px; border-radius: 14px; }
+  #side .card h3 { font-size: 17px; margin-bottom: 10px; }
   .card h3 .r { margin-left: auto; font-size: 15px; font-weight: 500; color: #999; }
-  .clock { font-size: 44px; font-weight: 700; letter-spacing: -1px; line-height: 1; }
-  .cdate { color: #bbb; margin-top: 8px; font-size: 18px; }
-  .cmeta { color: #888; margin-top: 10px; font-size: 15px; }
+  .clock { font-size: 34px; font-weight: 700; letter-spacing: -1px; line-height: 1; }
+  .cdate { color: #bbb; margin-top: 6px; font-size: 16px; }
+  .cmeta { color: #888; margin-top: 8px; font-size: 13px; }
   .gauges { display: flex; justify-content: space-around; gap: 10px; }
-  .gauge { text-align: center; width: 150px; }
-  .gauge svg { width: 140px; height: 112px; }
+  .gauge { text-align: center; width: 120px; }
+  .gauge svg { width: 104px; height: 84px; }
   .gauge .gv { font-size: 30px; font-weight: 700; fill: #fff; }
   .gauge .gu { font-size: 15px; fill: #bbb; }
-  .gauge .gl { font-size: 18px; margin-top: -10px; }
-  .gauge .gs { font-size: 15px; color: #aaa; margin-top: 4px; }
+  .gauge .gl { font-size: 16px; margin-top: -8px; }
+  .gauge .gs { font-size: 13px; color: #aaa; margin-top: 2px; }
   .disk { margin-top: 12px; } .disk:first-of-type { margin-top: 0; }
-  .disk .dn { display: flex; justify-content: space-between; font-size: 16px; margin-bottom: 6px; }
-  .disk .dn span { color: #999; font-size: 15px; }
+  .disk .dn { display: flex; justify-content: space-between; font-size: 14px; margin-bottom: 5px; }
+  .disk .dn span { color: #999; font-size: 13px; }
   .bar2 { height: 10px; background: #333; border-radius: 5px; overflow: hidden; }
   .bar2 i { display: block; height: 100%; background: linear-gradient(90deg, #2d6cdf, #4da3ff); }
   .bar2 i.hi { background: linear-gradient(90deg, #d98b2b, #e05252); }
   .speeds { display: flex; gap: 22px; margin-bottom: 10px; }
   .speeds div { font-size: 15px; color: #999; }
-  .speeds b { display: block; font-size: 26px; color: #fff; font-weight: 700; }
+  .speeds b { display: block; font-size: 21px; color: #fff; font-weight: 700; }
   .speeds .dn b { color: #7bd88f; } .speeds .up b { color: #4da3ff; }
-  #netc { width: 100%; height: 110px; display: block; }
+  #netc { width: 100%; height: 80px; display: block; }
   .st-row { display: flex; align-items: center; gap: 12px; margin-top: 14px; flex-wrap: wrap; }
   .st-row button { min-height: 48px; padding: 0 18px; font-size: 17px; }
   .st-res { display: flex; gap: 18px; font-size: 15px; color: #999; }
   .st-res b { color: #fff; font-size: 20px; }
-  .info { display: grid; grid-template-columns: max-content 1fr; gap: 8px 16px; font-size: 16px; }
+  .info { display: grid; grid-template-columns: max-content 1fr; gap: 6px 12px; font-size: 14px; }
   .info span { color: #999; } .info b { font-weight: 600; word-break: break-all; }
   .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: #666; margin-right: 6px; vertical-align: 1px; }
   .dot.ok { background: #3fbf5a; } .dot.bad { background: #e05252; }
