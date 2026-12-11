@@ -107,6 +107,93 @@ public class AutoConfirmService extends AccessibilityService {
         return ok ? "ok" : "Dokunma uygulanamadı";
     }
 
+    // ---- Canlı dokunma: parmak/fare hareketi akarken ekranda gerçek zamanlı yürüyen tek bir dokunuş ----
+    // Tarayıcı "down", ardından ~40 ms'de bir "move", sonunda "up" gönderir. Dokunuş küçük parçalar halinde
+    // (continueStroke) sürdürülür: bir parça bitince en son gelen noktaya giden yeni parça gönderilir; parmak
+    // duruyorsa yerinde bekleyen kısa parçalar gönderilir (basılı tutma). Böylece sürükleme, kaydırma, basılı
+    // tutup taşıma tablette olduğu gibi çalışır.
+    private final Object liveLock = new Object();
+    private GestureDescription.StrokeDescription liveStroke;   // son gönderilen parça (devam edecekse)
+    private float liveX, liveY;
+    private float[] liveTarget;           // henüz gidilmemiş en son nokta
+    private boolean liveBusy, liveUp;
+    private int liveJitter = 1;
+    private long liveDownAt, liveGen;
+    private static final long LIVE_MAX_MS = 60_000;   // "up" hiç gelmezse (bağlantı koptu) en fazla 1 dk basılı kalır
+
+    @android.annotation.TargetApi(26)
+    String live(String phase, double x, double y) {
+        if (Build.VERSION.SDK_INT < 26) return "Bu Android sürümünde canlı dokunma yok";
+        int[] s = Screen.realSize(this);
+        float fx = px(x, s[0]), fy = px(y, s[1]);
+        synchronized (liveLock) {
+            switch (phase) {
+                case "down": {
+                    liveGen++;
+                    liveTarget = null; liveUp = false; liveX = fx; liveY = fy; liveDownAt = System.currentTimeMillis();
+                    Path p = new Path(); p.moveTo(fx, fy); p.lineTo(fx + 1, fy); liveX = fx + 1;
+                    return liveSend(new GestureDescription.StrokeDescription(p, 0, 40, true)) ? "ok" : "Dokunma uygulanamadı";
+                }
+                case "move":
+                    if (liveStroke == null) return "ok";
+                    liveTarget = new float[]{fx, fy};
+                    if (!liveBusy) livePump();
+                    return "ok";
+                case "up":
+                    if (liveStroke == null) return "ok";
+                    liveTarget = new float[]{fx, fy};
+                    liveUp = true;
+                    if (!liveBusy) livePump();
+                    return "ok";
+                default:
+                    return "Bilinmeyen dokunma";
+            }
+        }
+    }
+
+    @android.annotation.TargetApi(26)
+    private boolean liveSend(GestureDescription.StrokeDescription st) {
+        liveStroke = st.willContinue() ? st : null;
+        liveBusy = true;
+        final long gen = liveGen;
+        boolean ok = dispatchGesture(new GestureDescription.Builder().addStroke(st).build(), new GestureResultCallback() {
+            @Override public void onCompleted(GestureDescription g) {
+                synchronized (liveLock) { if (gen == liveGen) { liveBusy = false; livePump(); } }
+            }
+            @Override public void onCancelled(GestureDescription g) {
+                synchronized (liveLock) { if (gen == liveGen) { liveBusy = false; liveStroke = null; liveTarget = null; } }
+            }
+        }, null);
+        if (!ok) { liveBusy = false; liveStroke = null; }
+        return ok;
+    }
+
+    /** liveLock tutulurken çağrılır: sıradaki parçayı gönder */
+    @android.annotation.TargetApi(26)
+    private void livePump() {
+        if (liveStroke == null || liveBusy) return;
+        boolean timeout = System.currentTimeMillis() - liveDownAt > LIVE_MAX_MS;
+        float[] t = liveTarget;
+        liveTarget = null;
+        Path p = new Path();
+        p.moveTo(liveX, liveY);
+        long ms;
+        if (t != null && Math.hypot(t[0] - liveX, t[1] - liveY) >= 1) {
+            p.lineTo(t[0], t[1]);
+            liveX = t[0]; liveY = t[1];
+            ms = 35;
+        } else {
+            // Parmak yerinde: kıpırdamadan bekle (1 piksel ileri-geri)
+            liveJitter = -liveJitter;
+            liveX += liveJitter;
+            p.lineTo(liveX, liveY);
+            ms = 60;
+        }
+        boolean end = liveUp || timeout;
+        if (end) liveUp = false;
+        liveSend(liveStroke.continueStroke(p, 0, ms, !end));
+    }
+
     private static float px(double v, int size) {
         return (float) Math.max(0, Math.min(size - 1, v * size));
     }

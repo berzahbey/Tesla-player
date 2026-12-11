@@ -109,7 +109,8 @@ final class Screen {
                 .put("starting", starting && projection == null)
                 .put("error", error)
                 .put("w", frameW).put("h", frameH).put("seq", seq)
-                .put("touch", AutoConfirmService.instance != null);
+                .put("touch", AutoConfirmService.instance != null)
+                .put("live", android.os.Build.VERSION.SDK_INT >= 26);   // canlı dokunma (parmağı takip eden)
     }
 
     /** ScreenService (ön plan, mediaProjection türü) izin geldikten sonra çağırır. */
