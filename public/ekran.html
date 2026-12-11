@@ -60,6 +60,7 @@ const ctx = cv.getContext('2d');
 const msgEl = document.getElementById('msg');
 const stEl = document.getElementById('st');
 const warnEl = document.getElementById('warn');
+let errUntil = 0;
 let seq = 0, imgW = 0, imgH = 0, live = true, gotFrame = false, frames = 0, lastFpsAt = Date.now();
 let rect = { x: 0, y: 0, w: 1, h: 1 }; // görüntünün kanvastaki yeri (CSS pikseli)
 
@@ -145,7 +146,8 @@ async function loop() {
       await sleep(1000);
     }
     const now = Date.now();
-    if (now - lastFpsAt > 2000) { stEl.textContent = imgW ? `${imgW}×${imgH} · ${Math.round(frames * 1000 / (now - lastFpsAt))} kare/sn` : ''; frames = 0; lastFpsAt = now; }
+    if (now > errUntil && stEl.style.color) stEl.style.color = '';
+    if (now - lastFpsAt > 2000 && now > errUntil) { stEl.textContent = imgW ? `${imgW}×${imgH} · ${Math.round(frames * 1000 / (now - lastFpsAt))} kare/sn` : ''; frames = 0; lastFpsAt = now; }
   }
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -190,7 +192,10 @@ function dot(cx, cy) {
 const clamp = v => Math.max(0, Math.min(1, v));
 function send(body) {
   return api('/screen/input', body).catch(e => {
-    stEl.textContent = e.message;
+    // Hata görünür kalsın (kare sayacı 2 sn'de bir üzerine yazıyordu)
+    errUntil = Date.now() + 10000;
+    stEl.textContent = '⚠ ' + e.message;
+    stEl.style.color = '#ffb4a8';
   });
 }
 let down = null, tapTimer = null, lastTap = null;
