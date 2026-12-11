@@ -61,6 +61,47 @@ if (boxHub) {
   app.use((req, res, next) => (isBoxHost(req) ? boxHub.handle(req, res) : next()));
   app.get('/api/box-tunnel/status', (req, res) => res.json(boxHub.status()));
 }
+// ---- Kutunun canlı TV kapısı: live.dedplay.nl/k/<anahtar>/... ----
+// Kutunun "IPTV / M3U" sekmesi (Kaynak: Sunucu) kanal listelerini ve yayını doğrudan buradan çeker: görüntü kutunun
+// aracı sunucusundan geçmez, dönüştürme dedplay'de yapılır. Cloudflare Access yok; kilit burada:
+//  - anahtar BOX_TUNNEL_KEY'den türetilir (yalnızca kutu bilir), yanlış/eksikse 403
+//  - yalnızca canlı TV / Xtream yolları açıktır (arayüz, ayarlar, dosyalar, Jellyfin, müzik kapalı)
+const LIVE_HOST = String(process.env.LIVE_HOST || 'live.').toLowerCase();
+function liveKeyFor(k) { return k && k.length >= 8 ? require('crypto').createHmac('sha256', k).update('tp-live-v1').digest('hex').slice(0, 40) : ''; }
+const LIVE_KEY = liveKeyFor(BOX_TUNNEL_KEY);
+function isLiveHost(req) {
+  const h = String(req.headers.host || '').toLowerCase().split(':')[0];
+  return LIVE_HOST.endsWith('.') ? h.startsWith(LIVE_HOST) : h === LIVE_HOST;
+}
+const LIVE_PATHS = /^\/(api\/config$|api\/version$|api\/state$|api\/state\/(m3u-mode|m3u-url|m3u-file|m3u-select|m3u-rename|m3u-delete|xtream-add|xtream-select|xtream-rename|xtream-delete|last-channel|favorite-toggle|m3u-fav-fix|favorites-order|xtream-category|xtream-section|resume-xtream|transcode-key)$|api\/xtream\/|api\/xtream-stream$|api\/m3u-proxy$|api\/m3u-file-content$|api\/session\/|api\/live-audio$|api\/drive(\/|$)|api\/remux\/start$|api\/media\/info$|api\/client-log$)/;
+if (!BOX) app.use((req, res, next) => {
+  if (!isLiveHost(req)) return next();
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Range');
+  res.setHeader('Access-Control-Expose-Headers', 'Content-Length, Content-Range, Content-Type');
+  res.setHeader('X-Robots-Tag', 'noindex');
+  if (req.method === 'OPTIONS') return res.status(204).end();
+  const m = /^\/k\/([0-9a-f]{40})(\/[^?]*)(\?.*)?$/.exec(req.url);
+  const ok = m && LIVE_KEY && require('crypto').timingSafeEqual(Buffer.from(m[1]), Buffer.from(LIVE_KEY));
+  if (!ok || !LIVE_PATHS.test(m[2])) return res.status(403).type('text').send('Yasak');
+  const base = 'https://' + String(req.headers.host).split(',')[0].trim() + '/k/' + m[1];
+  req.url = m[2] + (m[3] || '');
+  // Yanıtlardaki kök adresleri ("/api/...") bu kapının tam adresine çevir (oynatıcı listeleri, JSON, yönlendirme)
+  const fix = str => str.replace(/(^|[\s"'(=,])\/(api\/|stream\b)/gm, (x, p1, p2) => p1 + base + '/' + p2);
+  const walk = v => typeof v === 'string' ? (/^\/(api\/|stream\b)/.test(v) ? base + v : v)
+    : Array.isArray(v) ? v.map(walk) : (v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)])) : v);
+  const json0 = res.json.bind(res), send0 = res.send.bind(res), redir0 = res.redirect.bind(res);
+  res.json = body => json0(walk(body));
+  res.send = body => {
+    const ct = String(res.getHeader('Content-Type') || '');
+    if (typeof body === 'string' && /mpegurl/i.test(ct)) body = fix(body);
+    return send0(body);
+  };
+  res.redirect = (a, b) => (typeof b === 'string' ? redir0(a, b.startsWith('/') ? base + b : b) : redir0(typeof a === 'string' && a.startsWith('/') ? base + a : a));
+  next();
+});
+if (!BOX && LIVE_KEY) console.log(`Canlı TV kapısı açık: ${LIVE_HOST.endsWith('.') ? LIVE_HOST + '*' : LIVE_HOST} (yalnızca kutunun anahtarıyla)`);
 let boxTunnel = null;   // kutu tarafı: dedplay'e açılan bağlantı
 // Bir kanal/film oynarken (son 30 sn içinde yayın isteği geldiyse) ağır işler (kapak için filmden kare çıkarma) bekler
 let mediaBusyUntil = 0;
@@ -369,9 +410,20 @@ app.get('/api/config', (req, res) => {
     drive: driveOk,
     xtreamEnabled: !!(XTREAM_SERVER && XTREAM_USERNAME && XTREAM_PASSWORD),
     // Kutu: Canlı TV kutuda değil dedplay'deki Tesla Player'da açılır (listeler/Xtream tek yerde, yayın hızlı)
-    liveUrl: BOX ? String(process.env.BOX_LIVE_URL || readBoxConfig().TUNNEL_URL || 'https://tesla.dedplay.nl').replace(/\/+$/, '') : ''
+    liveApi: BOX ? boxLiveApi() : ''
   });
 });
+
+// Kutu: dedplay'in canlı TV kapısı (live.<alan>/k/<anahtar>). Uzaktan erişim (tünel) ayarlıysa oradan türetilir.
+function boxLiveApi() {
+  if (!BOX) return '';
+  const c = readBoxConfig();
+  const key = liveKeyFor(String(c.TUNNEL_KEY || '').trim());
+  if (!key) return '';
+  let host = String(process.env.BOX_LIVE_HOST || c.LIVE_HOST || '').trim();
+  if (!host) { try { const h = new URL(c.TUNNEL_URL).hostname.split('.'); if (h.length < 3) return ''; h[0] = 'live'; host = h.join('.'); } catch { return ''; } }
+  return 'https://' + host + '/k/' + key;
+}
 
 // ---- Kutu ayarları (Tesla tarayıcısından: http://<kutu-ip>:8080/box) ----
 if (BOX) {

@@ -78,96 +78,83 @@ function restoreTab() {
 }
 function startTab() { return (appState.ui && appState.ui.tab) || 'iptv'; }
 
-// ===== Kutu: "📺 Tesla" sekmesi → dedplay'deki Tesla Player'ın Canlı TV'si, sekmenin içinde (Jellyfin gibi) =====
-// Adres değişmez (box.dedplay.nl / kutu IP'si kalır). Görüntü kutunun aracı sunucusundan geçmez: çerçevedeki sayfa
-// yayını doğrudan dedplay'den çeker (hızlı, sürüş modu dedplay'de). Kutunun kendi Canlı TV'si yedek olarak kalır.
-var boxLiveUrl = '';
-let tlLoaded = false, tlReady = false, tlTimer = null;
-function tlMsg(html) {
-  const m = document.getElementById('teslalive-msg');
-  if (!m) return;
-  m.innerHTML = html || '';
-  m.classList.toggle('show', !!html);
-  const b = m.querySelector('button');
-  if (b) b.addEventListener('click', () => {
-    // Giriş (Cloudflare şifresi) çerçevede yapılamıyor: aynı sekmede tam sayfa aç, oradaki "← Box" geri getirir
-    location.href = boxLiveUrl + (currentPlatform === 'tesla' ? '/arac' : '/') + '?box=' + encodeURIComponent(location.origin) + '&tab=iptv';
+// ===== Kutu: Canlı TV kaynağı "Sunucu" (dedplay) =====
+// Kutunun IPTV / M3U sekmesi kanal listelerini, favorileri ve yayını dedplay'in canlı TV kapısından
+// (https://live.<alan>/k/<anahtar>) alır: görüntü kutunun aracı sunucusundan geçmez, dönüştürme dedplay'de.
+// Listeler/Xtream hesapları yalnızca dedplay'de tutulur. Sunucuya ulaşılamazsa kutunun kendi listeleri kullanılır.
+// Kutuda yerel dosyalar (filmler, müzik, kitaplar) her zaman kutudan gelir.
+var liveApi = '';        // kutu: dedplay'in canlı TV kapısı
+var liveOn = false;      // canlı TV şu an sunucudan mı
+const liveRemoteSess = new Set();
+const LIVE_STATE_KEYS = ['m3uLists', 'm3uSource', 'activeM3u', 'iptvMode', 'xtreamAccounts', 'activeXtream', 'xtreamSection',
+  'xtreamCategory', 'lastChannel', 'resumeXtream', 'transcodeKeys', 'favorites', 'favoritesManualOrder'];
+const LIVE_STATE_POST = /^\/api\/state\/(m3u-mode|m3u-url|m3u-file|m3u-select|m3u-rename|m3u-delete|xtream-add|xtream-select|xtream-rename|xtream-delete|last-channel|favorite-toggle|m3u-fav-fix|favorites-order|xtream-category|xtream-section|resume-xtream|transcode-key)$/;
+function liveSrcRemote(v, isLocal) { v = String(v || ''); return !isLocal && (/^https?:/i.test(v) || v.startsWith('/api/xtream-stream')); }
+function liveWants(u, body) {
+  if (!liveOn || typeof u !== 'string' || u[0] !== '/') return false;
+  const path = u.split('?')[0];
+  if (/^\/api\/(xtream\/|xtream-stream$|m3u-proxy$|m3u-file-content$|live-audio$|remux\/start$)/.test(path)) return true;
+  if (LIVE_STATE_POST.test(path)) return true;
+  if (/^\/api\/(session\/start|drive|media\/info)$/.test(path)) {
+    const q = new URLSearchParams(u.split('?')[1] || '');
+    return liveSrcRemote(q.get('src'), q.get('local') === '1');
+  }
+  if (path === '/api/session/stop') { try { return liveRemoteSess.has(JSON.parse(body).id); } catch { return false; } }
+  return false;
+}
+// Sunucuya giden isteklerde kapının tam adresini kökten adrese çevir (sunucunun durumuna anahtarlı adres yazılmasın)
+function liveStrip(x) { return liveApi && typeof x === 'string' ? x.split(encodeURIComponent(liveApi)).join('').split(liveApi).join('') : x; }
+function liveUrl(u) { return liveWants(u) ? liveApi + liveStrip(u) : u; }
+const fetch0 = window.fetch.bind(window);
+window.fetch = function (u, o) {
+  if (typeof u === 'string' && liveWants(u, o && o.body)) {
+    if (o && typeof o.body === 'string') o = Object.assign({}, o, { body: liveStrip(o.body) });
+    const p = fetch0(liveApi + liveStrip(u), o);
+    if (u.startsWith('/api/session/start')) p.then(r => r.clone().json().then(d => { if (d && d.id) liveRemoteSess.add(d.id); })).catch(() => {});
+    return p;
+  }
+  return fetch0(u, o);
+};
+function liveTimeoutFetch(u, ms) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), ms);
+  return fetch0(u, { cache: 'no-store', signal: ctrl.signal }).then(r => { clearTimeout(t); if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
+}
+function livePref() { return lsGet('tp-live-src', 'server'); }
+// Sunucudan listeleri al; olmazsa kutunun kendi listeleri kalır. Dönüş: sunucunun ayarları ya da null
+async function liveLoad() {
+  try {
+    const [cfg, st] = await Promise.all([liveTimeoutFetch(liveApi + '/api/config', 5000), liveTimeoutFetch(liveApi + '/api/state', 8000)]);
+    for (const k of LIVE_STATE_KEYS) if (k in st) appState[k] = st[k];
+    liveOn = true;
+    dbg('canlı TV kaynağı: sunucu');
+    return cfg;
+  } catch (e) {
+    dbg('canlı TV: sunucuya ulaşılamadı (' + e.message + ') -> kutunun listeleri');
+    return null;
+  }
+}
+function liveSourceUi(state) {
+  const panel = document.getElementById('iptv-side-panel');
+  if (!panel || document.getElementById('live-src')) return;
+  const box = document.createElement('div');
+  box.id = 'live-src';
+  box.className = 'mode-switch';
+  const pref = livePref();
+  box.innerHTML = '<button class="mode-btn" data-src="server">🏠 Sunucu</button><button class="mode-btn" data-src="box">📦 Kutu</button>';
+  box.querySelectorAll('button').forEach(b => {
+    b.classList.toggle('active', b.dataset.src === (state === 'server' ? 'server' : 'box'));
+    b.title = b.dataset.src === 'server' ? 'Canlı TV ev sunucusundan (dedplay): listeler orada, hızlı' : 'Canlı TV kutunun kendisinden (sunucu kapalıyken)';
+    b.addEventListener('click', () => { if (b.dataset.src !== pref || state === 'down') { lsSet('tp-live-src', b.dataset.src); location.reload(); } });
   });
+  panel.insertBefore(box, panel.firstChild);
+  if (state === 'down') {
+    const n = document.createElement('div');
+    n.className = 'live-src-note';
+    n.textContent = 'Ev sunucusuna ulaşılamadı: kutudaki listeler gösteriliyor.';
+    panel.insertBefore(n, box.nextSibling);
+  }
 }
-async function tlOpen() {
-  // Kutuda çalan ne varsa sustur: yalnızca izlenen şeyin sesi olsun
-  document.querySelectorAll('video, audio').forEach(m => { try { m.pause(); } catch {} });
-  try { if (typeof rd !== 'undefined' && rd.want) { rd.want = false; clearTimeout(rd.retryTimer); } } catch {}
-  if (tlLoaded) return;
-  tlLoaded = true; tlReady = false;
-  tlMsg('Ev sunucusundaki Canlı TV açılıyor…');
-  try {
-    const ctrl = new AbortController();
-    const to = setTimeout(() => ctrl.abort(), 4000);
-    const t = await fetch('/api/box/tunnel', { cache: 'no-store', signal: ctrl.signal }).then(r => r.json());
-    clearTimeout(to);
-    if (t.enabled && t.state !== 'connected') {
-      tlLoaded = false;
-      tlMsg('Ev sunucusuna ulaşılamıyor (internet yok ya da sunucu kapalı).<br><small>Kutunun kendi Canlı TV\'si için IPTV / M3U sekmesini kullanın.</small>');
-      return;
-    }
-  } catch {}
-  const frame = document.getElementById('teslalive-frame');
-  frame.src = boxLiveUrl + (currentPlatform === 'tesla' ? '/arac' : '/') + '?embed=1&tab=iptv';
-  clearTimeout(tlTimer);
-  tlTimer = setTimeout(() => {
-    if (tlReady) return;
-    tlMsg('Ev sunucusundaki Canlı TV bu sekmede açılamadı.<br><small>Büyük ihtimalle önce Cloudflare şifresiyle giriş gerekiyor.</small><br>' +
-      '<button>Giriş yap / tam sayfa aç</button>');
-  }, 15000);
-}
-function tlClose() {
-  if (!tlLoaded) return;
-  tlLoaded = false; tlReady = false;
-  clearTimeout(tlTimer);
-  tlMsg('');
-  const frame = document.getElementById('teslalive-frame');
-  if (frame) frame.src = 'about:blank';   // sekmeden çıkınca yayın dursun
-}
-window.addEventListener('message', e => {
-  if (!boxLiveUrl || !e.data || e.data.tp !== 'embed-ready') return;
-  if (e.origin !== new URL(boxLiveUrl).origin) return;
-  tlReady = true; clearTimeout(tlTimer); tlMsg('');
-});
-document.querySelectorAll('.tab-btn').forEach(btn => btn.addEventListener('click', () => {
-  if (!boxLiveUrl) return;
-  if (btn.dataset.tab === 'teslalive') tlOpen(); else tlClose();
-}));
-
-// dedplay tarafı
-const tpEmbedded = (() => { try { return window.self !== window.top; } catch { return true; } })() && /[?&]embed=1/.test(location.search);
-if (tpEmbedded) document.body.classList.add('tp-embed');
-// Tam sayfa açıldıysa (?box=<kutu adresi>): "← Box" düğmesi göster, Canlı TV ile aç
-(function () {
-  if (tpEmbedded) { window.__tpWantTab = 'iptv'; return; }
-  let back = '';
-  try {
-    const q = new URLSearchParams(location.search);
-    const b = q.get('box');
-    if (b && /^https?:\/\/[^\/?#]+$/i.test(b)) { back = b; sessionStorage.setItem('tp-box-back', b); }
-    else back = sessionStorage.getItem('tp-box-back') || '';
-    if (q.get('box') || q.get('tab')) {
-      window.__tpWantTab = q.get('tab') || '';
-      history.replaceState(null, '', location.pathname);
-    }
-  } catch {}
-  if (!back) return;
-  const bar = document.querySelector('.tab-bar');
-  if (!bar) return;
-  const btn = document.createElement('button');
-  btn.id = 'box-back-btn';
-  btn.className = 'tab-btn';
-  btn.style.flex = '0 0 auto';
-  btn.title = 'Kutuya dön';
-  btn.textContent = '← Box';
-  btn.addEventListener('click', () => { try { sessionStorage.removeItem('tp-box-back'); } catch {} location.href = back + '/'; });
-  bar.insertBefore(btn, bar.firstChild);
-})();
 
 document.querySelectorAll('.drawer-toggle').forEach(btn => {
   btn.addEventListener('click', () => {
@@ -2234,6 +2221,7 @@ function stackedLayout() {
 const MOVIE_EXT = /\.(mp4|m4v|mov|mkv|avi|webm|wmv|flv|mpg|mpeg|m2ts|vob|divx|3gp)(\?|#|$)/i;
 function innerUrl(u) {
   u = String(u || '');
+  u = liveStrip(u);
   if (u.startsWith('/api/xtream-stream')) { try { return new URL(u, location.href).searchParams.get('url') || u; } catch {} }
   return u;
 }
@@ -2336,7 +2324,7 @@ function sessionAvail() {
 }
 // https sayfada http adresi (karışık içerik) tarayıcıda engellenmesin: sunucu üzerinden
 function playableUrl(url) {
-  return location.protocol === 'https:' && /^http:/i.test(url) ? '/api/xtream-stream?url=' + encodeURIComponent(url) : url;
+  return location.protocol === 'https:' && /^http:/i.test(url) ? liveUrl('/api/xtream-stream?url=' + encodeURIComponent(url)) : url;
 }
 function canDirectPlay(info, url) {
   const ext = ((innerUrl(url).match(/\.([a-z0-9]{2,4})(\?|#|$)/i) || [])[1] || '').toLowerCase();
@@ -2403,7 +2391,7 @@ function movieHlsProxy(at) {
   movie.mode = 'direct'; movie.offset = 0; movie.pendingAt = null; movie.hlsProxy = true;
   ctx.release();
   const raw = innerUrl(movie.url);
-  const src = '/api/xtream-stream?url=' + encodeURIComponent(raw);
+  const src = liveUrl('/api/xtream-stream?url=' + encodeURIComponent(raw));
   dbg('film: hls.js ile sunucu üzerinden');
   if (at > 0) ctx.video.addEventListener('loadedmetadata', () => { try { if (ctx.video.currentTime < 5) ctx.video.currentTime = at; } catch {} }, { once: true });
   ctx.attach(src, { onFatal: why => {
@@ -2845,7 +2833,7 @@ function bgHandoff() {
     const u = new URL(src, location.href);
     const rel = u.origin === location.origin ? u.pathname + u.search : u.href;
     bg.audioOnly = true;
-    bgAudio.src = '/api/live-audio?src=' + encodeURIComponent(rel);
+    bgAudio.src = liveUrl('/api/live-audio?src=' + encodeURIComponent(rel));
   } else bgAudio.src = src;
   if (!live && t > 0) bgAudio.addEventListener('loadedmetadata', () => { try { bgAudio.currentTime = t; } catch {} }, { once: true });
   const p = bgAudio.play();
@@ -3902,14 +3890,21 @@ async function init() {
   const [cfg] = await Promise.all([fetch('/api/config').then(r => r.json()), fetchState()]);
   setupJellyfin(cfg);
   if (cfg.box) setupBoxMode(cfg);
-  if (cfg.box && cfg.liveUrl && currentPlatform !== 'tv') {
-    boxLiveUrl = cfg.liveUrl;
-    const tb = document.querySelector('.tab-btn[data-tab="teslalive"]');
-    if (tb) tb.style.display = '';
-  }
-  if (window.__tpWantTab && !cfg.box) appState.ui = Object.assign({}, appState.ui, { tab: window.__tpWantTab });
   xtreamEnabled = cfg.xtreamEnabled;
   serverCanDrive = !!cfg.drive;
+  if (cfg.box && cfg.liveApi && currentPlatform !== 'tv') {
+    liveApi = cfg.liveApi;
+    let rc = null;
+    if (livePref() === 'server') rc = await liveLoad();
+    if (rc) {
+      // Dönüştürme ve sürüş modu dedplay'de
+      serverHasFfmpeg = rc.ffmpeg !== false;
+      serverCanTranscode = serverHasFfmpeg && rc.videoEncode !== false;
+      serverCanDrive = !!rc.drive;
+      xtreamEnabled = rc.xtreamEnabled;
+    }
+    liveSourceUi(rc ? 'server' : (livePref() === 'server' ? 'down' : 'box'));
+  }
   driveInit();
   renderM3uPicker();
   renderXtreamAccounts();
@@ -3948,8 +3943,6 @@ async function init() {
     loadActiveM3u(appState.lastChannel ? appState.lastChannel.url : null);
   }
 
-  // Kutunun "Tesla" sekmesinde çerçeve içindeyiz: kutuya "açıldım" de
-  if (tpEmbedded) { try { window.parent.postMessage({ tp: 'embed-ready' }, '*'); } catch {} }
   fxLoadSources().then(() => loadDir(appState.mediaPlayerLastPath || ''));
   fxPollJobs();
   musicInit();
@@ -4245,7 +4238,7 @@ function driveStart(o) {
   const h = lsGet('tp-drive-h', 0);
   if (h) q.h = String(h);
   try {
-    drivePlayer = new JSMpeg.Player('/api/drive?' + new URLSearchParams(q).toString(), {
+    drivePlayer = new JSMpeg.Player(liveUrl('/api/drive?' + new URLSearchParams(q).toString()), {
       canvas: parts.canvas, source: DriveSource, audio: true, video: true, autoplay: true,
       pauseWhenHidden: false, videoBufferSize: 12 * 1024 * 1024, audioBufferSize: 512 * 1024, maxAudioLag: 0.5,
       onSourceEstablished: () => { driveResumeAudio(); if (o.onEstablished) o.onEstablished(); },
