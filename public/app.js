@@ -78,27 +78,73 @@ function restoreTab() {
 }
 function startTab() { return (appState.ui && appState.ui.tab) || 'iptv'; }
 
-// ===== Kutu: "Tesla" düğmesi → dedplay'deki Tesla Player (aynı sekmede) =====
-// Kutunun kendi Canlı TV'si yedek olarak kalır (ev sunucusu kapalıyken de çalışır). "Tesla" düğmesi aynı sekmede
-// tesla.dedplay.nl'nin Canlı TV'sini açar (hızlı, sürüş modu dedplay'de); oradaki "← Box" kutuya geri getirir.
+// ===== Kutu: "📺 Tesla" sekmesi → dedplay'deki Tesla Player'ın Canlı TV'si, sekmenin içinde (Jellyfin gibi) =====
+// Adres değişmez (box.dedplay.nl / kutu IP'si kalır). Görüntü kutunun aracı sunucusundan geçmez: çerçevedeki sayfa
+// yayını doğrudan dedplay'den çeker (hızlı, sürüş modu dedplay'de). Kutunun kendi Canlı TV'si yedek olarak kalır.
 var boxLiveUrl = '';
-async function boxOpenLive() {
+let tlLoaded = false, tlReady = false, tlTimer = null;
+function tlMsg(html) {
+  const m = document.getElementById('teslalive-msg');
+  if (!m) return;
+  m.innerHTML = html || '';
+  m.classList.toggle('show', !!html);
+  const b = m.querySelector('button');
+  if (b) b.addEventListener('click', () => {
+    // Giriş (Cloudflare şifresi) çerçevede yapılamıyor: aynı sekmede tam sayfa aç, oradaki "← Box" geri getirir
+    location.href = boxLiveUrl + (currentPlatform === 'tesla' ? '/arac' : '/') + '?box=' + encodeURIComponent(location.origin) + '&tab=iptv';
+  });
+}
+async function tlOpen() {
+  // Kutuda çalan ne varsa sustur: yalnızca izlenen şeyin sesi olsun
+  document.querySelectorAll('video, audio').forEach(m => { try { m.pause(); } catch {} });
+  try { if (typeof rd !== 'undefined' && rd.want) { rd.want = false; clearTimeout(rd.retryTimer); } } catch {}
+  if (tlLoaded) return;
+  tlLoaded = true; tlReady = false;
+  tlMsg('Ev sunucusundaki Canlı TV açılıyor…');
   try {
     const ctrl = new AbortController();
     const to = setTimeout(() => ctrl.abort(), 4000);
     const t = await fetch('/api/box/tunnel', { cache: 'no-store', signal: ctrl.signal }).then(r => r.json());
     clearTimeout(to);
     if (t.enabled && t.state !== 'connected') {
-      showToast('Ev sunucusuna ulaşılamıyor: kutunun kendi Canlı TV\'sini kullanın');
+      tlLoaded = false;
+      tlMsg('Ev sunucusuna ulaşılamıyor (internet yok ya da sunucu kapalı).<br><small>Kutunun kendi Canlı TV\'si için IPTV / M3U sekmesini kullanın.</small>');
       return;
     }
   } catch {}
-  const path = currentPlatform === 'tesla' ? '/arac' : '/';
-  location.href = boxLiveUrl + path + '?box=' + encodeURIComponent(location.origin) + '&tab=iptv';
+  const frame = document.getElementById('teslalive-frame');
+  frame.src = boxLiveUrl + (currentPlatform === 'tesla' ? '/arac' : '/') + '?embed=1&tab=iptv';
+  clearTimeout(tlTimer);
+  tlTimer = setTimeout(() => {
+    if (tlReady) return;
+    tlMsg('Ev sunucusundaki Canlı TV bu sekmede açılamadı.<br><small>Büyük ihtimalle önce Cloudflare şifresiyle giriş gerekiyor.</small><br>' +
+      '<button>Giriş yap / tam sayfa aç</button>');
+  }, 15000);
 }
+function tlClose() {
+  if (!tlLoaded) return;
+  tlLoaded = false; tlReady = false;
+  clearTimeout(tlTimer);
+  tlMsg('');
+  const frame = document.getElementById('teslalive-frame');
+  if (frame) frame.src = 'about:blank';   // sekmeden çıkınca yayın dursun
+}
+window.addEventListener('message', e => {
+  if (!boxLiveUrl || !e.data || e.data.tp !== 'embed-ready') return;
+  if (e.origin !== new URL(boxLiveUrl).origin) return;
+  tlReady = true; clearTimeout(tlTimer); tlMsg('');
+});
+document.querySelectorAll('.tab-btn').forEach(btn => btn.addEventListener('click', () => {
+  if (!boxLiveUrl) return;
+  if (btn.dataset.tab === 'teslalive') tlOpen(); else tlClose();
+}));
 
-// dedplay tarafı: kutudan gelindiyse (?box=<kutu adresi>) "← Box" düğmesi göster, Canlı TV ile aç
+// dedplay tarafı
+const tpEmbedded = (() => { try { return window.self !== window.top; } catch { return true; } })() && /[?&]embed=1/.test(location.search);
+if (tpEmbedded) document.body.classList.add('tp-embed');
+// Tam sayfa açıldıysa (?box=<kutu adresi>): "← Box" düğmesi göster, Canlı TV ile aç
 (function () {
+  if (tpEmbedded) { window.__tpWantTab = 'iptv'; return; }
   let back = '';
   try {
     const q = new URLSearchParams(location.search);
@@ -117,7 +163,7 @@ async function boxOpenLive() {
   btn.id = 'box-back-btn';
   btn.className = 'tab-btn';
   btn.style.flex = '0 0 auto';
-  btn.title = 'Kutuya dön (filmler, müzik, sesli kitaplar)';
+  btn.title = 'Kutuya dön';
   btn.textContent = '← Box';
   btn.addEventListener('click', () => { try { sessionStorage.removeItem('tp-box-back'); } catch {} location.href = back + '/'; });
   bar.insertBefore(btn, bar.firstChild);
@@ -3858,17 +3904,8 @@ async function init() {
   if (cfg.box) setupBoxMode(cfg);
   if (cfg.box && cfg.liveUrl && currentPlatform !== 'tv') {
     boxLiveUrl = cfg.liveUrl;
-    const bar = document.querySelector('.tab-bar');
-    if (bar && !document.getElementById('box-tesla-btn')) {
-      const t = document.createElement('button');
-      t.id = 'box-tesla-btn';
-      t.className = 'tab-btn';
-      t.style.flex = '0 0 auto';
-      t.title = 'Canlı TV\'yi ev sunucusundan (tesla.dedplay.nl) izle: daha hızlı ve kararlı';
-      t.textContent = '📺 Tesla';
-      t.addEventListener('click', boxOpenLive);
-      bar.insertBefore(t, document.getElementById('box-screen-btn') || document.getElementById('box-settings-btn'));
-    }
+    const tb = document.querySelector('.tab-btn[data-tab="teslalive"]');
+    if (tb) tb.style.display = '';
   }
   if (window.__tpWantTab && !cfg.box) appState.ui = Object.assign({}, appState.ui, { tab: window.__tpWantTab });
   xtreamEnabled = cfg.xtreamEnabled;
@@ -3911,6 +3948,8 @@ async function init() {
     loadActiveM3u(appState.lastChannel ? appState.lastChannel.url : null);
   }
 
+  // Kutunun "Tesla" sekmesinde çerçeve içindeyiz: kutuya "açıldım" de
+  if (tpEmbedded) { try { window.parent.postMessage({ tp: 'embed-ready' }, '*'); } catch {} }
   fxLoadSources().then(() => loadDir(appState.mediaPlayerLastPath || ''));
   fxPollJobs();
   musicInit();

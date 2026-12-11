@@ -18,6 +18,7 @@
 <body>
 <div class="tab-bar">
   <button class="tab-btn active" data-ic="📺" data-short="Canlı TV" data-tab="iptv">IPTV / M3U</button>
+  <button class="tab-btn" data-ic="📺" data-short="Tesla" data-tab="teslalive" style="display:none">📺 Tesla</button>
   <button class="tab-btn" data-ic="🎬" data-short="Jellyfin" data-tab="jellyfin">Jellyfin</button>
   <button class="tab-btn" data-ic="📁" data-short="Dosyalar" data-tab="mediaplayer">Media Player</button>
   <button class="tab-btn" data-ic="🎵" data-short="Müzik" data-tab="music">🎵 Müzik</button>
@@ -102,6 +103,11 @@
     </div>
     <input type="file" id="mv-sub-file" accept=".srt,.vtt,text/vtt,application/x-subrip" style="display:none">
   </div>
+</div>
+
+<div id="teslalive" class="tab-content">
+  <iframe id="teslalive-frame" src="about:blank" allowfullscreen allow="autoplay; fullscreen; picture-in-picture"></iframe>
+  <div id="teslalive-msg"></div>
 </div>
 
 <div id="jellyfin" class="tab-content">
