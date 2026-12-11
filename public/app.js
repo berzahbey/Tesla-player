@@ -18,7 +18,8 @@ function detectPlatform() {
   // ya da dokunmatik ekranlı (Android olmayan) Linux tarayıcısı
   const linuxTouch = /X11|Linux/i.test(ua) && !/Android|CrOS/i.test(ua) && (navigator.maxTouchPoints || 0) > 0;
   const teslaUa = (/Tesla|QtCarBrowser/i.test(ua) || /X11; GNU\/Linux/i.test(ua) || linuxTouch) && !/TeslaPlayerTV/.test(ua);
-  if (window.TP_CAR || (forced && forceQ !== '0') || teslaUa) {
+  const otherDevice = /iPhone|iPad|iPod|Macintosh|Mac OS X|Windows|Android|CrOS|TeslaPlayerTV/i.test(ua);
+  if (!otherDevice && (window.TP_CAR || (forced && forceQ !== '0') || teslaUa)) {
     platform = "tesla";
   } else if (/TeslaPlayerTV/.test(ua) || (/Android/i.test(ua) && /\bTV\b|AFT|BRAVIA|MiBOX|MIBOX|Google ?TV|SMART-TV|AndroidTV|Chromecast/i.test(ua))) {
     platform = "tv";
@@ -3923,7 +3924,8 @@ if ('mediaSession' in navigator) {
     seekAnyBy(-10);
   });
 }
-if (currentPlatform === 'tesla' || steerTest) {
+const steerOtherDevice = /iPhone|iPad|iPod|Macintosh|Mac OS X|Windows|Android|CrOS|TeslaPlayerTV/i.test(navigator.userAgent || '');
+if ((currentPlatform === 'tesla' && !steerOtherDevice) || steerTest) {
   let lastZap = 0;
   window.addEventListener('wheel', e => {
     if (steerTest) showToast(`wheel dy=${Math.round(e.deltaY)} mod=${e.deltaMode}`);
