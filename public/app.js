@@ -76,15 +76,11 @@ function restoreTab() {
   if (!btn || btn.style.display === 'none' || btn.classList.contains('active')) return;
   restoringTab = true; btn.click(); restoringTab = false;
 }
-function startTab() {
-  const t = (appState.ui && appState.ui.tab) || 'iptv';
-  return t === 'iptv' && boxLiveUrl ? 'mediaplayer' : t;   // kutu: Canlı TV dedplay'de, kutu Dosyalar ile açılır
-}
+function startTab() { return (appState.ui && appState.ui.tab) || 'iptv'; }
 
-// ===== Kutu: Canlı TV dedplay'deki Tesla Player'da (aynı sekmede) =====
-// Kutunun kendi aracı sunucusu canlı yayını yavaş ve kararsız geçiriyordu. İnternet varken Canlı TV'ye basınca
-// aynı sekme tesla.dedplay.nl'nin Canlı TV'sine geçer (listeler, Xtream ve favoriler orada, tek yerde);
-// oradaki "← Box" düğmesi kutuya geri getirir. TV uygulamasında (kumanda) eskisi gibi kutuda kalır.
+// ===== Kutu: "Tesla" düğmesi → dedplay'deki Tesla Player (aynı sekmede) =====
+// Kutunun kendi Canlı TV'si yedek olarak kalır (ev sunucusu kapalıyken de çalışır). "Tesla" düğmesi aynı sekmede
+// tesla.dedplay.nl'nin Canlı TV'sini açar (hızlı, sürüş modu dedplay'de); oradaki "← Box" kutuya geri getirir.
 var boxLiveUrl = '';
 async function boxOpenLive() {
   try {
@@ -93,21 +89,13 @@ async function boxOpenLive() {
     const t = await fetch('/api/box/tunnel', { cache: 'no-store', signal: ctrl.signal }).then(r => r.json());
     clearTimeout(to);
     if (t.enabled && t.state !== 'connected') {
-      showToast('İnternet yok: canlı TV için kutunun internete bağlı olması gerekiyor');
+      showToast('Ev sunucusuna ulaşılamıyor: kutunun kendi Canlı TV\'sini kullanın');
       return;
     }
   } catch {}
   const path = currentPlatform === 'tesla' ? '/arac' : '/';
   location.href = boxLiveUrl + path + '?box=' + encodeURIComponent(location.origin) + '&tab=iptv';
 }
-document.addEventListener('click', e => {
-  if (!boxLiveUrl) return;
-  const b = e.target && e.target.closest && e.target.closest('.tab-btn[data-tab="iptv"]');
-  if (!b) return;
-  e.stopPropagation();
-  e.preventDefault();
-  boxOpenLive();
-}, true);
 
 // dedplay tarafı: kutudan gelindiyse (?box=<kutu adresi>) "← Box" düğmesi göster, Canlı TV ile aç
 (function () {
@@ -3868,7 +3856,20 @@ async function init() {
   const [cfg] = await Promise.all([fetch('/api/config').then(r => r.json()), fetchState()]);
   setupJellyfin(cfg);
   if (cfg.box) setupBoxMode(cfg);
-  if (cfg.box && cfg.liveUrl && currentPlatform !== 'tv') boxLiveUrl = cfg.liveUrl;
+  if (cfg.box && cfg.liveUrl && currentPlatform !== 'tv') {
+    boxLiveUrl = cfg.liveUrl;
+    const bar = document.querySelector('.tab-bar');
+    if (bar && !document.getElementById('box-tesla-btn')) {
+      const t = document.createElement('button');
+      t.id = 'box-tesla-btn';
+      t.className = 'tab-btn';
+      t.style.flex = '0 0 auto';
+      t.title = 'Canlı TV\'yi ev sunucusundan (tesla.dedplay.nl) izle: daha hızlı ve kararlı';
+      t.textContent = '📺 Tesla';
+      t.addEventListener('click', boxOpenLive);
+      bar.insertBefore(t, document.getElementById('box-screen-btn') || document.getElementById('box-settings-btn'));
+    }
+  }
   if (window.__tpWantTab && !cfg.box) appState.ui = Object.assign({}, appState.ui, { tab: window.__tpWantTab });
   xtreamEnabled = cfg.xtreamEnabled;
   serverCanDrive = !!cfg.drive;
@@ -3904,9 +3905,7 @@ async function init() {
     b.classList.toggle('active', b.dataset.sec === currentXtSection);
   });
 
-  if (boxLiveUrl) {
-    // kutu: canlı TV listeleri dedplay'de; kutuda yüklenmez
-  } else if (appState.iptvMode === 'xtream') {
+  if (appState.iptvMode === 'xtream') {
     setIptvMode('xtream');
   } else {
     loadActiveM3u(appState.lastChannel ? appState.lastChannel.url : null);
