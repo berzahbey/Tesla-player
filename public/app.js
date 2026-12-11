@@ -88,7 +88,7 @@ var liveOn = false;      // canlı TV şu an sunucudan mı
 const liveRemoteSess = new Set();
 const LIVE_STATE_KEYS = ['m3uLists', 'm3uSource', 'activeM3u', 'iptvMode', 'xtreamAccounts', 'activeXtream', 'xtreamSection',
   'xtreamCategory', 'lastChannel', 'resumeXtream', 'transcodeKeys', 'favorites', 'favoritesManualOrder'];
-const LIVE_STATE_POST = /^\/api\/state\/(m3u-mode|m3u-url|m3u-file|m3u-select|m3u-rename|m3u-delete|xtream-add|xtream-select|xtream-rename|xtream-delete|last-channel|favorite-toggle|m3u-fav-fix|favorites-order|xtream-category|xtream-section|resume-xtream|transcode-key)$/;
+const LIVE_STATE_POST = /^\/api\/state\/(m3u-mode|m3u-select|xtream-select|last-channel|favorite-toggle|m3u-fav-fix|favorites-order|xtream-category|xtream-section|resume-xtream|transcode-key)$/;
 function liveSrcRemote(v, isLocal) { v = String(v || ''); return !isLocal && (/^https?:/i.test(v) || v.startsWith('/api/xtream-stream')); }
 function liveWants(u, body) {
   if (!liveOn || typeof u !== 'string' || u[0] !== '/') return false;
@@ -127,6 +127,7 @@ async function liveLoad() {
     const [cfg, st] = await Promise.all([liveTimeoutFetch(liveApi + '/api/config', 5000), liveTimeoutFetch(liveApi + '/api/state', 8000)]);
     for (const k of LIVE_STATE_KEYS) if (k in st) appState[k] = st[k];
     liveOn = true;
+    document.body.classList.add('live-server');   // listeler dedplay'de yönetilir: burada yalnızca seçim
     dbg('canlı TV kaynağı: sunucu');
     return cfg;
   } catch (e) {

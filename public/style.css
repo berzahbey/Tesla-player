@@ -1069,3 +1069,6 @@ body .mp-layout.mp-wide #mp-player-panel { display: none; }
 #live-src { margin-bottom: 8px; }
 #live-src .mode-btn { font-size: 14px; }
 .live-src-note { font-size: 13px; color: #ffcf6b; margin: 0 0 8px; line-height: 1.35; }
+/* Canlı TV sunucudan: listeler/Xtream hesapları dedplay'de eklenir; kutuda yalnızca aralarında geçiş */
+body.live-server #m3u-list-add, body.live-server #m3u-list-rename, body.live-server #m3u-list-delete, body.live-server #m3u-add-form,
+body.live-server #xt-acc-add, body.live-server #xt-acc-rename, body.live-server #xt-acc-delete, body.live-server #xt-acc-form { display: none !important; }

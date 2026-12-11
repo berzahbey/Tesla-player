@@ -73,7 +73,7 @@ function isLiveHost(req) {
   const h = String(req.headers.host || '').toLowerCase().split(':')[0];
   return LIVE_HOST.endsWith('.') ? h.startsWith(LIVE_HOST) : h === LIVE_HOST;
 }
-const LIVE_PATHS = /^\/(api\/config$|api\/version$|api\/state$|api\/state\/(m3u-mode|m3u-url|m3u-file|m3u-select|m3u-rename|m3u-delete|xtream-add|xtream-select|xtream-rename|xtream-delete|last-channel|favorite-toggle|m3u-fav-fix|favorites-order|xtream-category|xtream-section|resume-xtream|transcode-key)$|api\/xtream\/|api\/xtream-stream$|api\/m3u-proxy$|api\/m3u-file-content$|api\/session\/|api\/live-audio$|api\/drive(\/|$)|api\/remux\/start$|api\/media\/info$|api\/client-log$)/;
+const LIVE_PATHS = /^\/(api\/config$|api\/version$|api\/state$|api\/state\/(m3u-mode|m3u-select|xtream-select|last-channel|favorite-toggle|m3u-fav-fix|favorites-order|xtream-category|xtream-section|resume-xtream|transcode-key)$|api\/xtream\/|api\/xtream-stream$|api\/m3u-proxy$|api\/m3u-file-content$|api\/session\/|api\/live-audio$|api\/drive(\/|$)|api\/remux\/start$|api\/media\/info$|api\/client-log$)/;
 if (!BOX) app.use((req, res, next) => {
   if (!isLiveHost(req)) return next();
   res.setHeader('Access-Control-Allow-Origin', '*');
