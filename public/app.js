@@ -18,6 +18,7 @@ function detectPlatform() {
   // ya da dokunmatik ekranlı (Android olmayan) Linux tarayıcısı
   const linuxTouch = /X11|Linux/i.test(ua) && !/Android|CrOS/i.test(ua) && (navigator.maxTouchPoints || 0) > 0;
   const teslaUa = (/Tesla|QtCarBrowser/i.test(ua) || /X11; GNU\/Linux/i.test(ua) || linuxTouch) && !/TeslaPlayerTV/.test(ua);
+  // Mac / Windows / iPhone / Android / TV: /arac ya da ?tesla=1 açılmış olsa da Tesla sayılmaz (sürüş/park modu çıkmaz)
   const otherDevice = /iPhone|iPad|iPod|Macintosh|Mac OS X|Windows|Android|CrOS|TeslaPlayerTV/i.test(ua);
   if (!otherDevice && (window.TP_CAR || (forced && forceQ !== '0') || teslaUa)) {
     platform = "tesla";
@@ -70,12 +71,69 @@ document.querySelectorAll('.tab-btn').forEach(btn => {
 });
 let restoringTab = false;
 function restoreTab() {
-  const t = appState.ui && appState.ui.tab;
+  const t = startTab();
   const btn = t && document.querySelector(`.tab-btn[data-tab="${t}"]`);
   if (!btn || btn.style.display === 'none' || btn.classList.contains('active')) return;
   restoringTab = true; btn.click(); restoringTab = false;
 }
-function startTab() { return (appState.ui && appState.ui.tab) || 'iptv'; }
+function startTab() {
+  const t = (appState.ui && appState.ui.tab) || 'iptv';
+  return t === 'iptv' && boxLiveUrl ? 'mediaplayer' : t;   // kutu: Canlı TV dedplay'de, kutu Dosyalar ile açılır
+}
+
+// ===== Kutu: Canlı TV dedplay'deki Tesla Player'da (aynı sekmede) =====
+// Kutunun kendi aracı sunucusu canlı yayını yavaş ve kararsız geçiriyordu. İnternet varken Canlı TV'ye basınca
+// aynı sekme tesla.dedplay.nl'nin Canlı TV'sine geçer (listeler, Xtream ve favoriler orada, tek yerde);
+// oradaki "← Box" düğmesi kutuya geri getirir. TV uygulamasında (kumanda) eskisi gibi kutuda kalır.
+var boxLiveUrl = '';
+async function boxOpenLive() {
+  try {
+    const ctrl = new AbortController();
+    const to = setTimeout(() => ctrl.abort(), 4000);
+    const t = await fetch('/api/box/tunnel', { cache: 'no-store', signal: ctrl.signal }).then(r => r.json());
+    clearTimeout(to);
+    if (t.enabled && t.state !== 'connected') {
+      showToast('İnternet yok: canlı TV için kutunun internete bağlı olması gerekiyor');
+      return;
+    }
+  } catch {}
+  const path = currentPlatform === 'tesla' ? '/arac' : '/';
+  location.href = boxLiveUrl + path + '?box=' + encodeURIComponent(location.origin) + '&tab=iptv';
+}
+document.addEventListener('click', e => {
+  if (!boxLiveUrl) return;
+  const b = e.target && e.target.closest && e.target.closest('.tab-btn[data-tab="iptv"]');
+  if (!b) return;
+  e.stopPropagation();
+  e.preventDefault();
+  boxOpenLive();
+}, true);
+
+// dedplay tarafı: kutudan gelindiyse (?box=<kutu adresi>) "← Box" düğmesi göster, Canlı TV ile aç
+(function () {
+  let back = '';
+  try {
+    const q = new URLSearchParams(location.search);
+    const b = q.get('box');
+    if (b && /^https?:\/\/[^\/?#]+$/i.test(b)) { back = b; sessionStorage.setItem('tp-box-back', b); }
+    else back = sessionStorage.getItem('tp-box-back') || '';
+    if (q.get('box') || q.get('tab')) {
+      window.__tpWantTab = q.get('tab') || '';
+      history.replaceState(null, '', location.pathname);
+    }
+  } catch {}
+  if (!back) return;
+  const bar = document.querySelector('.tab-bar');
+  if (!bar) return;
+  const btn = document.createElement('button');
+  btn.id = 'box-back-btn';
+  btn.className = 'tab-btn';
+  btn.style.flex = '0 0 auto';
+  btn.title = 'Kutuya dön (filmler, müzik, sesli kitaplar)';
+  btn.textContent = '← Box';
+  btn.addEventListener('click', () => { try { sessionStorage.removeItem('tp-box-back'); } catch {} location.href = back + '/'; });
+  bar.insertBefore(btn, bar.firstChild);
+})();
 
 document.querySelectorAll('.drawer-toggle').forEach(btn => {
   btn.addEventListener('click', () => {
@@ -3810,6 +3868,8 @@ async function init() {
   const [cfg] = await Promise.all([fetch('/api/config').then(r => r.json()), fetchState()]);
   setupJellyfin(cfg);
   if (cfg.box) setupBoxMode(cfg);
+  if (cfg.box && cfg.liveUrl && currentPlatform !== 'tv') boxLiveUrl = cfg.liveUrl;
+  if (window.__tpWantTab && !cfg.box) appState.ui = Object.assign({}, appState.ui, { tab: window.__tpWantTab });
   xtreamEnabled = cfg.xtreamEnabled;
   serverCanDrive = !!cfg.drive;
   driveInit();
@@ -3844,7 +3904,9 @@ async function init() {
     b.classList.toggle('active', b.dataset.sec === currentXtSection);
   });
 
-  if (appState.iptvMode === 'xtream') {
+  if (boxLiveUrl) {
+    // kutu: canlı TV listeleri dedplay'de; kutuda yüklenmez
+  } else if (appState.iptvMode === 'xtream') {
     setIptvMode('xtream');
   } else {
     loadActiveM3u(appState.lastChannel ? appState.lastChannel.url : null);
@@ -3924,6 +3986,8 @@ if ('mediaSession' in navigator) {
     seekAnyBy(-10);
   });
 }
+// Mac / Windows / iPhone / Android: /arac ya da ?tesla=1 ile "Tesla" sayılsa bile touchpad/fare kaydırması ve
+// ok tuşları kanal değiştirmesin (liste normal kaysın). Gerçek Tesla tarayıcısı bu kimliklerin hiçbirini yazmaz.
 const steerOtherDevice = /iPhone|iPad|iPod|Macintosh|Mac OS X|Windows|Android|CrOS|TeslaPlayerTV/i.test(navigator.userAgent || '');
 if ((currentPlatform === 'tesla' && !steerOtherDevice) || steerTest) {
   let lastZap = 0;

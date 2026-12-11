@@ -367,7 +367,9 @@ app.get('/api/config', (req, res) => {
     ffmpeg: HAS_FFMPEG,
     videoEncode: HAS_FFMPEG && !NO_VIDEO_ENCODE,
     drive: driveOk,
-    xtreamEnabled: !!(XTREAM_SERVER && XTREAM_USERNAME && XTREAM_PASSWORD)
+    xtreamEnabled: !!(XTREAM_SERVER && XTREAM_USERNAME && XTREAM_PASSWORD),
+    // Kutu: Canlı TV kutuda değil dedplay'deki Tesla Player'da açılır (listeler/Xtream tek yerde, yayın hızlı)
+    liveUrl: BOX ? String(process.env.BOX_LIVE_URL || readBoxConfig().TUNNEL_URL || 'https://tesla.dedplay.nl').replace(/\/+$/, '') : ''
   });
 });
 
