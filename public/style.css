@@ -1072,3 +1072,62 @@ body .mp-layout.mp-wide #mp-player-panel { display: none; }
 /* Canlı TV sunucudan: listeler/Xtream hesapları dedplay'de eklenir; kutuda yalnızca aralarında geçiş */
 body.live-server #m3u-list-add, body.live-server #m3u-list-rename, body.live-server #m3u-list-delete, body.live-server #m3u-add-form,
 body.live-server #xt-acc-add, body.live-server #xt-acc-rename, body.live-server #xt-acc-delete, body.live-server #xt-acc-form { display: none !important; }
+
+/* ===== Araç kumandası (Müzik / Radyo, Tesla) — pencere küçük de olsa dev düğmeler ===== */
+.car-rc { position: absolute; inset: 0; z-index: 40; background: #0b0b0b; display: flex; flex-direction: column;
+  padding: clamp(10px, 2vmin, 24px); gap: clamp(8px, 2vmin, 20px); }
+.car-rc.hidden, .car-open-btn.hidden { display: none; }
+.car-top { display: flex; align-items: center; gap: 14px; flex-shrink: 0; }
+.car-list-btn { padding: clamp(14px, 2.4vmin, 22px) clamp(20px, 3.5vmin, 34px); border: none; border-radius: 14px; background: #262626; color: #fff;
+  font-size: clamp(20px, 3.4vmin, 30px); font-weight: 600; cursor: pointer; }
+.car-status { flex: 1; color: #aaa; font-size: clamp(15px, 2.4vmin, 22px); text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.car-now { flex: 1; min-height: 0; display: flex; align-items: center; gap: clamp(14px, 3vmin, 36px); touch-action: pan-y; user-select: none; }
+.car-cover { height: min(100%, 34vmin); aspect-ratio: 1; flex-shrink: 0; border-radius: 18px; background: #222 center/cover no-repeat;
+  display: flex; align-items: center; justify-content: center; font-size: clamp(40px, 12vmin, 120px); }
+#radio .car-cover.has-img { background-size: contain; background-color: #fff; }
+.car-cover.has-img { font-size: 0; }
+.car-info { min-width: 0; flex: 1; }
+.car-title { font-size: clamp(24px, 5.2vmin, 52px); font-weight: 700; line-height: 1.15; overflow: hidden; display: -webkit-box;
+  -webkit-line-clamp: 2; -webkit-box-orient: vertical; word-break: break-word; }
+.car-sub { color: #8fb6ff; font-size: clamp(17px, 3.4vmin, 32px); margin-top: 10px; overflow: hidden; display: -webkit-box;
+  -webkit-line-clamp: 2; -webkit-box-orient: vertical; word-break: break-word; }
+.car-prog { display: flex; align-items: center; gap: 14px; color: #bbb; font-size: clamp(15px, 2.6vmin, 24px); font-variant-numeric: tabular-nums; flex-shrink: 0; }
+.car-bar { flex: 1; height: 10px; border-radius: 5px; background: #2a2a2a; overflow: hidden; }
+.car-bar i { display: block; height: 100%; width: 0; background: #2b7cff; }
+.car-ctl { display: flex; gap: clamp(10px, 2vmin, 22px); flex-shrink: 0; height: clamp(110px, 26vmin, 240px); }
+.car-btn { flex: 1; border: none; border-radius: 22px; background: #232323; color: #fff; cursor: pointer; display: flex; align-items: center; justify-content: center;
+  -webkit-tap-highlight-color: transparent; }
+.car-btn svg { width: clamp(52px, 11vmin, 110px); height: clamp(52px, 11vmin, 110px); }
+.car-btn:active { background: #3a3a3a; transform: scale(.98); }
+.car-btn.car-play { flex: 1.3; background: #2b7cff; }
+.car-btn.car-play:active { background: #1f5fd0; }
+.car-favs { display: flex; gap: clamp(8px, 1.6vmin, 16px); overflow-x: auto; flex-shrink: 0; padding-bottom: 4px; scroll-snap-type: x proximity; }
+.car-fav { flex: 0 0 auto; width: clamp(110px, 20vmin, 180px); border: none; border-radius: 16px; background: #1c1c1c; color: #eee; padding: 10px 8px;
+  display: flex; flex-direction: column; align-items: center; gap: 8px; cursor: pointer; scroll-snap-align: center; font-size: clamp(14px, 2.2vmin, 19px); }
+.car-fav span { width: 100%; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.car-fav-ico { width: clamp(64px, 12vmin, 110px); aspect-ratio: 1; border-radius: 12px; background: #2a2a2a center/contain no-repeat;
+  display: flex; align-items: center; justify-content: center; font-size: clamp(28px, 6vmin, 50px); }
+.car-fav-ico.has-img { background-color: #fff; }
+.car-fav.playing { background: #2b7cff55; box-shadow: inset 0 0 0 3px #2b7cff; }
+.car-empty { color: #888; font-size: clamp(15px, 2.4vmin, 20px); padding: 14px 4px; }
+.car-open-btn { position: absolute; right: clamp(12px, 2vmin, 24px); bottom: clamp(12px, 2vmin, 24px); z-index: 30; display: flex; align-items: center; gap: 12px;
+  padding: clamp(14px, 2.4vmin, 22px) clamp(20px, 3.4vmin, 30px); border: none; border-radius: 40px; background: #2b7cff; color: #fff;
+  font-size: clamp(18px, 3vmin, 26px); font-weight: 600; box-shadow: 0 6px 24px #000a; cursor: pointer; }
+.car-open-btn svg { width: 1.3em; height: 1.3em; }
+/* Dar/alçak pencere: kapak küçülsün, düğmeler yine büyük kalsın */
+@media (max-height: 520px) {
+  .car-cover { height: min(100%, 26vmin); }
+  .car-title { -webkit-line-clamp: 1; }
+}
+@media (max-width: 700px) and (orientation: portrait) {
+  .car-now { flex-direction: column; justify-content: center; text-align: center; }
+}
+/* Tesla: liste görünümündeki üst oynatıcı çubuğu da büyük olsun (Sesli Kitap dahil) */
+body.platform-tesla .mu-main .mu-ctl { width: 68px; height: 68px; }
+body.platform-tesla .mu-main .mu-ctl.mu-play { width: 86px; height: 86px; }
+body.platform-tesla .mu-main .mu-ctl svg { width: 52%; height: 52%; }
+body.platform-tesla .mu-main .mu-controls { gap: 14px; }
+body.platform-tesla .mu-main .mu-cover, body.platform-tesla .mu-main .rd-logo { width: 92px; height: 92px; }
+body.platform-tesla #mu-title, body.platform-tesla #rd-title, body.platform-tesla #bk-title { font-size: 24px; }
+body.platform-tesla #mu-seek, body.platform-tesla #bk-seek { height: 34px; }
+body.platform-tesla .mu-progress { font-size: 16px; }

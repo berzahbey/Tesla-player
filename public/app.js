@@ -5126,3 +5126,208 @@ fetch('/api/version').then(r => r.json()).then(d => {
   const el = document.getElementById('app-version');
   if (el && d && d.version) el.textContent = d.version.replace(/^(\d{4}-\d\d-\d\d)-/, '$1 · ');
 }).catch(() => {});
+
+// ===================== Araç kumandası: Müzik ve Radyo için büyük ekran (Tesla) =====================
+// Tesla tarayıcısı küçük pencerede açıldığında normal düğmeler çok küçük kalıyor ve direksiyon medya tuşları
+// tarayıcıya gelmiyor. Bu görünüm sekmenin tamamını kaplar: dev ⏮ ▶ ⏭ düğmeleri, kapak/logo, ad,
+// sağa-sola kaydırarak değiştirme; radyoda favoriler büyük kutucuklar. "☰ Liste" ile normal görünüme dönülür.
+// Tesla dışındaki cihazlarda ?buyuk=1 ile denenebilir (?buyuk=0 kapatır).
+(function carRemote() {
+  const q = new URLSearchParams(location.search).get('buyuk');
+  try { if (q === '1') localStorage.setItem('tp-car-remote', '1'); else if (q === '0') localStorage.removeItem('tp-car-remote'); } catch {}
+  let forced = false;
+  try { forced = localStorage.getItem('tp-car-remote') === '1'; } catch {}
+  if (currentPlatform !== 'tesla' && !forced) return;
+  document.body.classList.add('car-remote-on');
+
+  const isMusic = kind => kind === 'music';
+  const hasMedia = kind => isMusic(kind) ? muCurrent() >= 0 : !!rd.cur;
+  const playing = kind => isMusic(kind) ? !muAudio.paused && !!muAudio.getAttribute('src') : (rdActive() || (rd.want && !!rd.cur));
+  const act = (kind, what) => {
+    if (what === 'play') return (isMusic(kind) ? $mu('mu-play') : $rd('rd-play')).click();
+    const dir = what === 'next' ? 1 : -1;
+    if (isMusic(kind)) { if (dir > 0) muNext(false); else muPrev(); }
+    else rdStep(dir);
+  };
+  // Kullanıcı listeyi mi istiyor? (sekme başına, bu tarayıcıda hatırlanır)
+  const wantList = { music: false, radio: false };
+  try { Object.assign(wantList, JSON.parse(localStorage.getItem('tp-car-list') || '{}')); } catch {}
+  const saveWant = () => { try { localStorage.setItem('tp-car-list', JSON.stringify(wantList)); } catch {} };
+
+  const els = {};
+  function build(kind) {
+    const tab = document.getElementById(kind);
+    const ov = document.createElement('div');
+    ov.className = 'car-rc hidden';
+    ov.innerHTML = `
+      <div class="car-top">
+        <button class="car-list-btn">☰ Liste</button>
+        <div class="car-status"></div>
+      </div>
+      <div class="car-now">
+        <div class="car-cover">${isMusic(kind) ? '🎵' : '📻'}</div>
+        <div class="car-info">
+          <div class="car-title"></div>
+          <div class="car-sub"></div>
+        </div>
+      </div>
+      ${isMusic(kind) ? '<div class="car-prog"><span class="car-cur">0:00</span><div class="car-bar"><i></i></div><span class="car-dur">0:00</span></div>' : '<div class="car-favs"></div>'}
+      <div class="car-ctl">
+        <button class="car-btn car-prev">${ICO.prev}</button>
+        <button class="car-btn car-play">${ICO.play}</button>
+        <button class="car-btn car-next">${ICO.next}</button>
+      </div>`;
+    tab.appendChild(ov);
+    // Liste görünümündeyken geri dönmek için büyük düğme
+    const back = document.createElement('button');
+    back.className = 'car-open-btn hidden';
+    back.innerHTML = `${ICO.play}<span>Büyük kumanda</span>`;
+    tab.appendChild(back);
+    const e = els[kind] = { tab, ov, back, title: ov.querySelector('.car-title'), sub: ov.querySelector('.car-sub'),
+      cover: ov.querySelector('.car-cover'), play: ov.querySelector('.car-play'), status: ov.querySelector('.car-status'),
+      favs: ov.querySelector('.car-favs'), bar: ov.querySelector('.car-bar i'), cur: ov.querySelector('.car-cur'), dur: ov.querySelector('.car-dur') };
+    ov.querySelector('.car-prev').addEventListener('click', () => { act(kind, 'prev'); setTimeout(sync, 50); });
+    ov.querySelector('.car-next').addEventListener('click', () => { act(kind, 'next'); setTimeout(sync, 50); });
+    e.play.addEventListener('click', () => { act(kind, 'play'); setTimeout(sync, 50); });
+    ov.querySelector('.car-list-btn').addEventListener('click', () => { wantList[kind] = true; saveWant(); sync(); });
+    back.addEventListener('click', () => { wantList[kind] = false; saveWant(); sync(); });
+    // Kapak/ad alanında sağa-sola kaydırma: sonraki / önceki
+    const now = ov.querySelector('.car-now');
+    let sx = null, sy = 0;
+    now.addEventListener('pointerdown', ev => { sx = ev.clientX; sy = ev.clientY; });
+    now.addEventListener('pointerup', ev => {
+      if (sx === null) return;
+      const dx = ev.clientX - sx, dy = ev.clientY - sy;
+      sx = null;
+      if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.5) { act(kind, dx < 0 ? 'next' : 'prev'); setTimeout(sync, 50); }
+    });
+    now.addEventListener('pointercancel', () => { sx = null; });
+  }
+  build('music');
+  build('radio');
+
+  const fmt = s => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+  const bgOf = el => (el && el.classList.contains('has-img') && el.style.backgroundImage) || '';
+  let favSig = '';
+  function renderFavs() {
+    const box = els.radio.favs;
+    const sig = rd.favs.map(f => f.id || f.url).join('|') + '#' + (rd.cur ? (rd.cur.id || rd.cur.url) : '');
+    if (sig === favSig) return;
+    favSig = sig;
+    box.innerHTML = '';
+    if (!rd.favs.length) { box.innerHTML = '<div class="car-empty">Favori radyo yok — ☰ Liste\'den ☆ ile ekle</div>'; return; }
+    rd.favs.forEach(s => {
+      const b = document.createElement('button');
+      const on = rd.cur && (rd.cur.id === s.id || rd.cur.url === s.url);
+      b.className = 'car-fav' + (on ? ' playing' : '');
+      const ic = document.createElement('div');
+      ic.className = 'car-fav-ico';
+      ic.textContent = '📻';
+      const url = rdLogoUrl(s);
+      if (url) { const img = new Image(); img.onload = () => { ic.textContent = ''; ic.style.backgroundImage = `url("${url}")`; ic.classList.add('has-img'); }; img.src = url; }
+      const nm = document.createElement('span');
+      nm.textContent = s.name || '';
+      b.append(ic, nm);
+      b.addEventListener('click', () => { rdPlay(s); setTimeout(sync, 50); });
+      box.appendChild(b);
+      if (on) setTimeout(() => { try { b.scrollIntoView({ block: 'nearest', inline: 'center' }); } catch {} }, 0);
+    });
+  }
+
+  function sync() {
+    ['music', 'radio'].forEach(kind => {
+      const e = els[kind];
+      const show = hasMedia(kind) && !wantList[kind];
+      e.ov.classList.toggle('hidden', !show);
+      e.back.classList.toggle('hidden', show || !hasMedia(kind));
+      if (!show) return;
+      const p = playing(kind);
+      const ico = p ? (isMusic(kind) ? 'pause' : 'stop') : 'play';
+      if (e.play.dataset.ico !== ico) { e.play.innerHTML = ICO[ico]; e.play.dataset.ico = ico; }
+      e.play.classList.toggle('on', p);
+      if (isMusic(kind)) {
+        e.title.textContent = $mu('mu-title').textContent;
+        e.sub.textContent = $mu('mu-sub').textContent;
+        const bg = bgOf($mu('mu-cover'));
+        if (e.cover.dataset.bg !== bg) { e.cover.dataset.bg = bg; e.cover.style.backgroundImage = bg; e.cover.classList.toggle('has-img', !!bg); }
+        const d = muAudio.duration;
+        e.cur.textContent = fmt(muAudio.currentTime);
+        e.dur.textContent = isFinite(d) ? fmt(d) : '0:00';
+        e.bar.style.width = (isFinite(d) && d > 0 ? Math.min(100, muAudio.currentTime / d * 100) : 0) + '%';
+        e.status.textContent = '';
+      } else {
+        e.title.textContent = rd.cur ? rd.cur.name : '';
+        e.sub.textContent = $rd('rd-song').textContent || $rd('rd-sub').textContent;
+        const bg = bgOf($rd('rd-logo'));
+        if (e.cover.dataset.bg !== bg) { e.cover.dataset.bg = bg; e.cover.style.backgroundImage = bg; e.cover.classList.toggle('has-img', !!bg); }
+        e.status.textContent = $rd('rd-status').textContent;
+        renderFavs();
+      }
+    });
+  }
+  window.carRemoteSync = sync;
+  ['play', 'pause', 'playing', 'emptied', 'loadedmetadata'].forEach(ev => {
+    muAudio.addEventListener(ev, sync);
+    rdAudio.addEventListener(ev, sync);
+  });
+  setInterval(() => { const t = tvActiveTab(); if (t && (t.id === 'music' || t.id === 'radio')) sync(); }, 700);
+  document.querySelectorAll('.tab-btn').forEach(b => b.addEventListener('click', () => setTimeout(sync, 30)));
+  // Listeden şarkı/radyo seçilince büyük kumandaya geç
+  document.addEventListener('click', ev => {
+    const pick = ev.target.closest('#mu-list .mu-item[data-track], #mu-queue .mu-item, #rd-list .rd-row > .mu-item, #rd-tiles .rd-tile');
+    if (!pick) return;
+    const kind = pick.closest('#music') ? 'music' : 'radio';
+    setTimeout(() => { if (hasMedia(kind)) { wantList[kind] = false; saveWant(); sync(); } }, 120);
+  });
+  sync();
+})();
+
+// Direksiyon tekerleği / ok tuşları: Müzik'te şarkı, Radyo'da istasyon değiştirir
+// (canlı TV'deki kanal değiştirmeyle aynı yol; Tesla dışındaki cihazlarda yalnızca ?tus=1 ile).
+if ((currentPlatform === 'tesla' && !steerOtherDevice) || steerTest) {
+  const audioTarget = () => {
+    const t = tvActiveTab();
+    const id = t && t.id;
+    if (id === 'music' && muCurrent() >= 0) return 'music';
+    if (id === 'radio' && rd.cur) return 'radio';
+    if (liveChannelPlaying() && !musicActive()) return '';   // canlı TV: mevcut kanal değiştirme çalışsın
+    if (rdActive()) return 'radio';
+    if (musicActive()) return 'music';
+    return '';
+  };
+  const stepAudio = (kind, dir, how) => {
+    if (kind === 'music') { if (dir > 0) muNext(false); else muPrev(); }
+    else rdStep(dir);
+    setTimeout(() => {
+      const name = kind === 'music' ? (muCurrent() >= 0 ? muTitle(muCurrent()) : '') : (rd.cur ? rd.cur.name : '');
+      showToast((dir > 0 ? '⏭ ' : '⏮ ') + name);
+      if (window.carRemoteSync) window.carRemoteSync();
+    }, 60);
+    dbg(`direksiyon: ${how} -> ${kind} ${dir}`);
+  };
+  let lastStep = 0;
+  window.addEventListener('wheel', e => {
+    const kind = audioTarget();
+    if (!kind) return;
+    // Parmakla kaydırılan liste içindeyse dokunma (Tesla'da tekerlek olayı yalnızca direksiyondan gelir)
+    if (e.target.closest && e.target.closest('#mu-list, #rd-list, #mu-queue, #rd-tiles, .mu-dlg') && !document.body.classList.contains('car-remote-on')) return;
+    if (Math.abs(e.deltaY) < Math.abs(e.deltaX) || !e.deltaY) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    const now = Date.now();
+    if (now - lastStep < 450) return;
+    lastStep = now;
+    stepAudio(kind, e.deltaY > 0 ? 1 : -1, 'tekerlek');
+  }, { passive: false, capture: true });
+  document.addEventListener('keydown', e => {
+    const ae = document.activeElement;
+    if (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)) return;
+    const dir = { ArrowDown: 1, PageDown: 1, ArrowRight: 1, MediaTrackNext: 1, ArrowUp: -1, PageUp: -1, ArrowLeft: -1, MediaTrackPrevious: -1 }[e.key];
+    const kind = audioTarget();
+    if (e.key === 'MediaPlayPause' && kind) { e.preventDefault(); (kind === 'music' ? $mu('mu-play') : $rd('rd-play')).click(); return; }
+    if (!dir || !kind) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    stepAudio(kind, dir, 'tuş ' + e.key);
+  }, true);
+}
