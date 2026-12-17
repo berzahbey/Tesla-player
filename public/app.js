@@ -5121,11 +5121,43 @@ document.addEventListener('click', e => {
   if (card) { const lay = card.closest('.mu-layout'); if (lay) lay.classList.remove('mq-open'); }
 });
 
-// Sürüm etiketi (sekmelerin sağında)
-fetch('/api/version').then(r => r.json()).then(d => {
-  const el = document.getElementById('app-version');
-  if (el && d && d.version) el.textContent = d.version.replace(/^(\d{4}-\d\d-\d\d)-/, '$1 · ');
-}).catch(() => {});
+// ===== Ayarlar (⚙, sekmelerin en sağında): sürüm ve büyük kumanda açık/kapalı =====
+// TV uygulamasının kendi ⚙ düğmesi var; orada eklenmez.
+(function settingsPanel() {
+  if (currentPlatform === 'tv') return;
+  const bar = document.querySelector('.tab-bar');
+  const btn = document.createElement('button');
+  btn.id = 'app-settings-btn';
+  btn.className = 'tab-btn';
+  btn.title = 'Ayarlar';
+  btn.textContent = '⚙';
+  bar.appendChild(btn);
+  const dlg = document.createElement('div');
+  dlg.id = 'app-settings';
+  dlg.className = 'mu-dlg hidden';
+  dlg.innerHTML = `<div class="mu-dlg-box set-box">
+      <h3>Ayarlar</h3>
+      <div class="set-row"><span>Büyük kumanda (Müzik / Radyo)</span><button id="set-car" class="set-tog"></button></div>
+      <div class="mu-dlg-hint">Şarkı ya da radyo çalarken sekmeyi kaplayan dev ⏮ ▶ ⏭ düğmeleri. Bu tarayıcı için geçerlidir.</div>
+      <div class="set-row"><span>Sürüm</span><span id="set-version" class="set-val">…</span></div>
+      <div class="mu-dlg-actions"><button id="set-close" class="mu-primary">Kapat</button></div>
+    </div>`;
+  document.body.appendChild(dlg);
+  const carOn = () => { let v = null; try { v = localStorage.getItem('tp-car-remote'); } catch {} return v === '1' || (v !== '0' && currentPlatform === 'tesla'); };
+  const tog = dlg.querySelector('#set-car');
+  const paint = () => { const on = carOn(); tog.textContent = on ? 'Açık' : 'Kapalı'; tog.classList.toggle('on', on); };
+  tog.addEventListener('click', () => {
+    try { localStorage.setItem('tp-car-remote', carOn() ? '0' : '1'); } catch {}
+    paint();
+    setTimeout(() => location.reload(), 300);   // görünüm baştan kurulsun
+  });
+  btn.addEventListener('click', () => { paint(); dlg.classList.remove('hidden'); });
+  dlg.querySelector('#set-close').addEventListener('click', () => dlg.classList.add('hidden'));
+  dlg.addEventListener('click', e => { if (e.target === dlg) dlg.classList.add('hidden'); });
+  fetch('/api/version').then(r => r.json()).then(d => {
+    if (d && d.version) dlg.querySelector('#set-version').textContent = d.version.replace(/^(\d{4}-\d\d-\d\d)-/, '$1 · ');
+  }).catch(() => {});
+})();
 
 // ===================== Araç kumandası: Müzik ve Radyo için büyük ekran (Tesla) =====================
 // Tesla tarayıcısı küçük pencerede açıldığında normal düğmeler çok küçük kalıyor ve direksiyon medya tuşları
@@ -5135,9 +5167,9 @@ fetch('/api/version').then(r => r.json()).then(d => {
 (function carRemote() {
   const q = new URLSearchParams(location.search).get('buyuk');
   try { if (q === '1') localStorage.setItem('tp-car-remote', '1'); else if (q === '0') localStorage.removeItem('tp-car-remote'); } catch {}
-  let forced = false;
-  try { forced = localStorage.getItem('tp-car-remote') === '1'; } catch {}
-  if (currentPlatform !== 'tesla' && !forced) return;
+  let pref = null;
+  try { pref = localStorage.getItem('tp-car-remote'); } catch {}
+  if (pref === '0' || (currentPlatform !== 'tesla' && pref !== '1')) return;   // Ayarlar'dan kapatılabilir
   document.body.classList.add('car-remote-on');
 
   const isMusic = kind => kind === 'music';
@@ -5310,7 +5342,8 @@ if ((currentPlatform === 'tesla' && !steerOtherDevice) || steerTest) {
     const kind = audioTarget();
     if (!kind) return;
     // Parmakla kaydırılan liste içindeyse dokunma (Tesla'da tekerlek olayı yalnızca direksiyondan gelir)
-    if (e.target.closest && e.target.closest('#mu-list, #rd-list, #mu-queue, #rd-tiles, .mu-dlg') && !document.body.classList.contains('car-remote-on')) return;
+    if (e.target.closest && e.target.closest('.mu-dlg')) return;
+    if (e.target.closest && e.target.closest('#mu-list, #rd-list, #mu-queue, #rd-tiles') && !document.body.classList.contains('car-remote-on')) return;
     if (Math.abs(e.deltaY) < Math.abs(e.deltaX) || !e.deltaY) return;
     e.preventDefault();
     e.stopImmediatePropagation();
