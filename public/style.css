@@ -1139,3 +1139,23 @@ body.platform-tesla #app-settings-btn { min-width: 76px; font-size: 28px; }
 .set-tog.on { background: #2b7cff; color: #fff; }
 body.platform-tesla .set-row { font-size: 22px; padding: 18px 0; }
 body.platform-tesla .set-tog { min-width: 120px; padding: 16px 22px; font-size: 20px; }
+/* Üst oynatıcı çubuğu: düğmeler kendi satırında, ortada ve hiç sıkışmadan (dar pencerede elips olup küçülüyordu) */
+body:not(.platform-mobile) .mu-main {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-areas: "now extra tog" "ctl ctl ctl" "prog prog prog";
+}
+body:not(.platform-mobile) .mu-controls { justify-content: center; flex-wrap: nowrap; gap: 18px; }
+.mu-ctl { flex-shrink: 0; }
+body:not(.platform-mobile) .mu-ctl { width: 64px; height: 64px; }
+body:not(.platform-mobile) .mu-ctl.mu-play { width: 80px; height: 80px; }
+body:not(.platform-mobile) .mu-ctl svg { width: 55%; height: 55%; }
+body:not(.platform-mobile) .mu-ctl.mu-play svg { width: 46%; height: 46%; }
+body:not(.platform-mobile) .mu-ctl.bk-skip svg { width: 62%; height: 62%; }
+body:not(.platform-mobile) .mu-ctl:not(.mu-play) { background: #ffffff14; }
+body:not(.platform-mobile) .mu-ctl.on { background: #1f4fa355; }
+body:not(.platform-mobile) .bk-speed .mu-ctl { width: 48px; height: 48px; }
+/* Tesla: daha da büyük */
+body.platform-tesla .mu-main .mu-ctl { width: 88px; height: 88px; }
+body.platform-tesla .mu-main .mu-ctl.mu-play { width: 108px; height: 108px; }
+body.platform-tesla .mu-main .mu-controls { gap: 24px; }
+body.platform-tesla .mu-main .bk-speed .mu-ctl { width: 64px; height: 64px; }
