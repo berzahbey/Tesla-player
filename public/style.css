@@ -1159,3 +1159,23 @@ body.platform-tesla .mu-main .mu-ctl { width: 88px; height: 88px; }
 body.platform-tesla .mu-main .mu-ctl.mu-play { width: 108px; height: 108px; }
 body.platform-tesla .mu-main .mu-controls { gap: 24px; }
 body.platform-tesla .mu-main .bk-speed .mu-ctl { width: 64px; height: 64px; }
+/* Tesla: oynatıcı çubuğu ekranın altında (ele en yakın yer), dev düğmeler en alt satırda */
+body.platform-tesla .mu-main {
+  order: 3; border-bottom: none; border-top: 1px solid #2a2a2a; padding: 12px 24px 16px; background: #141414;
+  grid-template-areas: "now extra tog" "prog prog prog" "ctl ctl ctl"; row-gap: 10px;
+}
+body.platform-tesla .mq-open .mu-main {
+  grid-template-areas: "q q q" "now extra tog" "prog prog prog" "ctl ctl ctl"; grid-template-rows: 1fr auto auto auto; align-content: stretch;
+}
+body.platform-tesla .mq-open #mu-queue, body.platform-tesla .mq-open #bk-chapters { grid-area: q; margin: 0 0 6px; }
+body.platform-tesla .mu-main .mu-ctl { width: 96px; height: 96px; }
+body.platform-tesla .mu-main .mu-ctl.mu-play { width: 120px; height: 120px; }
+body.platform-tesla .mu-main .mu-controls { gap: 28px; }
+body.platform-tesla .mu-main .mu-cover, body.platform-tesla .mu-main .rd-logo { width: 84px; height: 84px; }
+body.platform-tesla .mu-queue-head.mq-toggle { padding: 14px 20px; font-size: 17px; border-radius: 24px; }
+body.platform-tesla #mu-seek, body.platform-tesla #bk-seek { height: 40px; }
+/* Tesla, Sesli Kitap: liste üstte, oynatıcı altta */
+body.platform-tesla #books .mu-layout { grid-template-rows: 1fr auto; }
+body.platform-tesla #books .mu-side { grid-column: 1; grid-row: 1; }
+body.platform-tesla #books .mu-main { grid-column: 1; grid-row: 2; }
+body.platform-tesla #books .mq-open .mu-main, body.platform-tesla #books .mu-layout.mq-open .mu-main { grid-row: 1 / 3; }
