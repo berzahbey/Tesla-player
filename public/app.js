@@ -5227,6 +5227,7 @@ document.addEventListener('click', e => {
       <div class="car-top">
         <button class="car-list-btn">☰ Liste</button>
         <div class="car-status"></div>
+        ${isMusic(kind) ? '<button class="car-mode car-shuffle"></button><button class="car-mode car-repeat"></button>' : ''}
       </div>
       <div class="car-now">
         <div class="car-cover">${isMusic(kind) ? '🎵' : '📻'}</div>
@@ -5254,6 +5255,10 @@ document.addEventListener('click', e => {
     ov.querySelector('.car-next').addEventListener('click', () => { act(kind, 'next'); setTimeout(sync, 50); });
     e.play.addEventListener('click', () => { act(kind, 'play'); setTimeout(sync, 50); });
     ov.querySelector('.car-list-btn').addEventListener('click', () => { wantList[kind] = true; saveWant(); sync(); });
+    if (isMusic(kind)) {
+      ov.querySelector('.car-shuffle').addEventListener('click', () => { $mu('mu-shuffle').click(); sync(); });
+      ov.querySelector('.car-repeat').addEventListener('click', () => { $mu('mu-repeat').click(); sync(); });
+    }
     back.addEventListener('click', () => { wantList[kind] = false; saveWant(); sync(); });
     // Kapak/ad alanında sağa-sola kaydırma: sonraki / önceki
     const now = ov.querySelector('.car-now');
@@ -5319,6 +5324,13 @@ document.addEventListener('click', e => {
         e.dur.textContent = isFinite(d) ? fmt(d) : '0:00';
         e.bar.style.width = (isFinite(d) && d > 0 ? Math.min(100, muAudio.currentTime / d * 100) : 0) + '%';
         e.status.textContent = '';
+        const sh = e.ov.querySelector('.car-shuffle'), rp = e.ov.querySelector('.car-repeat');
+        const shHtml = ICO.shuffle + '<span>' + (mu.shuffle ? 'Karışık' : 'Sırayla') + '</span>';
+        if (sh.innerHTML !== shHtml) sh.innerHTML = shHtml;
+        sh.classList.toggle('on', !!mu.shuffle);
+        const rpHtml = ICO[mu.repeat === 'one' ? 'repeat1' : 'repeat'] + '<span>' + (mu.repeat === 'one' ? 'Bu şarkı' : mu.repeat === 'off' ? 'Tekrar yok' : 'Tekrarla') + '</span>';
+        if (rp.innerHTML !== rpHtml) rp.innerHTML = rpHtml;
+        rp.classList.toggle('on', mu.repeat !== 'off');
       } else {
         e.title.textContent = rd.cur ? rd.cur.name : '';
         e.sub.textContent = $rd('rd-song').textContent || $rd('rd-sub').textContent;
