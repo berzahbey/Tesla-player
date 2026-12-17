@@ -295,6 +295,18 @@ function flushDbg() {
 }
 // Hangi cihaz ne olarak algılandı (sunucu günlüğünde görünür; Tesla tanınmazsa buradan bakılır)
 setTimeout(() => dbg(`cihaz: ${currentPlatform} | ${navigator.userAgent} | dokunma=${navigator.maxTouchPoints || 0} | ekran ${screen.width}x${screen.height}`), 0);
+
+// Direksiyon / Tesla medya kartı teşhisi: Tesla hangi düğmeyi gönderiyor? (docker logs tesla-player | grep medya)
+// ?tus=1 ile ekranda da yazılır.
+if ('mediaSession' in navigator && navigator.mediaSession.setActionHandler) {
+  const orig = navigator.mediaSession.setActionHandler.bind(navigator.mediaSession);
+  const showKeys = /[?&]tus=1/.test(location.search);
+  navigator.mediaSession.setActionHandler = (action, fn) => orig(action, !fn ? fn : d => {
+    dbg('medya kartı/direksiyon: ' + action);
+    if (showKeys) try { showToast('medya: ' + action); } catch {}
+    return fn(d);
+  });
+}
 function dbgHls(h, label) {
   h.on(Hls.Events.MANIFEST_PARSED, (_, d) => dbg(`${label} hls: liste tamam (${d.levels.length} seviye)`));
   h.on(Hls.Events.BUFFER_CODECS, (_, d) => dbg(`${label} hls: kodekler ses=${d.audio ? d.audio.codec : '-'} görüntü=${d.video ? d.video.codec : 'YOK'}`));
@@ -3993,6 +4005,7 @@ function rdLockPause() {
 if ('mediaSession' in navigator) {
   const set = (a, fn) => { try { navigator.mediaSession.setActionHandler(a, fn); } catch {} };
   set('play', () => {
+    if (driveLivePaused && lastLivePlay) { driveLivePaused = false; return lastLivePlay(); }
     if (radioLast()) { clearTimeout(rdPauseTimer); if (!rdActive()) rdPlay(rd.cur); return; }   // canlı yayın: baştan bağlan
     if (rd.want && rd.cur && !rdActive()) return rdPlay(rd.cur);
     if (lastMedia === 'book' && bkAudio.getAttribute('src')) return bkAudio.play().catch(() => {});
@@ -4000,7 +4013,8 @@ if ('mediaSession' in navigator) {
     if (lastMedia === 'video') return nowTarget().play().catch(() => {});
     if (musicActive() || (muAudio.getAttribute('src') && activeVideo().paused && !movie.active)) muAudio.play().catch(() => {}); else nowTarget().play().catch(() => {});
   });
-  set('pause', () => { if (rdActive() || (radioLast() && rd.want)) return rdLockPause(); if (bkActive()) return bkAudio.pause(); if (musicActive()) muAudio.pause(); else nowTarget().pause(); });
+  set('pause', () => { if (driveLivePaused === false && drivePlayer && liveChannelPlaying()) return driveLivePause();
+    if (rdActive() || (radioLast() && rd.want)) return rdLockPause(); if (bkActive()) return bkAudio.pause(); if (musicActive()) muAudio.pause(); else nowTarget().pause(); });
   set('seekbackward', () => { if (bkActive()) bkSkip(-30); else seekAnyBy(-10); });
   set('seekforward', () => { if (bkActive()) bkSkip(30); else seekAnyBy(30); });
   set('nexttrack', () => {
@@ -4109,6 +4123,7 @@ function driveResumeAudio() {
 // keepView: film duraklatıldı (tuval görünür kalsın)
 function driveStop(keepView) {
   if (drivePlayer) { try { drivePlayer.destroy(); } catch {} drivePlayer = null; }
+  msKeepStop();
   clearInterval(driveSubTimer); driveSubTimer = null;
   if (keepView) return;
   clearInterval(driveTickTimer); driveTickTimer = null;
@@ -4201,7 +4216,7 @@ function driveSyncBuffered(st, a) {
 // <audio>/<video> öğeleri birbirini zaten durduruyordu (radyo, müzik, kitap, TV, film), ama sürüş modu (canvas)
 // sesi Web Audio ile çaldığı için bu kuralın dışında kalıyordu: radyo açıkken canlı TV açılınca ikisi birden geliyordu.
 function driveSilenceOthers() {
-  document.querySelectorAll('video, audio').forEach(m => { if (m.id !== 'bg-audio' && !m.paused) m.pause(); });
+  document.querySelectorAll('video, audio').forEach(m => { if (m.id !== 'bg-audio' && m.id !== 'ms-keep' && !m.paused) m.pause(); });
   try { if (rd.want || !rdAudio.paused) rdStop(); } catch {}
   try { bk.recent = false; } catch {}
 }
@@ -4215,7 +4230,7 @@ function driveYield() {
 }
 document.addEventListener('play', e => {
   const el = e.target;
-  if (el instanceof HTMLMediaElement && el.id !== 'bg-audio') driveYield();
+  if (el instanceof HTMLMediaElement && el.id !== 'bg-audio' && el.id !== 'ms-keep') driveYield();
 }, true);
 // Jellyfin (ayrı site, iframe) içine dokunulunca orada bir şey izleneceği varsayılır: diğer her şey sussun
 window.addEventListener('blur', () => {
@@ -4260,6 +4275,7 @@ function playDrive(src, name, retry = 0) {
   const token = playToken;
   setStatus(retry ? 'Sürüş modu: yeniden bağlanıyor…' : 'Sürüş modu: kanal açılıyor…');
   dbg(`sürüş modu: "${name}"${retry ? ' tekrar ' + retry : ''}`);
+  msKeepStart(name);
   driveStart({
     panel: document.getElementById('iptv-player-panel'), src, live: true,
     onEstablished: () => { if (token === playToken) { setStatus(''); dbg('sürüş modu: görüntü geliyor'); } },
@@ -4319,6 +4335,7 @@ async function movieDrive(at) {
   const sub = movie.sub && movie.sub.kind === 'stream' ? movie.sub.n : null;
   const id = Math.random().toString(36).slice(2, 12);
   dbg(`sürüş modu film: ${fmtTime(at)} ses=${movie.audio} altyazı=${sub == null ? '-' : sub}`);
+  msKeepStart((mvCtx().video.dataset && mvCtx().video.dataset.title) || 'Film');
   const ok = driveStart({
     panel: ctx.panel, src: movie.local || movie.url, local: !!movie.local, live: false,
     start: at, audio: movie.audio, sub, id,
@@ -5364,3 +5381,72 @@ if ((currentPlatform === 'tesla' && !steerOtherDevice) || steerTest) {
     stepAudio(kind, dir, 'tuş ' + e.key);
   }, true);
 }
+
+// ===================== Tesla medya kartı (sol alttaki oynatıcı) =====================
+// Tesla'nın medya kartı ve direksiyondaki ⏮ ⏭ tuşları tarayıcının "şimdi çalıyor" bilgisine (Media Session) bağlı.
+// Sürüş modunda canlı TV / film sesi Web Audio ile çalıyor; ortada çalan bir <audio> olmadığı için kart son çalan
+// radyoyu/şarkıyı gösteriyor, ⏭ de radyoyu açıyordu. Sürüş modunda sessiz bir <audio> döngüde çalar:
+// kart kanalın adını gösterir, ⏮ ⏭ kanal değiştirir, ⏸ ▶ yayını durdurur/açar.
+var msKeepEl = null, msKeepTimer = null, msKeepTitle = '', driveLivePaused = null;
+function msKeepUrl() {
+  // 10 sn, 8 kHz, 16 bit, neredeyse sessiz (tam sıfır ses bazı tarayıcılarda "medya" sayılmıyor)
+  const rate = 8000, n = rate * 10, buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+  const w = (o, t) => [...t].forEach((c, k) => v.setUint8(o + k, c.charCodeAt(0)));
+  w(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8, 'WAVE'); w(12, 'fmt '); v.setUint32(16, 16, true);
+  v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true);
+  v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, n * 2, true);
+  for (let k = 0; k < n; k++) v.setInt16(44 + k * 2, (k & 1) ? 1 : -1, true);
+  return URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
+}
+function msKeepMeta() {
+  if (!('mediaSession' in navigator) || typeof MediaMetadata === 'undefined') return;
+  try {
+    navigator.mediaSession.metadata = new MediaMetadata({ title: msKeepTitle || 'Tesla Player', artist: movie.active ? 'Film' : 'Canlı TV',
+      album: 'Tesla Player', artwork: [{ src: new URL('/icon-192.png', location.href).href, sizes: '192x192', type: 'image/png' }] });
+    navigator.mediaSession.playbackState = 'playing';
+  } catch {}
+}
+function msKeepStart(title) {
+  if (currentPlatform !== 'tesla') return;
+  clearTimeout(msKeepTimer);
+  msKeepTitle = String(title || '').replace('★', '').trim();
+  driveLivePaused = movie.active ? null : false;
+  if (!msKeepEl) {
+    msKeepEl = document.createElement('audio');
+    msKeepEl.id = 'ms-keep';
+    msKeepEl.loop = true;
+    msKeepEl.src = msKeepUrl();
+    msKeepEl.addEventListener('playing', msKeepMeta);
+    document.body.appendChild(msKeepEl);
+  }
+  if (msKeepEl.paused) msKeepEl.play().catch(e => dbg('medya kartı: sessiz ses açılamadı ' + (e && e.name)));
+  else msKeepMeta();
+}
+// driveStart da önce driveStop çağırıyor: kanal değişirken kart kapanıp açılmasın diye biraz beklenir
+function msKeepStop() {
+  clearTimeout(msKeepTimer);
+  msKeepTimer = setTimeout(() => {
+    if (drivePlayer || !msKeepEl || msKeepEl.paused) return;
+    msKeepEl.pause();
+    try { navigator.mediaSession.playbackState = 'paused'; } catch {}
+  }, 1500);
+}
+// Karttan ⏸: canlı yayını durdur (▶ aynı kanalı yeniden açar)
+function driveLivePause() {
+  driveLivePaused = true;
+  playToken++;
+  driveStop();
+  setStatus('Duraklatıldı — ▶ ile devam');
+  clearTimeout(msKeepTimer);
+  if (msKeepEl) msKeepEl.pause();
+  try { navigator.mediaSession.playbackState = 'paused'; } catch {}
+}
+// Hangi şey çalıyorsa kart onun durumunu göstersin (oynuyor / duraklatıldı)
+['play', 'pause'].forEach(ev => document.addEventListener(ev, e => {
+  const el = e.target;
+  if (!(el instanceof HTMLMediaElement) || el.id === 'bg-audio') return;
+  setTimeout(() => {
+    const any = [...document.querySelectorAll('video, audio')].some(m => !m.paused && m.id !== 'bg-audio');
+    try { navigator.mediaSession.playbackState = any || drivePlayer ? 'playing' : 'paused'; } catch {}
+  }, 0);
+}, true));
