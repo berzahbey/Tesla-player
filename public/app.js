@@ -29,7 +29,11 @@ function detectPlatform() {
   } else {
     platform = "desktop";
   }
-  document.body.classList.add("platform-" + platform);
+  // Önizleme (⚙ Ayarlar): Mac/PC'de yalnızca Tesla görünümü (büyük düğmeler, alttaki oynatıcı); sürüş modu ve direksiyon kapalı kalır
+  let preview = false;
+  try { preview = platform === 'desktop' && localStorage.getItem('tp-tesla-preview') === '1'; } catch {}
+  document.body.classList.add("platform-" + (preview ? 'tesla' : platform));
+  if (preview) document.body.classList.add('tesla-preview');
   return platform;
 }
 const currentPlatform = detectPlatform();
@@ -5156,19 +5160,29 @@ document.addEventListener('click', e => {
       <h3>Ayarlar</h3>
       <div class="set-row"><span>Büyük kumanda (Müzik / Radyo)</span><button id="set-car" class="set-tog"></button></div>
       <div class="mu-dlg-hint">Şarkı ya da radyo çalarken sekmeyi kaplayan dev ⏮ ▶ ⏭ düğmeleri. Bu tarayıcı için geçerlidir.</div>
+      <div class="set-row set-preview"><span>Tesla görünümü (önizleme)</span><button id="set-preview" class="set-tog"></button></div>
+      <div class="mu-dlg-hint set-preview">Mac'te Tesla ekranının nasıl göründüğünü görmek için. Sürüş modu ve direksiyon burada çalışmaz.</div>
       <div class="set-row"><span>Sürüm</span><span id="set-version" class="set-val">…</span></div>
       <div class="mu-dlg-actions"><button id="set-close" class="mu-primary">Kapat</button></div>
     </div>`;
   document.body.appendChild(dlg);
-  const carOn = () => { let v = null; try { v = localStorage.getItem('tp-car-remote'); } catch {} return v === '1' || (v !== '0' && currentPlatform === 'tesla'); };
+  const carOn = () => { let v = null; try { v = localStorage.getItem('tp-car-remote'); } catch {} return v === '1' || (v !== '0' && (currentPlatform === 'tesla' || document.body.classList.contains('tesla-preview'))); };
   const tog = dlg.querySelector('#set-car');
   const paint = () => { const on = carOn(); tog.textContent = on ? 'Açık' : 'Kapalı'; tog.classList.toggle('on', on); };
+  const pv = dlg.querySelector('#set-preview');
+  const pvOn = () => document.body.classList.contains('tesla-preview');
+  if (currentPlatform !== 'desktop') dlg.querySelectorAll('.set-preview').forEach(x => x.remove());
+  const paintPv = () => { if (pv.isConnected) { pv.textContent = pvOn() ? 'Açık' : 'Kapalı'; pv.classList.toggle('on', pvOn()); } };
+  pv.addEventListener('click', () => {
+    try { if (pvOn()) localStorage.removeItem('tp-tesla-preview'); else localStorage.setItem('tp-tesla-preview', '1'); } catch {}
+    setTimeout(() => location.reload(), 200);
+  });
   tog.addEventListener('click', () => {
     try { localStorage.setItem('tp-car-remote', carOn() ? '0' : '1'); } catch {}
     paint();
     setTimeout(() => location.reload(), 300);   // görünüm baştan kurulsun
   });
-  btn.addEventListener('click', () => { paint(); dlg.classList.remove('hidden'); });
+  btn.addEventListener('click', () => { paint(); paintPv(); dlg.classList.remove('hidden'); });
   dlg.querySelector('#set-close').addEventListener('click', () => dlg.classList.add('hidden'));
   dlg.addEventListener('click', e => { if (e.target === dlg) dlg.classList.add('hidden'); });
   fetch('/api/version').then(r => r.json()).then(d => {
@@ -5186,7 +5200,8 @@ document.addEventListener('click', e => {
   try { if (q === '1') localStorage.setItem('tp-car-remote', '1'); else if (q === '0') localStorage.removeItem('tp-car-remote'); } catch {}
   let pref = null;
   try { pref = localStorage.getItem('tp-car-remote'); } catch {}
-  if (pref === '0' || (currentPlatform !== 'tesla' && pref !== '1')) return;   // Ayarlar'dan kapatılabilir
+  const teslaLook = currentPlatform === 'tesla' || document.body.classList.contains('tesla-preview');
+  if (pref === '0' || (!teslaLook && pref !== '1')) return;   // Ayarlar'dan kapatılabilir
   document.body.classList.add('car-remote-on');
 
   const isMusic = kind => kind === 'music';
