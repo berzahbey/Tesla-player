@@ -21,6 +21,9 @@
   #panel { position: fixed; top: 0; right: 0; bottom: 0; width: min(520px, 92vw); background: #111e; backdrop-filter: blur(6px);
            overflow-y: auto; padding: 76px 16px 16px; box-sizing: border-box; display: none; }
   #panel.open { display: block; }
+  #ctabs { display: flex; gap: 8px; margin-bottom: 10px; }
+  #ctabs button { flex: 1; color: #fff; background: #ffffff22; border: 0; border-radius: 10px; padding: 12px; font-size: 17px; }
+  #ctabs button.on { background: #2f81f7; }
   #panel h3 { margin: 0 0 10px; font-size: 18px; }
   .it { display: flex; align-items: center; gap: 12px; padding: 14px 12px; border-radius: 10px; background: #ffffff14; margin-bottom: 8px; cursor: pointer; }
   .it:active { background: #ffffff2a; }
@@ -39,7 +42,10 @@
 <body>
 <div id="wrap"><canvas id="cv"></canvas></div>
 <div id="msg">Kameraya bağlanılıyor…</div>
-<div id="panel"><h3>📁 Kaydedilenler</h3><div id="plist"></div></div>
+<div id="panel"><h3>📁 Kutuya kaydedilenler</h3><div id="plist"></div>
+  <h3 style="margin-top:22px">📷 Kameradaki kayıtlar</h3>
+  <div id="ctabs"><button data-t="record">Döngü</button><button data-t="event">Acil</button><button data-t="bt_video">Kısa</button></div>
+  <div id="clist"><div class="it job"><span class="n">Bir klasör seç; kayda dokununca kutuya iner</span></div></div></div>
 <div id="toast"></div>
 <div id="pb"><video id="pv" playsinline></video><canvas id="pc"></canvas>
   <div id="pbbar"><button id="pbx">✕ Canlıya dön</button><button id="pbp">⏯</button><button id="pbd">🚗 Sürüş modu</button><span id="pbt"></span></div></div>
@@ -201,6 +207,36 @@ $('pbd').addEventListener('click', () => {
   if (pbItem) { if (on) pbCanvas(pbItem); else pbVideo(pbItem); }
 });
 
+// ---- Kameradaki kayıtlar: seç, kutuya indir ----
+async function loadCam(type) {
+  document.querySelectorAll('#ctabs button').forEach(b => b.classList.toggle('on', b.dataset.t === type));
+  const L = $('clist'); L.textContent = '';
+  const row = (cls, name, sub, onClick) => {
+    const d = document.createElement('div'); d.className = 'it ' + cls;
+    const n = document.createElement('span'); n.className = 'n'; n.textContent = name;
+    const s = document.createElement('span'); s.className = 's'; s.textContent = sub;
+    d.append(n, s); if (onClick) d.addEventListener('click', onClick); L.appendChild(d); return d;
+  };
+  row('job', 'Kameradan liste alınıyor…', '');
+  let j;
+  try { j = await api('/api/dashcam/files?type=' + type + '&limit=40'); if (j.error) throw new Error(j.error); }
+  catch (e) { L.textContent = ''; row('job', '⚠ ' + e.message, ''); return; }
+  L.textContent = '';
+  if (!j.items.length) row('job', 'Bu klasörde kayıt yok', '');
+  j.items.forEach(x => {
+    const d = row('', '⬇ ' + niceName(x.name), (x.time ? x.time + ' sn · ' : '') + mb(x.size), async () => {
+      if (d.dataset.busy) return; d.dataset.busy = 1;
+      try {
+        const r = await api('/api/dashcam/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type, name: x.name }) });
+        if (r.error) throw new Error(r.error);
+        toast(r.already ? 'Bu kayıt zaten kutuda / sırada' : '💾 Kutuya iniyor: ' + niceName(x.name));
+        d.querySelector('.s').textContent = r.already ? 'kutuda' : 'sıraya alındı';
+        loadPanel();
+      } catch (e) { toast('⚠ ' + e.message); delete d.dataset.busy; }
+    });
+  });
+}
+document.querySelectorAll('#ctabs button').forEach(b => b.addEventListener('click', () => loadCam(b.dataset.t)));
 function openPanel() { $('panel').classList.add('open'); loadPanel(); clearInterval(panelTimer); panelTimer = setInterval(loadPanel, 3000); }
 function closePanel() { $('panel').classList.remove('open'); clearInterval(panelTimer); }
 $('files').addEventListener('click', () => { if ($('panel').classList.contains('open')) closePanel(); else openPanel(); });

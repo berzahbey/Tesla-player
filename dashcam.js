@@ -53,7 +53,9 @@ class CamSession {
       const i = ++this.idx;
       const t = setTimeout(() => { this.pending.delete(i); reject(new Error('kamera cevap vermedi')); }, timeout);
       this.pending.set(i, { resolve, t });
-      this.sock.write(this._frame(Object.assign({}, obj, { msg_index: i })));
+      // Kamera her komutta oturum numarasını (token) istiyor (uygulama da hep gönderiyor); yoksa cevap vermiyor
+      const tok = obj.token == null && this.token != null ? { token: this.token } : {};
+      this.sock.write(this._frame(Object.assign({}, obj, { msg_index: i }, tok)));
     });
   }
 
@@ -179,7 +181,7 @@ module.exports = function mountDashcam(app, o) {
   app.get('/api/dashcam/stream', async (req, res) => {
     if (!m2()) return res.status(503).json({ error: 'Kamera anahtarı (DASHCAM_M2) ayarlı değil' });
     if (livePaused()) return res.status(409).json({ paused: true, error: 'Kayıt indiriliyor, canlı görüntü bekliyor' });
-    try { await camReady(); } catch (e) { return res.status(502).json({ error: e.message }); }
+    try { await camReady(); } catch (e) { return res.status(503).json({ error: e.message }); }
     // Tek akış: yeni izleyici öncekini kapatır (kamera az bağlantı kaldırıyor)
     if (proc) { proc.superseded = true; try { proc.kill('SIGTERM'); } catch {} proc = null; }
     viewerIn();

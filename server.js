@@ -1545,17 +1545,27 @@ require(path.join(__dirname, 'sources.js'))(app, srcCtx);
 const dashcamSaveDir = () => BOX && !process.env.MEDIA_ROOT
   ? ((boxMediaRoots()[0] || {}).name || 'Dahili Hafıza') + '/Dashcam'
   : 'Dashcam';
-function dashcamQueue(name) {
+function dashcamQueue(name, folder) {
   const dest = dashcamSaveDir();
   const dir = safeResolve(dest);
   fs.mkdirSync(dir, { recursive: true });
   if (fs.existsSync(path.join(dir, name))) return null;   // zaten kayıtlı
   if (srcCtx.jobList().some(j => j.name === name && j.dest === dest && (j.status === 'queued' || j.status === 'running'))) return null;
-  return srcCtx.queueCopy('@dashcam/' + dashcam.FOLDERS[0].name + '/' + name, dest, name);
+  return srcCtx.queueCopy('@dashcam/' + (folder || dashcam.FOLDERS[0]).name + '/' + name, dest, name);
 }
 const dashcamWaiting = new Set();
 app.post('/api/dashcam/save', async (req, res) => {
   if (!dashcam.enabled()) return res.status(503).json({ error: 'Kamera anahtarı ayarlı değil' });
+  const b = req.body || {};
+  // Listeden seçilen tek dosya: { type: record|event|bt_video, name }
+  if (b.name) {
+    const folder = dashcam.FOLDERS.find(f => f.type === b.type) || dashcam.FOLDERS[0];
+    if (!/^[\w.-]+\.(mp4|mov|ts)$/i.test(String(b.name))) return res.status(400).json({ error: 'Dosya adı hatalı' });
+    try {
+      const j = dashcamQueue(String(b.name), folder);
+      return res.json({ ok: true, folder: dashcamSaveDir(), queued: j ? [b.name] : [], waiting: null, already: !j });
+    } catch (e) { return res.status(500).json({ error: e.message }); }
+  }
   try {
     dashcam.pauseFor(20000);   // canlı görüntüyü kapat: kamera canlı yayın sırasında dosya vermekte zorlanıyor
     await new Promise(r => setTimeout(r, 1500));
@@ -1579,7 +1589,16 @@ app.post('/api/dashcam/save', async (req, res) => {
       setTimeout(check, 15000);
     }
     res.json({ ok: true, folder: dashcamSaveDir(), queued, waiting: cur ? cur.name : null });
-  } catch (e) { res.status(502).json({ error: e.message }); }
+  } catch (e) { res.status(503).json({ error: e.message }); }
+});
+// Kameradaki kayıtlar (seçip kutuya kaydetmek için)
+app.get('/api/dashcam/files', async (req, res) => {
+  if (!dashcam.enabled()) return res.status(503).json({ error: 'Kamera anahtarı ayarlı değil' });
+  const folder = dashcam.FOLDERS.find(f => f.type === req.query.type) || dashcam.FOLDERS[0];
+  try {
+    const list = await dashcam.listFiles(folder.type, Math.min(200, Number(req.query.limit) || 40));
+    res.json({ type: folder.type, name: folder.name, items: list.map(f => ({ name: f.name, size: f.size, time: f.time, ts: f.ts, reso: f.reso })) });
+  } catch (e) { res.status(503).json({ error: e.message }); }
 });
 app.get('/api/dashcam/saved', (req, res) => {
   const dest = dashcamSaveDir();
