@@ -111,6 +111,14 @@ $('re').addEventListener('click', () => { retry = 0; start(); });
 
 // ---- Kaydet: kameranın son kaydı (4K, 1 dk'lık dosyalar) kutuya; Kayıtlar: kutuya kaydedilenler ----
 let toastTimer = null;
+// JSON olmayan cevapta (eski sürüm, tünel/Cloudflare hata sayfası) anlaşılır hata ver
+async function api(url, opt) {
+  const r = await fetch(url, Object.assign({ cache: 'no-store', credentials: 'same-origin' }, opt || {}));
+  const t = await r.text();
+  try { return JSON.parse(t); } catch {}
+  const msg = t.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+  throw new Error('HTTP ' + r.status + (msg ? ': ' + msg : '') + (r.status === 404 ? ' (kutu eski sürümde olabilir)' : ''));
+}
 function toast(t) { const el = $('toast'); el.textContent = t; el.style.display = 'block'; clearTimeout(toastTimer); toastTimer = setTimeout(() => { el.style.display = 'none'; }, 6000); }
 const mb = b => (b / 1048576).toFixed(0) + ' MB';
 function niceName(n) {
@@ -120,7 +128,7 @@ function niceName(n) {
 $('save').addEventListener('click', async () => {
   $('save').disabled = true;
   try {
-    const j = await fetch('/api/dashcam/save', { method: 'POST' }).then(r => r.json());
+    const j = await api('/api/dashcam/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
     if (j.error) toast('⚠ ' + j.error);
     else toast('💾 Kaydediliyor: ' + (j.queued.length ? 'son tamamlanan dakika şimdi iniyor' : 'son dakika zaten kayıtlı') + (j.waiting ? ', şu an yazılan dakika bitince inecek' : '') + ' (4K, dakikası ~2-3 dk sürer)');
     if (!$('panel').classList.contains('open')) openPanel();
@@ -130,7 +138,7 @@ $('save').addEventListener('click', async () => {
 let panelTimer = null;
 async function loadPanel() {
   let j;
-  try { j = await fetch('/api/dashcam/saved', { cache: 'no-store' }).then(r => r.json()); } catch { return; }
+  try { j = await api('/api/dashcam/saved'); } catch (e) { $('plist').textContent = '⚠ ' + e.message; return; }
   const L = $('plist'); L.textContent = '';
   const row = (cls, name, sub, onClick) => {
     const d = document.createElement('div'); d.className = 'it ' + cls;
