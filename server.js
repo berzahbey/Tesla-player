@@ -1645,7 +1645,8 @@ let dcAutoBusy = false, dcAutoTimer = null;
 let dcAutoDraining = false;
 let dcAutoNewest = { name: '', at: Date.now(), kick: 0 };
 // Çözünürlük değişince kamera kaydı durduruyor: birkaç saniye sonra kaydı başlat
-const dcKickRecord = () => setTimeout(() => dashcam.startRecord().catch(e => console.log('Dashcam: kayıt başlatılamadı: ' + e.message)), 3000);   // kapatıldıktan sonra: inenler bitip sunucuya gidene kadar döngü sürer
+// (Kayıt başlat komutu 513 doğrulanmadığı için otomatik gönderilmiyor; yalnızca ⚙'deki düğmeyle)
+const dcKickRecord = () => {};   // kapatıldıktan sonra: inenler bitip sunucuya gidene kadar döngü sürer
 function dcAutoActiveJobs(lane) {
   const dest = dashcamSaveDir();
   return srcCtx.jobList().filter(j => (j.status === 'queued' || j.status === 'running') &&
@@ -1659,11 +1660,7 @@ async function dcAutoTick() {
     // Kamera kaydı durduysa (en yeni dosya 100 sn'dir değişmiyor) kaydı yeniden başlat (en çok dakikada bir)
     if (dcAuto.on && l.length) {
       if (l[0].name !== dcAutoNewest.name) dcAutoNewest = { name: l[0].name, at: Date.now() };
-      else if (Date.now() - dcAutoNewest.at > 100000 && Date.now() - dcAutoNewest.kick > 60000) {
-        dcAutoNewest.kick = Date.now();
-        try { const rv = await dashcam.startRecord(); dcAuto.restarts = (dcAuto.restarts || 0) + 1; console.log('Dashcam oto kayıt: kamera kaydetmiyordu, kayıt başlatıldı (rval ' + rv + ')'); }
-        catch (e) { console.log('Dashcam oto kayıt: kayıt başlatılamadı: ' + e.message); }
-      }
+      else if (Date.now() - dcAutoNewest.at > 150000) dcAuto.lastError = 'Kamera 2,5 dakikadır yeni kayıt yazmıyor (kayıt durmuş olabilir). Oto kaydı kapatıp kamerayı kontrol et.';
     }
     if (!dcAuto.since && l.length) { dcAuto.since = l[0].name; dcAutoSave(); }
     const done = l.slice(1).filter(f => f.name >= dcAuto.since && !dcAuto.seen.includes(f.name)).reverse();   // eskiden yeniye
@@ -1723,25 +1720,26 @@ app.post('/api/dashcam/auto', async (req, res) => {
       try {
         const cur = await dashcam.getSetting('dcr_video_resolution');
         dcAuto.res = cur || '';
-        if (cur && !/1080P/i.test(cur)) {
-          dcAuto.prevRes = cur;
-          dcAuto.res = await dashcam.setSetting('dcr_video_resolution', '1080P  60FPS');
-          dcKickRecord();
-        }
+        // Çözünürlük artık değiştirilmiyor: değişince kamera döngü kaydını durduruyor (2026-12-18'de görüldü)
         dcAutoNewest = { name: '', at: Date.now(), kick: 0 };
-      } catch (e) { dcAuto.lastError = 'Çözünürlük 1080P yapılamadı: ' + e.message; }
+      } catch (e) { dcAuto.lastError = 'Kamera ayarı okunamadı: ' + e.message; }
       try { const l = await dashcam.listFiles('record', 2); dcAuto.since = l.length ? l[0].name : ''; } catch {}
       console.log('Dashcam oto kayıt açıldı (' + (dcAuto.res || '?') + ')');
     } else {
+      // Kapat: hemen kaydet ve cevap ver (kamera cevap vermese bile oto kayıt durur); kalan işler arkada
       dcAuto.on = false;
-      if (dcAuto.prevRes) {
-        try { await dashcam.setSetting('dcr_video_resolution', dcAuto.prevRes); dcAuto.prevRes = ''; dcKickRecord(); }
-        catch (e) { dcAuto.lastError = 'Çözünürlük geri alınamadı: ' + e.message; }
-      }
+      dcAutoSave();
       console.log('Dashcam oto kayıt kapatıldı');
-      dcAutoDraining = true;   // inmekte olanlar bitsin, sunucuya gitsin
+      if (srcCtx.cancelJobs) srcCtx.cancelJobs(j => j.dest === dashcamSaveDir() && j.status === 'queued');   // bekleyen indirmeler iptal
+      const prev = dcAuto.prevRes;
+      if (prev) {
+        dashcam.setSetting('dcr_video_resolution', prev)
+          .then(() => { dcAuto.prevRes = ''; dcAutoSave(); console.log('Dashcam: çözünürlük geri alındı: ' + prev); })
+          .catch(e => { dcAuto.lastError = 'Çözünürlük geri alınamadı (' + prev + '): ' + e.message; dcAutoSave(); });
+      }
+      dcAutoDraining = !!(dcAuto.upload && dashcamUploadDest());   // inmiş olanlar sunucuya gitsin
     }
-    dcAutoLoop(true);
+    dcAutoLoop(dcAuto.on || dcAutoDraining);
   }
   dcAutoSave();
   res.json(dcAutoStatus());

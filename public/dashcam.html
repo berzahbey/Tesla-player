@@ -387,7 +387,7 @@ function showAuto(a) {
     if (a.uploading) parts.push('☁ ' + a.uploading + ' gidiyor');
     if (a.skipped) parts.push(a.skipped + ' dakika atlandı (yetişilemedi)');
     parts.push('Oto kayıt açıkken kamera kutuya bağlı kalır, kendi ekranı kilitlidir');
-  } else parts.push('Oto kayıt kapalı. Açınca kamera 1080P\'ye geçer ve her biten dakika kutuya iner.');
+  } else parts.push('Oto kayıt kapalı. Açınca her biten dakika kutuya iner (kameranın çözünürlüğüne dokunulmaz).');
   if (a.session) parts.push(a.session.connected ? '🔗 kamera kutuya bağlı' + (a.session.downloads ? ' (indiriliyor)' : '') : '🔌 kamera serbest');
   if (a.lastError) parts.push('⚠ ' + a.lastError);
   $('autost').textContent = parts.join(' · ');
@@ -396,7 +396,6 @@ async function pollAuto() { try { showAuto(await api('/api/dashcam/auto')); } ca
 setInterval(pollAuto, 5000); pollAuto();
 $('auto').addEventListener('click', async () => {
   const on = !(autoState && autoState.on);
-  if (!on && !confirm('Oto kayıt durdurulsun mu? (Kamera eski çözünürlüğüne döner)')) return;
   $('auto').disabled = true;
   try {
     const a = await api('/api/dashcam/auto', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on }) });

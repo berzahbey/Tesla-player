@@ -935,6 +935,7 @@ module.exports = function setupSources(app, ctx) {
   }
   ctx.queueCopy = queueCopy;
   ctx.jobList = () => jobs.map(publicJob);
+  ctx.cancelJobs = pred => { for (const j of jobs) if ((j.status === 'queued' || j.status === 'running') && pred(publicJob(j))) { const run = j.status === 'running'; j.status = 'cancelled'; if (run && j.abort) j.abort(); } };
   app.get('/api/files/jobs', (req, res) => res.json({ jobs: jobs.map(publicJob) }));
   app.post('/api/files/jobs/cancel', (req, res) => {
     const j = jobs.find(x => x.id === (req.body || {}).id);
