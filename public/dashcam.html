@@ -76,7 +76,7 @@
   <div id="ctabs"><button data-t="record">Döngü</button><button data-t="event">Acil</button><button data-t="bt_video">Kısa</button><button data-t="photo">Foto</button></div>
   <div id="clist"><div class="it job"><span class="n">Bir klasör seç; kayda dokununca kutuya iner</span></div></div></div>
 <div id="setp" class="side"><h3>⚙ Kamera</h3><div id="sinfo"></div>
-  <div id="sacts"><button id="sphoto">📸 Fotoğraf çek</button><button id="svid">🎬 Kısa video çek</button><button id="stime">⏱ Saati eşitle</button></div>
+  <div id="sacts"><button id="sphoto">📸 Fotoğraf çek</button><button id="svid">🎬 Kısa video çek</button><button id="stime">⏱ Saati eşitle</button><button id="srec">⏺ Kaydı başlat</button></div>
   <h3 style="margin-top:14px">Ayarlar</h3><div id="slist"></div></div>
 <div id="toast"></div>
 <div id="ph"><img id="phi" alt=""><div id="phbar"><button id="phx">✕ Kapat</button><span id="pht"></span></div></div>
@@ -484,6 +484,13 @@ async function loadSettings() {
 }
 $('sphoto').addEventListener('click', () => capture('photo'));
 $('svid').addEventListener('click', () => capture('video'));
+$('srec').addEventListener('click', async () => {
+  try {
+    const r = await api('/api/dashcam/record', { method: 'POST' });
+    if (r.error) throw new Error(r.error);
+    toast(r.ok ? '⏺ Kamera kayda başladı' : '⏺ Kamera komutu kabul etmedi (rval ' + r.rval + '): zaten kayıtta olabilir');
+  } catch (e) { toast('⚠ ' + e.message); }
+});
 $('stime').addEventListener('click', async () => {
   try {
     const r = await api('/api/dashcam/time', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(timeMsg()) });

@@ -374,5 +374,18 @@ module.exports = function mountDashcam(app, o) {
     if (r.rval !== 0 || now !== value) throw new Error(`kamera ${key}=${value} ayarını kabul etmedi`);
     return now;
   }
-  return { enabled: () => !!m2(), FOLDERS, listFiles, fetchFile, pauseFor, livePaused, getSetting, setSetting };
+  // Kaydı başlat: msg 513 (bu protokol ailesinde 513 = kayıt başlat, 514 = durdur; uygulamada görülmedi).
+  // Çözünürlük değişince kamera döngü kaydını durduruyor, app bağlıyken kendiliğinden başlatmıyor.
+  async function startRecord() {
+    const c = await camReady(); scheduleIdle();
+    const r = await c.send({ msg_id: 513 }, 8000);
+    console.log('Dashcam: kayıt başlat komutu (rval ' + r.rval + ')');
+    return r.rval;
+  }
+  app.post('/api/dashcam/record', async (req, res) => {
+    if (!m2()) return res.status(503).json({ error: 'Kamera anahtarı (DASHCAM_M2) ayarlı değil' });
+    try { const rval = await startRecord(); res.json({ ok: rval === 0, rval }); }
+    catch (e) { res.status(503).json({ error: e.message }); }
+  });
+  return { enabled: () => !!m2(), FOLDERS, listFiles, fetchFile, pauseFor, livePaused, getSetting, setSetting, startRecord };
 };

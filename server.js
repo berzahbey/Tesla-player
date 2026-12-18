@@ -1642,7 +1642,10 @@ const dcAutoSave = () => { try { fs.writeFileSync(DC_AUTO_FILE, JSON.stringify(d
 const DC_AUTO_MAX_BEHIND = 3;              // en fazla bu kadar dakika bekler; fazlası atlanır
 const DC_AUTO_MIN_FREE = 3 * 1024 ** 3;     // kutuda en az 3 GB boş kalsın
 let dcAutoBusy = false, dcAutoTimer = null;
-let dcAutoDraining = false;   // kapatıldıktan sonra: inenler bitip sunucuya gidene kadar döngü sürer
+let dcAutoDraining = false;
+let dcAutoNewest = { name: '', at: Date.now(), kick: 0 };
+// Çözünürlük değişince kamera kaydı durduruyor: birkaç saniye sonra kaydı başlat
+const dcKickRecord = () => setTimeout(() => dashcam.startRecord().catch(e => console.log('Dashcam: kayıt başlatılamadı: ' + e.message)), 3000);   // kapatıldıktan sonra: inenler bitip sunucuya gidene kadar döngü sürer
 function dcAutoActiveJobs(lane) {
   const dest = dashcamSaveDir();
   return srcCtx.jobList().filter(j => (j.status === 'queued' || j.status === 'running') &&
@@ -1653,6 +1656,15 @@ async function dcAutoTick() {
   dcAutoBusy = true;
   try {
     const l = dcAuto.on ? await dashcam.listFiles('record', 6) : [];
+    // Kamera kaydı durduysa (en yeni dosya 100 sn'dir değişmiyor) kaydı yeniden başlat (en çok dakikada bir)
+    if (dcAuto.on && l.length) {
+      if (l[0].name !== dcAutoNewest.name) dcAutoNewest = { name: l[0].name, at: Date.now() };
+      else if (Date.now() - dcAutoNewest.at > 100000 && Date.now() - dcAutoNewest.kick > 60000) {
+        dcAutoNewest.kick = Date.now();
+        try { const rv = await dashcam.startRecord(); dcAuto.restarts = (dcAuto.restarts || 0) + 1; console.log('Dashcam oto kayıt: kamera kaydetmiyordu, kayıt başlatıldı (rval ' + rv + ')'); }
+        catch (e) { console.log('Dashcam oto kayıt: kayıt başlatılamadı: ' + e.message); }
+      }
+    }
     if (!dcAuto.since && l.length) { dcAuto.since = l[0].name; dcAutoSave(); }
     const done = l.slice(1).filter(f => f.name >= dcAuto.since && !dcAuto.seen.includes(f.name)).reverse();   // eskiden yeniye
     const room = Math.max(1, DC_AUTO_MAX_BEHIND - dcAutoActiveJobs('main').length);
@@ -1713,14 +1725,16 @@ app.post('/api/dashcam/auto', async (req, res) => {
         if (cur && !/1080P/i.test(cur)) {
           dcAuto.prevRes = cur;
           dcAuto.res = await dashcam.setSetting('dcr_video_resolution', '1080P  60FPS');
+          dcKickRecord();
         }
+        dcAutoNewest = { name: '', at: Date.now(), kick: 0 };
       } catch (e) { dcAuto.lastError = 'Çözünürlük 1080P yapılamadı: ' + e.message; }
       try { const l = await dashcam.listFiles('record', 2); dcAuto.since = l.length ? l[0].name : ''; } catch {}
       console.log('Dashcam oto kayıt açıldı (' + (dcAuto.res || '?') + ')');
     } else {
       dcAuto.on = false;
       if (dcAuto.prevRes) {
-        try { await dashcam.setSetting('dcr_video_resolution', dcAuto.prevRes); dcAuto.prevRes = ''; }
+        try { await dashcam.setSetting('dcr_video_resolution', dcAuto.prevRes); dcAuto.prevRes = ''; dcKickRecord(); }
         catch (e) { dcAuto.lastError = 'Çözünürlük geri alınamadı: ' + e.message; }
       }
       console.log('Dashcam oto kayıt kapatıldı');
