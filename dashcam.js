@@ -268,6 +268,7 @@ module.exports = function mountDashcam(app, o) {
       if (!optionsCache) { const o = await c.send({ msg_id: 3, type: 'options' }, 8000); optionsCache = o.param || {}; }
       const opt = optionsCache[key];
       if (!opt || !Array.isArray(opt.options) || !opt.options.includes(value)) return res.status(400).json({ error: 'Geçersiz ayar ya da değer' });
+      await quietLive();
       const r = await c.send({ msg_id: 2, type: key, param: value }, 8000);
       const settings = await readSettings(c);
       const ok = r.rval === 0 && settings[key] === value;
@@ -328,7 +329,16 @@ module.exports = function mountDashcam(app, o) {
 
   // ---- Kayıtlar (Media Player kaynağı için) ----
   // Kameranın listesi sayfa sayfa gelir (uygulama 10'ar istiyor); hepsi toplanır, en yeni önce.
+  // Canlı yayın (RTSP) açıkken kayıt listesi (msg 1282) ya da ayar değişikliği istenirse kamera yayını kesiyor,
+  // döngü kaydını durduruyor ve bir süre sonra komutlara da cevap vermiyor (2026-12-18, kutu kaydı). Uygulama da
+  // listeye girmeden önce canlı görüntüyü kapatıyor. Bu yüzden: önce canlı akışı kapat, biraz bekle, sonra iste.
+  async function quietLive(ms) {
+    const wasLive = !!proc;
+    pauseFor(ms || 15000);
+    if (wasLive) await new Promise(r => setTimeout(r, 2000));
+  }
   async function listFiles(type, limit) {
+    await quietLive();
     const c = await camReady();
     scheduleIdle();
     const out = [], seen = new Set();
@@ -374,6 +384,7 @@ module.exports = function mountDashcam(app, o) {
   // Oto kayıt için: ayar oku / değiştir (doğrulamalı)
   async function getSetting(key) { const c = await camReady(); scheduleIdle(); return (await readSettings(c))[key]; }
   async function setSetting(key, value) {
+    await quietLive();
     const c = await camReady(); scheduleIdle();
     const r = await c.send({ msg_id: 2, type: key, param: value }, 8000);
     const now = (await readSettings(c))[key];
