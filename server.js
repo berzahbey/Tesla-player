@@ -26,7 +26,7 @@ if (BOX) {
   }
 }
 const BOX_CONFIG_FILE = process.env.BOX_CONFIG || '';
-const BOX_CONFIG_KEYS = ['JELLYFIN_URL', 'JELLYFIN_INTERNAL_URL', 'JELLYFIN_PROXY', 'TUNNEL_URL', 'TUNNEL_KEY', 'TUNNEL_PUBLIC', 'TMDB_API_KEY'];
+const BOX_CONFIG_KEYS = ['JELLYFIN_URL', 'JELLYFIN_INTERNAL_URL', 'JELLYFIN_PROXY', 'TUNNEL_URL', 'TUNNEL_KEY', 'TUNNEL_PUBLIC', 'TMDB_API_KEY', 'DASHCAM_HOST', 'DASHCAM_M2'];
 function readBoxConfig() {
   try { return JSON.parse(fs.readFileSync(BOX_CONFIG_FILE, 'utf-8')) || {}; } catch { return {}; }
 }
@@ -300,6 +300,8 @@ app.get('/arac', (req, res) => {
   res.cookie('tp-force-tesla', '1', { maxAge: 10 * 365 * 24 * 3600 * 1000, sameSite: 'lax', path: '/' });
   res.type('html').send(CAR_HTML);
 });
+// Dashcam canlı görüntü (/dashcam sayfası, /api/dashcam/*): dashcam.js
+require('./dashcam')(app, { ffSpawn, FFMPEG_BIN, PUBLIC_DIR, redact });
 app.use(express.static(PUBLIC_DIR, { index: false }));
 // Oynatıcı kütüphaneleri container içinden (CDN'e gerek yok)
 app.get('/vendor/hls.min.js', (req, res) => res.sendFile(require.resolve('hls.js/dist/hls.min.js')));
@@ -408,6 +410,7 @@ app.get('/api/config', (req, res) => {
     ffmpeg: HAS_FFMPEG,
     videoEncode: HAS_FFMPEG && !NO_VIDEO_ENCODE,
     drive: driveOk,
+    dashcam: !!String(process.env.DASHCAM_M2 || '').trim(),   // /dashcam sayfası (dashcam.js)
     xtreamEnabled: !!(XTREAM_SERVER && XTREAM_USERNAME && XTREAM_PASSWORD),
     // Kutu: Canlı TV kutuda değil dedplay'deki Tesla Player'da açılır (listeler/Xtream tek yerde, yayın hızlı)
     liveApi: BOX ? boxLiveApi() : ''

@@ -1,0 +1,178 @@
+// Dashcam canlı görüntü (Botslab V9H ve benzeri Novatek "360CARDVR" kameralar)
+//
+// Kamera kendi Wi-Fi'ını açar (varsayılan 192.168.42.1). Canlı görüntü için uygulamanın yaptığı taklit edilir:
+//  1) TCP 7878 komut kanalı. Her mesaj: {"key":"j511","len":"000000NN"} + \0 + JSON gövde (NN = gövde uzunluğu)
+//  2) msg 11 (cihaz bilgisi), msg 257 {token:0, m2} -> param = oturum numarası (token)
+//  3) 10 sn'de bir kalp atışı: msg 268435457 {token}
+//  4) Giriş yapılınca RTSP açılır: rtsp://<kamera>:554/qhcardvrlive?m2=<m2>  (H.264 848x480 30 fps)
+// Görüntü ffmpeg ile MPEG-1'e çevrilir, tarayıcıda JSMpeg ile <canvas>'a çizilir (Tesla sürüşte de durdurmaz).
+//
+// Ayarlar (ortam değişkeni ya da kutu ayarı): DASHCAM_HOST (varsayılan 192.168.42.1),
+// DASHCAM_M2 (kameraya özgü anahtar; uygulamanın trafiğinden alınır). Kamerada hiçbir ayar değiştirilmez.
+const net = require('net');
+const path = require('path');
+
+const HEARTBEAT_ID = 268435457;
+
+class CamSession {
+  constructor(host, m2) {
+    this.host = host; this.m2 = m2;
+    this.sock = null; this.token = null; this.info = null; this.idx = 0;
+    this.pending = new Map(); this.buf = Buffer.alloc(0); this.hb = null; this.connecting = null;
+    this.lastError = '';
+  }
+  get ready() { return !!(this.sock && this.token != null); }
+
+  _frame(obj) {
+    const body = Buffer.from(JSON.stringify(obj));
+    const hdr = Buffer.from(JSON.stringify({ key: 'j511', len: String(body.length).padStart(8, '0') }));
+    return Buffer.concat([hdr, Buffer.from([0]), body]);
+  }
+
+  _onData(d) {
+    this.buf = Buffer.concat([this.buf, d]);
+    for (;;) {
+      const z = this.buf.indexOf(0);
+      if (z < 0) return;
+      let len;
+      try { len = parseInt(JSON.parse(this.buf.slice(0, z).toString()).len, 10); } catch { this.buf = this.buf.slice(z + 1); continue; }
+      if (!(len >= 0) || this.buf.length < z + 1 + len) return;
+      const body = this.buf.slice(z + 1, z + 1 + len); this.buf = this.buf.slice(z + 1 + len);
+      let msg; try { msg = JSON.parse(body.toString()); } catch { continue; }
+      const p = this.pending.get(msg.msg_index);
+      if (p) { this.pending.delete(msg.msg_index); clearTimeout(p.t); p.resolve(msg); }
+    }
+  }
+
+  send(obj, timeout = 5000) {
+    return new Promise((resolve, reject) => {
+      if (!this.sock) return reject(new Error('kamera bağlı değil'));
+      const i = ++this.idx;
+      const t = setTimeout(() => { this.pending.delete(i); reject(new Error('kamera cevap vermedi')); }, timeout);
+      this.pending.set(i, { resolve, t });
+      this.sock.write(this._frame(Object.assign({}, obj, { msg_index: i })));
+    });
+  }
+
+  close(why) {
+    if (why) this.lastError = why;
+    clearInterval(this.hb); this.hb = null;
+    for (const p of this.pending.values()) clearTimeout(p.t);
+    this.pending.clear();
+    if (this.sock) { try { this.sock.destroy(); } catch {} }
+    this.sock = null; this.token = null; this.buf = Buffer.alloc(0);
+  }
+
+  connect() {
+    if (this.ready) return Promise.resolve();
+    if (this.connecting) return this.connecting;
+    this.connecting = new Promise((resolve, reject) => {
+      const s = net.createConnection({ host: this.host, port: 7878, timeout: 5000 });
+      const fail = e => { this.close(e.message || String(e)); reject(e); };
+      s.once('connect', async () => {
+        s.setTimeout(0);
+        this.sock = s;
+        try {
+          const info = await this.send({ msg_id: 11, token: 0 });
+          this.info = { product: info.product_ver, fw: info.fw_ver, chip: info.chip };
+          const r = await this.send({ msg_id: 257, token: 0, m2: this.m2 });
+          if (r.rval !== 0 || r.param == null) throw new Error('kamera girişi kabul etmedi (rval ' + r.rval + ')');
+          this.token = r.param;
+          this.lastError = '';
+          this.hb = setInterval(() => {
+            this.send({ msg_id: HEARTBEAT_ID, token: this.token }).catch(e => this.close('kalp atışı: ' + e.message));
+          }, 10000);
+          console.log(`Dashcam: bağlandı (${this.info.product || '?'} ${this.info.fw || ''}, oturum ${this.token})`);
+          resolve();
+        } catch (e) { fail(e); }
+      });
+      s.on('data', d => this._onData(d));
+      s.on('timeout', () => fail(new Error('kameraya ulaşılamadı (' + this.host + ')')));
+      s.on('error', e => fail(new Error('kamera: ' + e.message)));
+      s.on('close', () => { if (this.sock === s) this.close('kamera bağlantıyı kapattı'); });
+    }).finally(() => { this.connecting = null; });
+    return this.connecting;
+  }
+}
+
+module.exports = function mountDashcam(app, o) {
+  const { ffSpawn, FFMPEG_BIN, PUBLIC_DIR } = o;
+  const redact = o.redact || (x => String(x));
+  const host = () => String(process.env.DASHCAM_HOST || '192.168.42.1').trim();
+  const m2 = () => String(process.env.DASHCAM_M2 || '').trim();
+  let cam = null;
+  const getCam = () => {
+    if (!cam || cam.host !== host() || cam.m2 !== m2()) { if (cam) cam.close(); cam = new CamSession(host(), m2()); }
+    return cam;
+  };
+  // İzleyen kalmayınca 30 sn sonra kameradan çıkılır
+  let viewers = 0, idleTimer = null;
+  const viewerIn = () => { viewers++; clearTimeout(idleTimer); };
+  const scheduleIdle = () => {
+    if (viewers) return;
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => { if (!viewers && cam && cam.ready) { cam.close(); console.log('Dashcam: izleyen yok, bağlantı kapatıldı'); } }, 30000);
+  };
+  const viewerOut = () => { viewers = Math.max(0, viewers - 1); scheduleIdle(); };
+
+  app.get('/dashcam', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.sendFile(path.join(PUBLIC_DIR, 'dashcam.html'));
+  });
+
+  app.get('/api/dashcam/status', async (req, res) => {
+    if (!m2()) return res.json({ ok: false, error: 'Kamera anahtarı (DASHCAM_M2) ayarlı değil', host: host() });
+    const c = getCam();
+    try { await c.connect(); res.json({ ok: true, host: host(), info: c.info, token: c.token }); }
+    catch (e) { res.json({ ok: false, host: host(), error: e.message }); }
+    scheduleIdle();   // yalnızca durum sorulduysa 30 sn sonra kameradan çık
+  });
+
+  let proc = null;
+  app.get('/api/dashcam/stream', async (req, res) => {
+    if (!m2()) return res.status(503).json({ error: 'Kamera anahtarı (DASHCAM_M2) ayarlı değil' });
+    const c = getCam();
+    try { await c.connect(); } catch (e) { return res.status(502).json({ error: e.message }); }
+    // Tek akış: yeni izleyici öncekini kapatır (kamera az bağlantı kaldırıyor)
+    if (proc) { proc.superseded = true; try { proc.kill('SIGTERM'); } catch {} proc = null; }
+    viewerIn();
+    const url = `rtsp://${host()}:554/qhcardvrlive?m2=${encodeURIComponent(m2())}`;
+    res.writeHead(200, { 'Content-Type': 'video/mp2t', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
+    let closed = false, ff = null, left = false;
+    const leave = () => { if (!left) { left = true; viewerOut(); } };
+    const run = transport => {
+      const args = ['-hide_banner', '-loglevel', 'warning',
+        '-fflags', 'nobuffer+discardcorrupt', '-flags', 'low_delay', '-probesize', '500000', '-analyzeduration', '1000000',
+        '-rtsp_transport', transport, '-i', url, '-an',
+        '-vf', 'format=yuv420p', '-c:v', 'mpeg1video', '-b:v', '1500k', '-maxrate', '1500k', '-bufsize', '500k',
+        '-bf', '0', '-g', '15', '-f', 'mpegts', '-muxdelay', '0.001', 'pipe:1'];
+      const p = ffSpawn(FFMPEG_BIN, args);
+      ff = proc = p;
+      console.log(`Dashcam: görüntü akışı başladı (RTSP ${transport})`);
+      let bytes = 0;
+      p.stdout.on('data', d => { bytes += d.length; if (!closed && !res.write(d)) { p.stdout.pause(); res.once('drain', () => p.stdout.resume()); } });
+      p.stderr.on('data', d => { const s = redact(d).replace(/m2=[0-9a-f]+/gi, 'm2=…').trim(); if (s) console.log('dashcam ffmpeg: ' + s.slice(0, 300)); });
+      p.on('exit', code => {
+        if (proc === p) proc = null;
+        if (closed || p.superseded) { try { res.end(); } catch {} return leave(); }
+        // TCP ile hiç görüntü gelmediyse kameranın kullandığı UDP ile bir kez daha dene
+        if (bytes < 4096 && transport === 'tcp') { console.log(`Dashcam: TCP ile açılamadı (kod ${code}), UDP deneniyor`); return run('udp'); }
+        console.log(`Dashcam: akış bitti (ffmpeg kod ${code})`);
+        try { res.end(); } catch {}
+        leave();
+      });
+      p.on('error', () => { try { res.end(); } catch {} leave(); });
+    };
+    run(String(req.query.t || '') === 'udp' ? 'udp' : 'tcp');
+    const stop = () => {
+      if (closed) return; closed = true;
+      // SIGTERM: ffmpeg kameraya TEARDOWN gönderip kapanır; kapanmazsa 2 sn sonra zorla
+      const p = ff; try { p && p.kill('SIGTERM'); } catch {}
+      setTimeout(() => { try { p && p.exitCode == null && p.kill('SIGKILL'); } catch {} }, 2000);
+      if (proc === p) proc = null;
+      leave();
+    };
+    req.on('close', stop);
+    res.on('close', stop);
+  });
+};

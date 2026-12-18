@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Dashcam – Tesla Player</title>
+<link rel="icon" href="favicon-32.png">
+<style>
+  html, body { margin: 0; height: 100%; background: #000; color: #eee; font: 16px/1.3 -apple-system, system-ui, "Segoe UI", Roboto, sans-serif; overflow: hidden; }
+  #wrap { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
+  canvas { width: 100%; height: 100%; object-fit: contain; display: block; }
+  #bar { position: fixed; top: 0; left: 0; right: 0; display: flex; gap: 12px; align-items: center; padding: 12px 16px;
+         background: linear-gradient(#000c, #0000); transition: opacity .4s; }
+  #bar.hide { opacity: 0; pointer-events: none; }
+  #bar a, #bar button { color: #fff; background: #ffffff22; border: 0; border-radius: 10px; padding: 12px 18px; font-size: 18px; text-decoration: none; cursor: pointer; }
+  #bar a:active, #bar button:active { background: #ffffff44; }
+  #title { font-weight: 600; font-size: 18px; }
+  #st { margin-left: auto; font-size: 15px; opacity: .85; }
+  #dot { width: 10px; height: 10px; border-radius: 50%; background: #888; display: inline-block; margin-right: 6px; vertical-align: middle; }
+  #dot.live { background: #e33; box-shadow: 0 0 8px #e33; }
+  #msg { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); text-align: center; max-width: 80%; font-size: 20px; opacity: .9; }
+</style>
+</head>
+<body>
+<div id="wrap"><canvas id="cv"></canvas></div>
+<div id="msg">Kameraya bağlanılıyor…</div>
+<div id="bar">
+  <a href="/">← Player</a>
+  <span id="title">📷 Dashcam</span>
+  <button id="re">Yeniden bağlan</button>
+  <span id="st"><span id="dot"></span><span id="stt">bağlanıyor</span></span>
+</div>
+<script src="jsmpeg.min.js"></script>
+<script>
+// Kaynak: fetch ile akış (Tesla Player'ın sürüş modundaki DriveSource ile aynı)
+function FetchSource(url, options) {
+  this.url = url; this.options = options; this.streaming = true;
+  this.destination = null; this.completed = false; this.established = false; this.progress = 0; this.ctrl = null;
+  this.onEstablishedCallback = options.onSourceEstablished;
+}
+FetchSource.prototype.connect = function (d) { this.destination = d; };
+FetchSource.prototype.resume = function () {};
+FetchSource.prototype.destroy = function () { if (this.ctrl) this.ctrl.abort(); };
+FetchSource.prototype.start = function () {
+  const ctrl = this.ctrl = new AbortController();
+  fetch(this.url, { signal: ctrl.signal, cache: 'no-store' }).then(r => {
+    if (!r.ok || !r.body) return r.json().catch(() => ({})).then(j => { throw new Error(j.error || ('HTTP ' + r.status)); });
+    this.progress = 1;
+    const rd = r.body.getReader();
+    const pump = () => rd.read().then(({ done, value }) => {
+      if (done) throw new Error('akış bitti');
+      if (!this.established) { this.established = true; if (this.onEstablishedCallback) this.onEstablishedCallback(this); }
+      if (this.destination && value && value.byteLength) this.destination.write(value);
+      return pump();
+    });
+    return pump();
+  }).catch(e => { if (!ctrl.signal.aborted && this.options.onEnd) this.options.onEnd(e); });
+};
+
+const $ = id => document.getElementById(id);
+let player = null, lastFrame = 0, retry = 0, retryTimer = null, frames = 0;
+function status(t, live) { $('stt').textContent = t; $('dot').classList.toggle('live', !!live); }
+function message(t) { $('msg').textContent = t || ''; $('msg').style.display = t ? '' : 'none'; }
+function stop() { clearTimeout(retryTimer); if (player) { try { player.destroy(); } catch {} player = null; } }
+function scheduleRetry(why) {
+  stop();
+  retry++;
+  const wait = Math.min(15, 2 * retry);
+  status('bekleniyor'); message((why ? why + '. ' : '') + wait + ' sn sonra tekrar denenecek…');
+  retryTimer = setTimeout(start, wait * 1000);
+}
+function start() {
+  stop();
+  status('bağlanıyor'); if (!frames) message('Kameraya bağlanılıyor…');
+  lastFrame = Date.now();
+  // JSMpeg her seferinde yeni bir tuval ister gibi davranıyor: eskisini değiştir
+  const old = $('cv'), cv = document.createElement('canvas'); cv.id = 'cv'; old.replaceWith(cv);
+  frames = 0;
+  player = new JSMpeg.Player('/api/dashcam/stream?_=' + Date.now(), {
+    canvas: cv, source: FetchSource, audio: false, video: true, autoplay: true, pauseWhenHidden: false,
+    videoBufferSize: 2 * 1024 * 1024,
+    onVideoDecode: () => { lastFrame = Date.now(); if (!frames++) { retry = 0; message(''); status('canlı', true); } },
+    onEnd: e => scheduleRetry(e && e.message)
+  });
+}
+// Görüntü 6 sn donarsa yeniden bağlan
+setInterval(() => { if (player && Date.now() - lastFrame > 6000) scheduleRetry('Görüntü durdu'); }, 2000);
+$('re').addEventListener('click', () => { retry = 0; start(); });
+// Üst çubuk 4 sn sonra gizlenir, ekrana dokununca geri gelir
+let barTimer = null;
+function showBar() { $('bar').classList.remove('hide'); clearTimeout(barTimer); barTimer = setTimeout(() => { if (frames) $('bar').classList.add('hide'); }, 4000); }
+document.addEventListener('pointerdown', showBar);
+showBar();
+document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); else { retry = 0; start(); } });
+start();
+</script>
+</body>
+</html>

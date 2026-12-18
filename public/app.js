@@ -3863,6 +3863,21 @@ function musicInit() {
   muLoadLibrary();
 }
 
+// Dashcam: kamera anahtarı ayarlıysa sekme çubuğunda 📷 düğmesi (/dashcam canlı görüntü sayfası)
+function setupDashcamButton() {
+  const bar = document.querySelector('.tab-bar');
+  if (!bar || document.getElementById('dashcam-btn')) return;
+  const d = document.createElement('button');
+  d.id = 'dashcam-btn';
+  d.className = 'tab-btn';
+  d.style.flex = '0 0 auto';
+  d.title = 'Dashcam canlı görüntü';
+  d.textContent = '📷 Dashcam';
+  d.addEventListener('click', () => { location.href = '/dashcam'; });
+  const before = document.getElementById('box-screen-btn') || document.getElementById('box-settings-btn');
+  if (before) bar.insertBefore(d, before); else bar.appendChild(d);
+}
+
 // Kutu modu (AI box / telefon): kutu ayarlarına düğme,
 // Jellyfin adresi girilmemişse sekme kutu ayarlarına yönlendirir
 let serverHasFfmpeg = true;
@@ -3907,6 +3922,7 @@ async function init() {
   const [cfg] = await Promise.all([fetch('/api/config').then(r => r.json()), fetchState()]);
   setupJellyfin(cfg);
   if (cfg.box) setupBoxMode(cfg);
+  if (cfg.dashcam) setupDashcamButton();
   xtreamEnabled = cfg.xtreamEnabled;
   serverCanDrive = !!cfg.drive;
   if (cfg.box && cfg.liveApi && currentPlatform !== 'tv') {
