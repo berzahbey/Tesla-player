@@ -252,6 +252,7 @@
     <h2>Dashcam <span class="pill" id="dc-pill">…</span></h2>
     <label class="l" for="DASHCAM_M2">Kamera anahtarı (m2)</label>
     <input type="text" id="DASHCAM_M2" placeholder="boş: Dashcam kapalı" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <div class="row"><button id="dc-paste" class="sec">📋 Yapıştır</button></div>
     <label class="l" for="DASHCAM_HOST">Kamera adresi</label>
     <input type="text" id="DASHCAM_HOST" placeholder="192.168.42.1" autocomplete="off" autocapitalize="off" spellcheck="false">
     <div class="hint">Kutu (ya da tablet) kameranın Wi-Fi'ına bağlıyken Player'daki 📷 Dashcam düğmesi canlı görüntüyü açar
@@ -506,6 +507,25 @@ $('dc-test').addEventListener('click', async () => {
     if (j.ok) msg('dc-msg', 'Bağlandı ✓ ' + [j.info && j.info.product, j.info && j.info.fw].filter(Boolean).join(' · ') + ' (' + j.host + ')');
     else msg('dc-msg', (j.error || 'Bağlanamadı') + (j.host ? ' (' + j.host + ')' : ''), true);
   } catch (e) { msg('dc-msg', 'Sunucuya ulaşılamadı: ' + e.message, true); }
+});
+// Bazı Android tarayıcılarında/klavyelerinde kutucukta "Yapıştır" çıkmıyor: panodan oku, olmazsa sistemin
+// kendi giriş penceresini aç (orada uzun basınca Yapıştır çıkar). Yapıştırılan metinden 32 haneli anahtar ayıklanır
+// (ör. "rtsp://…?m2=…" adresi yapıştırılsa da olur).
+function dcSetKey(t) {
+  const m = String(t || '').match(/[0-9a-f]{32}/i);
+  if (!m) return msg('dc-msg', 'Yapıştırılan metinde 32 haneli anahtar bulunamadı', true);
+  $('DASHCAM_M2').value = m[0].toLowerCase();
+  msg('dc-msg', 'Anahtar yapıştırıldı. Kaydet\'e basın.');
+}
+$('dc-paste').addEventListener('click', async () => {
+  try {
+    if (navigator.clipboard && navigator.clipboard.readText) {
+      const t = await navigator.clipboard.readText();
+      if (t) return dcSetKey(t);
+    }
+  } catch {}
+  const t = window.prompt('Kamera anahtarını buraya yapıştırın (uzun basın → Yapıştır):', '');
+  if (t != null) dcSetKey(t);
 });
 $('dc-open').addEventListener('click', () => { location.href = '/dashcam'; });
 
