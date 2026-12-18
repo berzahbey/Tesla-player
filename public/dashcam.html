@@ -76,7 +76,8 @@
   <div id="ctabs"><button data-t="record">Döngü</button><button data-t="event">Acil</button><button data-t="bt_video">Kısa</button><button data-t="photo">Foto</button></div>
   <div id="clist"><div class="it job"><span class="n">Bir klasör seç; kayda dokununca kutuya iner</span></div></div></div>
 <div id="setp" class="side"><h3>⚙ Kamera</h3><div id="sinfo"></div>
-  <div id="sacts"><button id="sphoto">📸 Fotoğraf çek</button><button id="svid">🎬 Kısa video çek</button><button id="stime">⏱ Saati eşitle</button><button id="srec">⏺ Kaydı başlat</button></div>
+  <div id="sacts"><button id="sphoto">📸 Fotoğraf çek</button><button id="svid">🎬 Kısa video çek</button><button id="stime">⏱ Saati eşitle</button><button id="srec">⏺ Kaydı başlat</button><button id="sprobe">🔍 Klasör testi</button></div>
+  <pre id="sprobeout" style="display:none;white-space:pre-wrap;word-break:break-all;font-size:12px;background:#000;padding:10px;border-radius:8px;max-height:40vh;overflow:auto;user-select:text"></pre>
   <h3 style="margin-top:14px">Ayarlar</h3><div id="slist"></div></div>
 <div id="toast"></div>
 <div id="ph"><img id="phi" alt=""><div id="phbar"><button id="phx">✕ Kapat</button><span id="pht"></span></div></div>
@@ -497,6 +498,10 @@ async function loadSettings() {
 }
 $('sphoto').addEventListener('click', () => capture('photo'));
 $('svid').addEventListener('click', () => capture('video'));
+$('sprobe').addEventListener('click', async () => {
+  const o = $('sprobeout'); o.style.display = 'block'; o.textContent = 'Deneniyor…';
+  try { o.textContent = JSON.stringify(await api('/api/dashcam/probe-dir'), null, 1); } catch (e) { o.textContent = '⚠ ' + e.message; }
+});
 $('srec').addEventListener('click', async () => {
   try {
     const r = await api('/api/dashcam/record', { method: 'POST' });
