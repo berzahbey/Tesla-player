@@ -1889,7 +1889,7 @@ app.get('/api/files', async (req, res) => {
 app.get('/stream', async (req, res) => {
   if (srcCtx.isRemote(req.query.path)) {
     try { return await srcCtx.streamRemote(String(req.query.path), req, res); }
-    catch (e) { if (!res.headersSent) return res.status(502).send(e.message); return res.end(); }
+    catch (e) { if (!res.headersSent) return res.status(503).send(e.message); return res.end(); }
   }
   try {
     const relPath = req.query.path || '';
@@ -2397,6 +2397,8 @@ let vaapiOk = false;
 
 // İstemciden gelen /api/xtream-stream?url=... adresini gerçek kaynak URL'ye çevir
 function resolveRemoteSrc(src) {
+  // Media Player kaynağındaki dosya (ör. "@dashcam/Döngü kayıtları/x.MP4"): ffmpeg kendi /stream adresimizden okur
+  if (src && src.startsWith('@')) return `http://127.0.0.1:${PORT}/stream?path=${encodeURIComponent(src)}`;
   if (src && src.startsWith('/api/xtream-stream')) {
     const u = new URL(src, 'http://localhost');
     return u.searchParams.get('url');

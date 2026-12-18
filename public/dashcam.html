@@ -231,7 +231,8 @@ function pbSeek(t) {
   else pbCanvas(pbItem, null, t);
 }
 async function pbLoadDur(x) {
-  pbDur = x.size ? x.size / (244e6 / 60) : 60;   // tahmin (4K: ~244 MB/dk); gerçeği aşağıda
+  pbDur = x.time || (x.size ? x.size / (244e6 / 60) : 60);   // tahmin (4K: ~244 MB/dk); gerçeği aşağıda
+  if (x.remote) return;   // kameradaki kayıt: süreyi kamera söylüyor
   try { const j = await api('/api/media/info?' + new URLSearchParams({ local: '1', src: x.path })); if (j.duration > 0 && pbItem === x) pbDur = j.duration; } catch {}
 }
 setInterval(() => {
@@ -253,7 +254,7 @@ function pbStopAll() {
 function pbVideo(x) {
   pbStopAll();
   const v = $('pv'); v.style.display = 'block';
-  $('pbt').textContent = niceName(x.name) + ' · 4K';
+  $('pbt').textContent = niceName(x.name) + (x.remote ? ' · kameradan' : ' · kutudan');
   v.src = '/stream?path=' + encodeURIComponent(x.path);
   v.play().catch(() => {});
   v.onerror = () => pbCanvas(x, 'Tarayıcı bu videoyu açamadı');
@@ -264,7 +265,7 @@ function pbCanvas(x, why, at) {
   pbBase = at || 0;
   const c = $('pc'); c.style.display = 'block';
   $('pbt').textContent = niceName(x.name) + ' · sürüş modu' + (why ? ' (' + why + ')' : '');
-  pbPlayer = new JSMpeg.Player('/api/drive?' + new URLSearchParams({ local: '1', live: '0', src: x.path, start: String(pbBase) }).toString(), {
+  pbPlayer = new JSMpeg.Player('/api/drive?' + new URLSearchParams({ local: x.remote ? '0' : '1', live: '0', src: x.path, start: String(pbBase) }).toString(), {
     canvas: c, source: FetchSource, audio: true, video: true, autoplay: true, pauseWhenHidden: false,
     videoBufferSize: 12 * 1024 * 1024, audioBufferSize: 512 * 1024,
     onEnd: e => { if (pbOn && pbItem === x) $('pbt').textContent = niceName(x.name) + ' · bitti'; }
@@ -306,7 +307,13 @@ async function loadCam(type) {
   L.textContent = '';
   if (!j.items.length) row('job', 'Bu klasörde kayıt yok', '');
   j.items.forEach(x => {
-    const d = row('', '⬇ ' + niceName(x.name), (x.time ? x.time + ' sn · ' : '') + mb(x.size), async () => {
+    // Dokun: kameradan doğrudan oynat (indirmeden). ⬇: kutuya kaydet.
+    const d = row('', '▶ ' + niceName(x.name), (x.time ? x.time + ' sn · ' : '') + mb(x.size),
+      () => playSaved({ name: x.name, size: x.size, time: x.time, remote: true, path: '@dashcam/' + j.name + '/' + x.name }));
+    const sb = document.createElement('button'); sb.className = 'up'; sb.textContent = '⬇ Kaydet';
+    d.appendChild(sb);
+    sb.addEventListener('click', async ev => {
+      ev.stopPropagation();
       if (d.dataset.busy) return; d.dataset.busy = 1;
       try {
         const r = await api('/api/dashcam/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type, name: x.name }) });
