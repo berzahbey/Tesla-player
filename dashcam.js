@@ -374,8 +374,8 @@ module.exports = function mountDashcam(app, o) {
     for (const p of ['/360CARDVR/REC/', '/360CARDVR/REC', '/360CARDVR/']) {
       try {
         const r = await fetch(`http://${E.host}:${E.http}${p}?m2=${encodeURIComponent(m2())}`, { signal: AbortSignal.timeout(8000) });
-        const t = (await r.text()).slice(0, 1500);
-        out.push({ path: p, status: r.status, type: r.headers.get('content-type'), body: t });
+        const raw = await r.text(), clean = raw.replace(/\u0000+/g, '');
+        out.push({ path: p, status: r.status, type: r.headers.get('content-type'), length: raw.length, textLength: clean.length, body: clean.slice(0, 1500) });
       } catch (e) { out.push({ path: p, error: e.message }); }
     }
     scheduleIdle();
