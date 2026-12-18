@@ -170,6 +170,9 @@
     <button class="tile" data-sec="sec-jf">
       <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M10 8.5v7l6-3.5z"/></svg>
       Jellyfin<span class="s" id="t-jf">…</span></button>
+    <button class="tile" data-sec="sec-dashcam">
+      <svg viewBox="0 0 24 24"><path d="M3 8h3l2-3h8l2 3h3v11H3z"/><circle cx="12" cy="13" r="3.5"/></svg>
+      Dashcam<span class="s" id="t-dc">…</span></button>
     <button class="tile" data-sec="sec-remote"><span class="badge" id="t-rm-b"></span>
       <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/></svg>
       Uzaktan erişim<span class="s" id="t-rm">…</span></button>
@@ -241,14 +244,20 @@
     <div class="hint">Media Player'da yanında resim olmayan filmlerin afişi internetten bulunur. Anahtar yoksa Apple (iTunes)
       aramasıyla bulunur; themoviedb.org'dan ücretsiz alınan bir anahtarla Türk filmleri ve diziler çok daha iyi bulunur.
       İnternet yokken filmden bir kare gösterilir.</div>
-    <h2 style="margin-top:22px">Dashcam</h2>
+    <div class="row"><button id="save">Kaydet</button></div>
+    <div class="msg" id="jf-msg"></div>
+  </section>
+
+  <section id="sec-dashcam">
+    <h2>Dashcam <span class="pill" id="dc-pill">…</span></h2>
     <label class="l" for="DASHCAM_M2">Kamera anahtarı (m2)</label>
     <input type="text" id="DASHCAM_M2" placeholder="boş: Dashcam kapalı" autocomplete="off" autocapitalize="off" spellcheck="false">
     <label class="l" for="DASHCAM_HOST">Kamera adresi</label>
     <input type="text" id="DASHCAM_HOST" placeholder="192.168.42.1" autocomplete="off" autocapitalize="off" spellcheck="false">
-    <div class="hint">Kutu kameranın Wi-Fi'ına bağlıyken Player'da 📷 Dashcam düğmesi canlı görüntüyü açar (araç hareket hâlindeyken de görünür).</div>
-    <div class="row"><button id="save">Kaydet</button></div>
-    <div class="msg" id="jf-msg"></div>
+    <div class="hint">Kutu (ya da tablet) kameranın Wi-Fi'ına bağlıyken Player'daki 📷 Dashcam düğmesi canlı görüntüyü açar
+      (araç hareket hâlindeyken de görünür). Kameranın Wi-Fi'ını Android ayarlarından kaydedin; "internet yok" uyarısında bağlı kalın.</div>
+    <div class="row"><button id="dc-save">Kaydet</button><button id="dc-test" class="sec">Kamerayı dene</button><button id="dc-open" class="sec">Canlı görüntüyü aç</button></div>
+    <div class="msg" id="dc-msg"></div>
   </section>
 
   <section id="sec-remote">
@@ -464,6 +473,8 @@ async function loadConfig() {
   $('TMDB_API_KEY').value = r.config.TMDB_API_KEY || '';
   $('DASHCAM_M2').value = r.config.DASHCAM_M2 || '';
   $('DASHCAM_HOST').value = r.config.DASHCAM_HOST || '';
+  tileSet('t-dc', r.config.DASHCAM_M2 ? 'ayarlı' : 'anahtar yok', r.config.DASHCAM_M2 ? '' : 'bad');
+  $('dc-pill').textContent = r.config.DASHCAM_M2 ? 'ayarlı' : 'kapalı';
   $('JELLYFIN_PROXY_OFF').checked = r.config.JELLYFIN_PROXY === '0';
   let jf = '';
   try { jf = r.config.JELLYFIN_URL ? new URL(r.config.JELLYFIN_URL).host : ''; } catch { jf = r.config.JELLYFIN_URL; }
@@ -474,11 +485,29 @@ async function loadConfig() {
 }
 $('save').addEventListener('click', async () => {
   msg('jf-msg', 'Kaydediliyor…');
-  const j = await post('/api/box/config', { JELLYFIN_URL: $('JELLYFIN_URL').value, JELLYFIN_PROXY: $('JELLYFIN_PROXY_OFF').checked ? '0' : '', TMDB_API_KEY: $('TMDB_API_KEY').value, DASHCAM_M2: $('DASHCAM_M2').value, DASHCAM_HOST: $('DASHCAM_HOST').value });
+  const j = await post('/api/box/config', { JELLYFIN_URL: $('JELLYFIN_URL').value, JELLYFIN_PROXY: $('JELLYFIN_PROXY_OFF').checked ? '0' : '', TMDB_API_KEY: $('TMDB_API_KEY').value });
   if (j.error) return msg('jf-msg', j.error, true);
   msg('jf-msg', 'Kaydedildi. Sunucu yeniden başlıyor…');
   waitServer('jf-msg', 'Hazır.', 60000);
 });
+
+// ---- Dashcam ----
+$('dc-save').addEventListener('click', async () => {
+  msg('dc-msg', 'Kaydediliyor…');
+  const j = await post('/api/box/config', { DASHCAM_M2: $('DASHCAM_M2').value, DASHCAM_HOST: $('DASHCAM_HOST').value });
+  if (j.error) return msg('dc-msg', j.error, true);
+  msg('dc-msg', 'Kaydedildi. Sunucu yeniden başlıyor…');
+  waitServer('dc-msg', 'Hazır. "Kamerayı dene" ile bağlantıyı kontrol edin.', 60000);
+});
+$('dc-test').addEventListener('click', async () => {
+  msg('dc-msg', 'Kameraya bağlanılıyor…');
+  try {
+    const j = await fetch('/api/dashcam/status', { cache: 'no-store' }).then(r => r.json());
+    if (j.ok) msg('dc-msg', 'Bağlandı ✓ ' + [j.info && j.info.product, j.info && j.info.fw].filter(Boolean).join(' · ') + ' (' + j.host + ')');
+    else msg('dc-msg', (j.error || 'Bağlanamadı') + (j.host ? ' (' + j.host + ')' : ''), true);
+  } catch (e) { msg('dc-msg', 'Sunucuya ulaşılamadı: ' + e.message, true); }
+});
+$('dc-open').addEventListener('click', () => { location.href = '/dashcam'; });
 
 // ---- Uzaktan erişim (box.dedplay.nl) ----
 let rmKeySet = false;
