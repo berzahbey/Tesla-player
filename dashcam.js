@@ -226,6 +226,50 @@ module.exports = function mountDashcam(app, o) {
     res.on('close', stop);
   });
 
+  // ---- Kamera ayarları: msg 3 {type:options|settings} okur, msg 2 {type:<ayar>, param:<değer>} değiştirir
+  // (Botslab uygulamasının yaptığı gibi; değiştirdikten sonra ayarlar yeniden okunup doğrulanır)
+  // Mod değiştirme ve şifre ayarı dışarıda: kaydı durdurabilir ya da kameraya girişi kilitleyebilir.
+  const SETTINGS_BLOCKED = new Set(['dv_current_mode', 'passwd_option', 'passwd']);
+  async function readSettings(c) {
+    const r = await c.send({ msg_id: 3, type: 'settings' }, 8000);
+    if (r.rval !== 0 || !r.param) throw new Error('kamera ayarları alınamadı (rval ' + r.rval + ')');
+    return r.param;
+  }
+  let optionsCache = null;
+  app.get('/api/dashcam/settings', async (req, res) => {
+    if (!m2()) return res.status(503).json({ error: 'Kamera anahtarı (DASHCAM_M2) ayarlı değil' });
+    try {
+      const c = await camReady();
+      if (!optionsCache) {
+        const o = await c.send({ msg_id: 3, type: 'options' }, 8000);
+        if (o.rval !== 0 || !o.param) throw new Error('kamera ayar seçenekleri alınamadı');
+        optionsCache = o.param;
+      }
+      const settings = await readSettings(c);
+      const options = {};
+      for (const [k, v] of Object.entries(optionsCache)) if (!SETTINGS_BLOCKED.has(k) && v && Array.isArray(v.options)) options[k] = v.options;
+      res.json({ options, settings });
+    } catch (e) { res.status(503).json({ error: e.message }); }
+    scheduleIdle();
+  });
+  app.post('/api/dashcam/settings', async (req, res) => {
+    if (!m2()) return res.status(503).json({ error: 'Kamera anahtarı (DASHCAM_M2) ayarlı değil' });
+    const key = String((req.body || {}).key || ''), value = String((req.body || {}).value || '');
+    if (SETTINGS_BLOCKED.has(key)) return res.status(400).json({ error: 'Bu ayar buradan değiştirilemez' });
+    try {
+      const c = await camReady();
+      if (!optionsCache) { const o = await c.send({ msg_id: 3, type: 'options' }, 8000); optionsCache = o.param || {}; }
+      const opt = optionsCache[key];
+      if (!opt || !Array.isArray(opt.options) || !opt.options.includes(value)) return res.status(400).json({ error: 'Geçersiz ayar ya da değer' });
+      const r = await c.send({ msg_id: 2, type: key, param: value }, 8000);
+      const settings = await readSettings(c);
+      const ok = r.rval === 0 && settings[key] === value;
+      console.log(`Dashcam ayarı: ${key} = ${value} (${ok ? 'tamam' : 'kamera kabul etmedi, rval ' + r.rval})`);
+      res.json({ ok, rval: r.rval, settings, error: ok ? undefined : 'Kamera bu değişikliği kabul etmedi' });
+    } catch (e) { res.status(503).json({ error: e.message }); }
+    scheduleIdle();
+  });
+
   // ---- Kayıtlar (Media Player kaynağı için) ----
   // Kameranın listesi sayfa sayfa gelir (uygulama 10'ar istiyor); hepsi toplanır, en yeni önce.
   async function listFiles(type, limit) {

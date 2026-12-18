@@ -21,6 +21,14 @@
   #panel { position: fixed; top: 0; right: 0; bottom: 0; width: min(520px, 92vw); background: #111e; backdrop-filter: blur(6px);
            overflow-y: auto; padding: 76px 16px 16px; box-sizing: border-box; display: none; }
   #panel.open { display: block; }
+  #setp { position: fixed; top: 0; right: 0; bottom: 0; width: min(560px, 94vw); background: #111e; backdrop-filter: blur(6px);
+          overflow-y: auto; padding: 76px 16px 16px; box-sizing: border-box; display: none; }
+  #setp.open { display: block; }
+  #setp h3 { margin: 0 0 10px; font-size: 18px; } #setp h4 { margin: 18px 0 8px; opacity: .7; font-size: 15px; }
+  .srow { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 10px; background: #ffffff14; margin-bottom: 8px; }
+  .srow .n { flex: 1; }
+  .srow select { font-size: 17px; padding: 8px; border-radius: 8px; background: #222; color: #fff; border: 1px solid #555; max-width: 55%; }
+  .srow .ok { width: 20px; text-align: center; }
   #ctabs { display: flex; gap: 8px; margin-bottom: 10px; }
   #ctabs button { flex: 1; color: #fff; background: #ffffff22; border: 0; border-radius: 10px; padding: 12px; font-size: 17px; }
   #ctabs button.on { background: #2f81f7; }
@@ -52,6 +60,7 @@
   <h3 style="margin-top:22px">📷 Kameradaki kayıtlar</h3>
   <div id="ctabs"><button data-t="record">Döngü</button><button data-t="event">Acil</button><button data-t="bt_video">Kısa</button></div>
   <div id="clist"><div class="it job"><span class="n">Bir klasör seç; kayda dokununca kutuya iner</span></div></div></div>
+<div id="setp" class="side"><h3>⚙ Kamera ayarları</h3><div id="slist"></div></div>
 <div id="toast"></div>
 <div id="pb"><video id="pv" playsinline></video><canvas id="pc"></canvas>
   <div id="pbbar"><div id="pbseek"><input id="pbs" type="range" min="0" max="60" step="0.5" value="0"><span id="pbtime">0:00 / 0:00</span></div>
@@ -62,6 +71,7 @@
   <button id="re">Yeniden bağlan</button>
   <button id="save">💾 Kaydet</button>
   <button id="files">📁 Kayıtlar</button>
+  <button id="sets">⚙ Ayarlar</button>
   <span id="st"><span id="dot"></span><span id="stt">bağlanıyor</span></span>
 </div>
 <script src="jsmpeg.min.js"></script>
@@ -301,7 +311,63 @@ async function loadCam(type) {
   });
 }
 document.querySelectorAll('#ctabs button').forEach(b => b.addEventListener('click', () => loadCam(b.dataset.t)));
-function openPanel() { $('panel').classList.add('open'); loadPanel(); clearInterval(panelTimer); panelTimer = setInterval(loadPanel, 3000); }
+// ---- Kamera ayarları ----
+const SET_GROUPS = [
+  ['Kayıt', [['dcr_video_resolution', 'Video çözünürlüğü'], ['sys_sound_rec', 'Ses kaydı'], ['sys_eis', 'Görüntü sabitleme (EIS)'],
+    ['sys_water_logo', 'Tarih/logo filigranı'], ['dcr_movie_rotate', 'Görüntüyü döndür']]],
+  ['Olay ve park', [['dcr_event_record_sensitivity', 'Çarpma (olay) hassasiyeti'], ['dcr_parking_monitor', 'Park izleme hassasiyeti'],
+    ['dcr_noshark_parking', 'Park modu'], ['dcr_timelapse', 'Park time-lapse süresi'], ['dcr_timelapse_resolution', 'Time-lapse çözünürlüğü'], ['dcr_emr_tips', 'Acil kayıt uyarısı']]],
+  ['Görüntü', [['video_brightness2', 'Parlaklık (EV)'], ['video_contrast', 'Kontrast'], ['video_saturation', 'Doygunluk'], ['video_iso', 'ISO']]],
+  ['Cihaz', [['sys_volume', 'Ses seviyesi'], ['sys_power_voice', 'Açılış sesi'], ['sys_aispeech', 'Sesli komut'], ['dcr_fatigue_drive', 'Yorgunluk uyarısı'],
+    ['sys_auto_off_screen_option', 'Ekran kapanma'], ['sys_screen_saver', 'Ekran koruyucu'], ['sys_system_led', 'Durum ışığı'],
+    ['auto_poweroff', 'Otomatik kapanma'], ['sys_time_format', 'Saat biçimi'], ['language', 'Dil']]]
+];
+const VAL_TR = { on: 'Açık', off: 'Kapalı', low: 'Düşük', medium: 'Orta', high: 'Yüksek', standard: 'Normal', Auto: 'Otomatik',
+  time: 'Saat', screen_off: 'Ekran kapalı', '12-hour': '12 saat', '24-hour': '24 saat', EN: 'English', TU: 'Türkçe',
+  '8hour': '8 saat', '16hour': '16 saat', '24hour': '24 saat', '30s': '30 sn', '60s': '60 sn' };
+async function loadSettings() {
+  const L = $('slist'); L.textContent = 'Kameradan okunuyor…';
+  let j;
+  try { j = await api('/api/dashcam/settings'); if (j.error) throw new Error(j.error); }
+  catch (e) { L.textContent = '⚠ ' + e.message; return; }
+  L.textContent = '';
+  const known = new Set();
+  const addRow = (key, label) => {
+    const opts = j.options[key]; if (!opts) return;
+    known.add(key);
+    const d = document.createElement('div'); d.className = 'srow';
+    const n = document.createElement('span'); n.className = 'n'; n.textContent = label;
+    const sel = document.createElement('select');
+    const cur = j.settings[key];
+    const list = opts.includes(cur) || cur == null ? opts : [cur].concat(opts);
+    list.forEach(v => { const o = document.createElement('option'); o.value = v; o.textContent = VAL_TR[v] || v.replace(/\s+/g, ' '); if (v === cur) o.selected = true; if (!opts.includes(v)) o.disabled = true; sel.appendChild(o); });
+    const ok = document.createElement('span'); ok.className = 'ok';
+    sel.addEventListener('change', async () => {
+      const v = sel.value; sel.disabled = true; ok.textContent = '…';
+      try {
+        const r = await api('/api/dashcam/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key, value: v }) });
+        if (r.settings) j.settings = r.settings;
+        if (!r.ok) throw new Error(r.error || 'kamera kabul etmedi');
+        ok.textContent = '✓'; toast('⚙ ' + label + ': ' + (VAL_TR[v] || v));
+      } catch (e) { ok.textContent = '⚠'; toast('⚠ ' + label + ': ' + e.message); sel.value = j.settings[key]; }
+      sel.disabled = false;
+    });
+    d.append(n, sel, ok); L.appendChild(d);
+  };
+  for (const [title, items] of SET_GROUPS) {
+    const h = document.createElement('h4'); h.textContent = title; L.appendChild(h);
+    items.forEach(([k, l]) => addRow(k, l));
+  }
+  const rest = Object.keys(j.options).filter(k => !known.has(k));
+  if (rest.length) { const h = document.createElement('h4'); h.textContent = 'Diğer (fotoğraf/diğer modlar)'; L.appendChild(h); rest.forEach(k => addRow(k, k)); }
+}
+$('sets').addEventListener('click', () => {
+  const p = $('setp');
+  if (p.classList.contains('open')) { p.classList.remove('open'); return; }
+  closePanel(); p.classList.add('open'); loadSettings();
+});
+function openPanel() {
+  $('setp').classList.remove('open'); $('panel').classList.add('open'); loadPanel(); clearInterval(panelTimer); panelTimer = setInterval(loadPanel, 3000); }
 function closePanel() { $('panel').classList.remove('open'); clearInterval(panelTimer); }
 $('files').addEventListener('click', () => { if ($('panel').classList.contains('open')) closePanel(); else openPanel(); });
 // Üst çubuk 4 sn sonra gizlenir, ekrana dokununca geri gelir
