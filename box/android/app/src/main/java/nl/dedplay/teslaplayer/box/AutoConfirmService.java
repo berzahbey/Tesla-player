@@ -218,6 +218,11 @@ public class AutoConfirmService extends AccessibilityService {
         return performGlobalAction(a) ? "ok" : "Tuş uygulanamadı";
     }
 
+    // Şifre alanı: Android erişilebilirliğe şifrenin yerine "•••" veriyor. Mevcut metne ekleyince şifre "•••E…" gibi
+    // bozuluyordu (ikinci yazışta, ör. büyük harf için Shift'e basınca). Şifre alanında yazılanı burada tutarız.
+    private String pwText = "";
+    private int pwNode = 0;
+
     /** Odaktaki yazı alanına yazı ekler; back=true son harfi siler, enter=true "Git/Tamam"a basar. */
     String text(String add, boolean back, boolean enter) {
         AccessibilityNodeInfo root = getRootInActiveWindow();
@@ -225,9 +230,17 @@ public class AutoConfirmService extends AccessibilityService {
         if (n == null) return "Önce kutunun ekranında bir yazı alanına dokun";
         CharSequence cur = n.getText();
         String now = cur == null ? "" : cur.toString();
-        if (Build.VERSION.SDK_INT >= 26 && n.isShowingHintText()) now = "";
+        boolean hint = Build.VERSION.SDK_INT >= 26 && n.isShowingHintText();
+        if (hint) now = "";
+        boolean pw = n.isPassword();
+        if (pw) {
+            int id = n.hashCode();
+            if (id != pwNode || hint || now.isEmpty()) { pwNode = id; pwText = ""; }
+            now = pwText;
+        }
         if (back) now = now.isEmpty() ? now : now.substring(0, now.offsetByCodePoints(now.length(), -1));
         if (add != null) now = now + add;
+        if (pw) pwText = now;
         if (add != null || back) {
             Bundle b = new Bundle();
             b.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, now);

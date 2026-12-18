@@ -220,6 +220,7 @@ final class LocalApi {
                 return ok(h + " · " + w + " · Wi-Fi ayarları açıldı (hotspot 10 dk kapalı)");
             }
             case "/wifi/connect/cancel": KeeperService.hotspotPauseUntil = 0; return ok("Hotspot ~30 sn içinde açılır");
+            case "/camrelay": return ok(CamRelay.start(c, req.optString("host")));
             case "/screen/input": return screenInput(req);
             case "/hotspot/enable": return ok(Hotspot.enable(c));
             case "/hotspot/auto": return ok("Hotspot her zaman açık");

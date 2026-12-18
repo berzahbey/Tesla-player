@@ -257,6 +257,12 @@
     <input type="text" id="DASHCAM_HOST" placeholder="192.168.42.1" autocomplete="off" autocapitalize="off" spellcheck="false">
     <div class="hint">Kutu (ya da tablet) kameranın Wi-Fi'ına bağlıyken Player'daki 📷 Dashcam düğmesi canlı görüntüyü açar
       (araç hareket hâlindeyken de görünür). Kameranın Wi-Fi'ını Android ayarlarından kaydedin; "internet yok" uyarısında bağlı kalın.</div>
+    <label class="l" for="dc-ssid">Wi-Fi ağı ekle (kamera, ev): ağ adı ve şifre</label>
+    <input type="text" id="dc-ssid" placeholder="ağ adı (SSID)" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <input type="password" id="dc-pass" placeholder="şifre" autocomplete="off" autocapitalize="off" spellcheck="false" style="margin-top:8px">
+    <div class="row"><button id="dc-wsave" class="sec">Ağı kutuya kaydet</button></div>
+    <div class="hint">Şifre bu cihazın klavyesiyle yazılır ve kutuya olduğu gibi gönderilir (kutunun ekranında yazmaya gerek yok).
+      Kutu bu ağı görünce kendiliğinden bağlanır.</div>
     <div class="row"><button id="dc-wifi" class="sec">📶 Kameranın Wi-Fi'ına bağlan</button></div>
     <div class="hint">Hotspot 10 dakika kapatılır ve kutunun Wi-Fi ayarları Ekran sayfasında açılır: kameranın ağını seçip şifreyi girin.
       Bağlanınca kutu Wi-Fi'da kalır; bağlanamazsa 10 dk sonra hotspot kendiliğinden geri açılır.</div>
@@ -529,6 +535,15 @@ $('dc-paste').addEventListener('click', async () => {
   } catch {}
   const t = window.prompt('Kamera anahtarını buraya yapıştırın (uzun basın → Yapıştır):', '');
   if (t != null) dcSetKey(t);
+});
+$('dc-wsave').addEventListener('click', async () => {
+  const ssid = $('dc-ssid').value.trim(), password = $('dc-pass').value;
+  if (!ssid) return msg('dc-msg', 'Ağ adını yazın', true);
+  msg('dc-msg', 'Kaydediliyor…');
+  const j = await post('/api/device/wifi/save', { ssid, password });
+  if (j.error) return msg('dc-msg', j.error, true);
+  $('dc-pass').value = '';
+  msg('dc-msg', (j.message || j.result || 'Kaydedildi') + '. Hotspot kapalıyken kutu bu ağa bağlanır: "Kameranın Wi-Fi\'ına bağlan" ile deneyin.');
 });
 $('dc-wifi').addEventListener('click', async () => {
   msg('dc-msg', 'Hotspot kapatılıyor, Wi-Fi ayarları açılıyor…');
