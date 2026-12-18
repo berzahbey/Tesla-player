@@ -35,6 +35,10 @@
   #pbbar { position: absolute; left: 0; right: 0; bottom: 0; display: flex; gap: 12px; align-items: center; padding: 12px 16px; background: linear-gradient(#0000, #000c); }
   #pbbar button { color: #fff; background: #ffffff22; border: 0; border-radius: 10px; padding: 12px 18px; font-size: 18px; }
   #pbt { margin-left: auto; opacity: .85; }
+  #pbbar { flex-wrap: wrap; }
+  #pbseek { display: flex; align-items: center; gap: 12px; width: 100%; }
+  #pbs { flex: 1; height: 36px; accent-color: #e33; }
+  #pbtime { min-width: 110px; text-align: right; font-variant-numeric: tabular-nums; opacity: .9; }
   #toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #222e; padding: 12px 18px; border-radius: 10px; display: none; max-width: 90vw; }
   #msg { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); text-align: center; max-width: 80%; font-size: 20px; opacity: .9; }
 </style>
@@ -48,7 +52,8 @@
   <div id="clist"><div class="it job"><span class="n">Bir klasör seç; kayda dokununca kutuya iner</span></div></div></div>
 <div id="toast"></div>
 <div id="pb"><video id="pv" playsinline></video><canvas id="pc"></canvas>
-  <div id="pbbar"><button id="pbx">✕ Canlıya dön</button><button id="pbp">⏯</button><button id="pbd">🚗 Sürüş modu</button><span id="pbt"></span></div></div>
+  <div id="pbbar"><div id="pbseek"><input id="pbs" type="range" min="0" max="60" step="0.5" value="0"><span id="pbtime">0:00 / 0:00</span></div>
+  <button id="pbx">✕ Canlıya dön</button><button id="pbb">⏪ 10 sn</button><button id="pbp">⏯</button><button id="pbf">⏩ 10 sn</button><button id="pbd">🚗 Sürüş modu</button><span id="pbt"></span></div></div>
 <div id="bar">
   <a href="/">← Player</a>
   <span id="title">📷 Dashcam</span>
@@ -164,6 +169,32 @@ async function loadPanel() {
 // Görüntü gelmezse (HEVC çözülemiyor) ya da 🚗 Sürüş modu seçiliyse: sunucu MPEG-1'e çevirir, <canvas>'ta oynar
 // (Tesla araç hareketliyken <video>'yu durduruyor, canvas'ı durdurmuyor).
 let pbPlayer = null, pbItem = null, pbCheck = null;
+let pbBase = 0, pbDur = 0, pbDrag = false;   // sürüş modunda (canvas) sarma: sunucu akışı bu saniyeden başlatır
+const fmtT = t => { t = Math.max(0, Math.floor(t || 0)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
+const pbIsVideo = () => $('pv').style.display === 'block';
+function pbTime() { return pbIsVideo() ? $('pv').currentTime : pbBase + (pbPlayer ? (pbPlayer.currentTime || 0) : 0); }
+function pbDuration() { const d = $('pv').duration; return pbIsVideo() && isFinite(d) && d > 0 ? d : pbDur; }
+function pbSeek(t) {
+  if (!pbItem) return;
+  const d = pbDuration();
+  t = Math.max(0, d ? Math.min(t, d - 1) : t);
+  if (pbIsVideo()) $('pv').currentTime = t;
+  else pbCanvas(pbItem, null, t);
+}
+async function pbLoadDur(x) {
+  pbDur = x.size ? x.size / (244e6 / 60) : 60;   // tahmin (4K: ~244 MB/dk); gerçeği aşağıda
+  try { const j = await api('/api/media/info?' + new URLSearchParams({ local: '1', src: x.path })); if (j.duration > 0 && pbItem === x) pbDur = j.duration; } catch {}
+}
+setInterval(() => {
+  if (!pbOn) return;
+  const d = pbDuration(), t = pbTime();
+  if (!pbDrag) { $('pbs').max = String(Math.max(1, d)); $('pbs').value = String(t); }
+  $('pbtime').textContent = fmtT(pbDrag ? +$('pbs').value : t) + ' / ' + fmtT(d);
+}, 500);
+$('pbs').addEventListener('input', () => { pbDrag = true; $('pbtime').textContent = fmtT(+$('pbs').value) + ' / ' + fmtT(pbDuration()); });
+$('pbs').addEventListener('change', () => { pbDrag = false; pbSeek(+$('pbs').value); });
+$('pbb').addEventListener('click', () => pbSeek(pbTime() - 10));
+$('pbf').addEventListener('click', () => pbSeek(pbTime() + 10));
 function pbStopAll() {
   clearTimeout(pbCheck);
   const v = $('pv'); v.pause(); v.removeAttribute('src'); v.load(); v.style.display = 'none';
@@ -179,11 +210,12 @@ function pbVideo(x) {
   v.onerror = () => pbCanvas(x, 'Tarayıcı bu videoyu açamadı');
   pbCheck = setTimeout(() => { if (pbOn && pbItem === x && !v.videoWidth) pbCanvas(x, 'Görüntü çözülemedi (HEVC)'); }, 5000);
 }
-function pbCanvas(x, why) {
+function pbCanvas(x, why, at) {
   pbStopAll();
+  pbBase = at || 0;
   const c = $('pc'); c.style.display = 'block';
   $('pbt').textContent = niceName(x.name) + ' · sürüş modu' + (why ? ' (' + why + ')' : '');
-  pbPlayer = new JSMpeg.Player('/api/drive?' + new URLSearchParams({ local: '1', live: '0', src: x.path }).toString(), {
+  pbPlayer = new JSMpeg.Player('/api/drive?' + new URLSearchParams({ local: '1', live: '0', src: x.path, start: String(pbBase) }).toString(), {
     canvas: c, source: FetchSource, audio: true, video: true, autoplay: true, pauseWhenHidden: false,
     videoBufferSize: 12 * 1024 * 1024, audioBufferSize: 512 * 1024,
     onEnd: e => { if (pbOn && pbItem === x) $('pbt').textContent = niceName(x.name) + ' · bitti'; }
@@ -193,6 +225,7 @@ function playSaved(x) {
   pbOn = true; pbItem = x;
   stop(); closePanel();
   $('pb').classList.add('open');
+  pbBase = 0; pbLoadDur(x);
   if (localStorage.getItem('dc-drive') === '1') pbCanvas(x); else pbVideo(x);
 }
 $('pbx').addEventListener('click', () => { pbStopAll(); pbOn = false; pbItem = null; $('pb').classList.remove('open'); retry = 0; start(); });
@@ -204,7 +237,7 @@ $('pbp').addEventListener('click', () => {
 $('pbd').addEventListener('click', () => {
   const on = localStorage.getItem('dc-drive') !== '1';
   localStorage.setItem('dc-drive', on ? '1' : '0');
-  if (pbItem) { if (on) pbCanvas(pbItem); else pbVideo(pbItem); }
+  if (pbItem) { const t = pbTime(); if (on) pbCanvas(pbItem, null, t); else { pbVideo(pbItem); $("pv").currentTime = t; } }
 });
 
 // ---- Kameradaki kayıtlar: seç, kutuya indir ----
