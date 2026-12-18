@@ -1701,7 +1701,8 @@ async function dcAutoTick() {
   dcAutoBusy = false;
   dcAutoSave();
 }
-function dcAutoLoop(on) { clearInterval(dcAutoTimer); dcAutoTimer = on ? setInterval(dcAutoTick, 10000) : null; if (on) setTimeout(dcAutoTick, 1000); }
+// Liste isteği kameranın kaydını bir anlığına durduruyor: dakikada bir sor (10 sn'de bir değil)
+function dcAutoLoop(on) { clearInterval(dcAutoTimer); dcAutoTimer = on ? setInterval(dcAutoTick, 60000) : null; if (on) setTimeout(dcAutoTick, 1000); }
 if (dcAuto.on) setTimeout(() => dcAutoLoop(true), 20000);   // kutu yeniden başladıysa devam
 function dcAutoStatus() {
   const dl = dcAutoActiveJobs('main').length, upl = dcAutoActiveJobs('up').length;

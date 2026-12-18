@@ -356,8 +356,31 @@ module.exports = function mountDashcam(app, o) {
       if (!added || !list.length || (total && out.length >= total) || (limit && out.length >= limit)) break;
       start = String(list[list.length - 1].uid);
     }
+    // Uygulama listeden canlı görüntüye dönerken msg 6 {type:total} ve ayarları istiyor (2026-12-18 kaydı);
+    // kameranın kayıt moduna dönmesi bununla olabilir: aynısını yap
+    try {
+      const t = await c.send({ msg_id: 6, type: 'total' }, 5000);
+      console.log('Dashcam: listeden çıkış (msg 6 rval ' + t.rval + ')');
+      await c.send({ msg_id: 3, type: 'settings' }, 5000);
+    } catch (e) { console.log('Dashcam: listeden çıkış komutu: ' + e.message); }
     return out;
   }
+  // Deneme: kameranın HTTP sunucusu klasör listesi veriyor mu? (Liste komutu kaydı durduruyor; HTTP listesi durdurmayabilir)
+  app.get('/api/dashcam/probe-dir', async (req, res) => {
+    if (!m2()) return res.status(503).json({ error: 'Kamera anahtarı ayarlı değil' });
+    const out = [];
+    try { await camReady(); } catch (e) { return res.status(503).json({ error: e.message }); }
+    const E = ep();
+    for (const p of ['/360CARDVR/REC/', '/360CARDVR/REC', '/360CARDVR/']) {
+      try {
+        const r = await fetch(`http://${E.host}:${E.http}${p}?m2=${encodeURIComponent(m2())}`, { signal: AbortSignal.timeout(8000) });
+        const t = (await r.text()).slice(0, 1500);
+        out.push({ path: p, status: r.status, type: r.headers.get('content-type'), body: t });
+      } catch (e) { out.push({ path: p, error: e.message }); }
+    }
+    scheduleIdle();
+    res.json(out);
+  });
   function fileUrl(dir, name, thumb) {
     const E = ep();
     return `http://${E.host}:${E.http}/360CARDVR/${dir}/${encodeURIComponent(name)}?${thumb ? 'fmt=thumb&' : ''}m2=${encodeURIComponent(m2())}`;
