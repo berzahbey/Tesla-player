@@ -87,6 +87,7 @@
   <a href="/">← Player</a>
   <span id="title">📷 Dashcam</span>
   <button id="re">Yeniden bağlan</button>
+  <button id="rel">🔌 Kamerayı bırak</button>
   <button id="photo">📸 Foto</button>
   <button id="save">💾 Kaydet</button>
   <button id="auto">⏺ Oto kayıt</button>
@@ -133,6 +134,8 @@ function scheduleRetry(why) {
   if (!paused) retry++;
   const wait = paused ? 5 : Math.min(15, 2 * retry);
   if (paused) { status('⏸ indiriliyor'); message('⏸ Kayıt kutuya indiriliyor. Canlı görüntü indirme bitince kendiliğinden açılır.'); retryTimer = setTimeout(start, wait * 1000); return; }
+  // Çok denemeden sonra vazgeç: kamera boşuna meşgul kalmasın (kendi ekranı "uygulamadan devam edin"de kilitli kalıyor)
+  if (retry > 5) { status('bağlı değil'); message((why ? why + '. ' : '') + 'Kamera bırakıldı. Tekrar denemek için "Yeniden bağlan"a bas.'); return; }
   status('bekleniyor'); message((why ? why + '. ' : '') + wait + ' sn sonra tekrar denenecek…');
   retryTimer = setTimeout(start, wait * 1000);
 }
@@ -153,6 +156,15 @@ function start() {
 // Görüntü 6 sn donarsa yeniden bağlan
 setInterval(() => { if (!pbOn && player && Date.now() - lastFrame > 6000) scheduleRetry('Görüntü durdu'); }, 2000);
 $('re').addEventListener('click', () => { retry = 0; start(); });
+// Kamerayı bırak: canlı görüntü kapanır, kutu oturumu kapatır; kameranın kendi ekranı/menüsü açılır
+async function releaseCam() {
+  stop(); retry = 99;
+  status('bağlı değil'); message('Kamera bırakıldı. Kameranın kendi ekranı açılır. Canlı görüntü için "Yeniden bağlan"a bas.');
+  try { const r = await api('/api/dashcam/release', { method: 'POST' }); if (r.busy) toast('Kayıt indiriliyor; bitince kamera bırakılacak'); } catch {}
+  if (autoState && autoState.on) toast('Oto kayıt açık: o çalıştıkça kamera bağlı kalır');
+}
+$('rel').addEventListener('click', releaseCam);
+window.addEventListener('pagehide', () => stop());
 
 // ---- Kaydet: kameranın son kaydı (4K, 1 dk'lık dosyalar) kutuya; Kayıtlar: kutuya kaydedilenler ----
 let toastTimer = null;
@@ -374,7 +386,9 @@ function showAuto(a) {
     if (a.downloading) parts.push('⬇ ' + a.downloading + ' iniyor');
     if (a.uploading) parts.push('☁ ' + a.uploading + ' gidiyor');
     if (a.skipped) parts.push(a.skipped + ' dakika atlandı (yetişilemedi)');
+    parts.push('Oto kayıt açıkken kamera kutuya bağlı kalır, kendi ekranı kilitlidir');
   } else parts.push('Oto kayıt kapalı. Açınca kamera 1080P\'ye geçer ve her biten dakika kutuya iner.');
+  if (a.session) parts.push(a.session.connected ? '🔗 kamera kutuya bağlı' + (a.session.downloads ? ' (indiriliyor)' : '') : '🔌 kamera serbest');
   if (a.lastError) parts.push('⚠ ' + a.lastError);
   $('autost').textContent = parts.join(' · ');
 }

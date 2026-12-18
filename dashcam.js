@@ -64,7 +64,12 @@ class CamSession {
     clearInterval(this.hb); this.hb = null;
     for (const p of this.pending.values()) clearTimeout(p.t);
     this.pending.clear();
-    if (this.sock) { try { this.sock.destroy(); } catch {} }
+    // Oturumu kapat (msg 258): kamera "uygulama bağlı" durumundan çıkıp kendi ekranını/menüsünü açsın
+    const s = this.sock;
+    if (s) {
+      try { if (this.token != null && !s.destroyed) s.write(this._frame({ msg_id: 258, token: this.token, msg_index: ++this.idx })); } catch {}
+      setTimeout(() => { try { s.destroy(); } catch {} }, 300);
+    }
     this.sock = null; this.token = null; this.buf = Buffer.alloc(0);
   }
 
@@ -157,7 +162,7 @@ module.exports = function mountDashcam(app, o) {
   const scheduleIdle = () => {
     if (viewers) return;
     clearTimeout(idleTimer);
-    idleTimer = setTimeout(() => { if (!viewers && cam && cam.ready) { cam.close(); console.log('Dashcam: izleyen yok, bağlantı kapatıldı'); } }, 30000);
+    idleTimer = setTimeout(() => { if (!viewers && cam && cam.ready) { cam.close(); console.log('Dashcam: izleyen yok, bağlantı kapatıldı'); } }, 15000);
   };
   const viewerOut = () => { viewers = Math.max(0, viewers - 1); scheduleIdle(); };
 
@@ -360,7 +365,8 @@ module.exports = function mountDashcam(app, o) {
     const dl = !range && !thumb;   // dosyanın tamamı = kutuya kopyalama: bu sürede canlı görüntü kapalı
     if (dl) { downloads++; killLive(); }
     let done = false;
-    const fin = () => { if (!done) { done = true; viewerOut(); if (dl) downloads = Math.max(0, downloads - 1); } };
+    const fin = () => { if (!done) { done = true; clearTimeout(guard); viewerOut(); if (dl) downloads = Math.max(0, downloads - 1); } };
+    const guard = setTimeout(fin, 20 * 60 * 1000);   // takılı kalan akış kamerayı sonsuza dek meşgul etmesin
     const ts = new TransformStream({ flush: fin });
     r.body.pipeTo(ts.writable).catch(fin);
     return new Response(ts.readable, { status: r.status, headers: r.headers });
@@ -387,5 +393,12 @@ module.exports = function mountDashcam(app, o) {
     try { const rval = await startRecord(); res.json({ ok: rval === 0, rval }); }
     catch (e) { res.status(503).json({ error: e.message }); }
   });
-  return { enabled: () => !!m2(), FOLDERS, listFiles, fetchFile, pauseFor, livePaused, getSetting, setSetting, startRecord };
+  // Kamerayı hemen bırak (canlı akış ve oturum kapanır; inen dosyalar varsa onlar bitince)
+  app.post('/api/dashcam/release', (req, res) => {
+    killLive();
+    if (!downloads && cam && cam.ready) { viewers = 0; cam.close(); console.log('Dashcam: kamera bırakıldı'); }
+    res.json({ ok: true, busy: downloads > 0 });
+  });
+  const sessionInfo = () => ({ connected: !!(cam && cam.ready), viewers, downloads });
+  return { sessionInfo, enabled: () => !!m2(), FOLDERS, listFiles, fetchFile, pauseFor, livePaused, getSetting, setSetting, startRecord };
 };

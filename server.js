@@ -1709,7 +1709,8 @@ if (dcAuto.on) setTimeout(() => dcAutoLoop(true), 20000);   // kutu yeniden baş
 function dcAutoStatus() {
   const dl = dcAutoActiveJobs('main').length, upl = dcAutoActiveJobs('up').length;
   return { on: dcAuto.on, upload: dcAuto.upload, canUpload: !!dashcamUploadDest(), saved: dcAuto.files.length, uploaded: dcAuto.uploaded.length,
-    skipped: dcAuto.skipped, downloading: dl, uploading: upl, lastError: dcAuto.lastError, startedAt: dcAuto.startedAt, res: dcAuto.on ? dcAuto.res || '' : '' };
+    skipped: dcAuto.skipped, downloading: dl, uploading: upl, lastError: dcAuto.lastError, startedAt: dcAuto.startedAt, res: dcAuto.on ? dcAuto.res || '' : '',
+    session: dashcam.sessionInfo() };
 }
 app.get('/api/dashcam/auto', (req, res) => res.json(dcAutoStatus()));
 app.post('/api/dashcam/auto', async (req, res) => {
