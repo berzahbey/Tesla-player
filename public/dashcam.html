@@ -18,16 +18,37 @@
   #st { margin-left: auto; font-size: 15px; opacity: .85; }
   #dot { width: 10px; height: 10px; border-radius: 50%; background: #888; display: inline-block; margin-right: 6px; vertical-align: middle; }
   #dot.live { background: #e33; box-shadow: 0 0 8px #e33; }
+  #panel { position: fixed; top: 0; right: 0; bottom: 0; width: min(520px, 92vw); background: #111e; backdrop-filter: blur(6px);
+           overflow-y: auto; padding: 76px 16px 16px; box-sizing: border-box; display: none; }
+  #panel.open { display: block; }
+  #panel h3 { margin: 0 0 10px; font-size: 18px; }
+  .it { display: flex; align-items: center; gap: 12px; padding: 14px 12px; border-radius: 10px; background: #ffffff14; margin-bottom: 8px; cursor: pointer; }
+  .it:active { background: #ffffff2a; }
+  .it .n { flex: 1; } .it .s { opacity: .7; font-size: 14px; }
+  .it.job { cursor: default; opacity: .9; }
+  #pb { position: fixed; inset: 0; background: #000; display: none; }
+  #pb.open { display: block; }
+  #pb video, #pb canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  #pbbar { position: absolute; left: 0; right: 0; bottom: 0; display: flex; gap: 12px; align-items: center; padding: 12px 16px; background: linear-gradient(#0000, #000c); }
+  #pbbar button { color: #fff; background: #ffffff22; border: 0; border-radius: 10px; padding: 12px 18px; font-size: 18px; }
+  #pbt { margin-left: auto; opacity: .85; }
+  #toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #222e; padding: 12px 18px; border-radius: 10px; display: none; max-width: 90vw; }
   #msg { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); text-align: center; max-width: 80%; font-size: 20px; opacity: .9; }
 </style>
 </head>
 <body>
 <div id="wrap"><canvas id="cv"></canvas></div>
 <div id="msg">Kameraya bağlanılıyor…</div>
+<div id="panel"><h3>📁 Kaydedilenler</h3><div id="plist"></div></div>
+<div id="toast"></div>
+<div id="pb"><video id="pv" playsinline></video><canvas id="pc"></canvas>
+  <div id="pbbar"><button id="pbx">✕ Canlıya dön</button><button id="pbp">⏯</button><button id="pbd">🚗 Sürüş modu</button><span id="pbt"></span></div></div>
 <div id="bar">
   <a href="/">← Player</a>
   <span id="title">📷 Dashcam</span>
   <button id="re">Yeniden bağlan</button>
+  <button id="save">💾 Kaydet</button>
+  <button id="files">📁 Kayıtlar</button>
   <span id="st"><span id="dot"></span><span id="stt">bağlanıyor</span></span>
 </div>
 <script src="jsmpeg.min.js"></script>
@@ -58,6 +79,7 @@ FetchSource.prototype.start = function () {
 };
 
 const $ = id => document.getElementById(id);
+let pbOn = false;   // kayıt oynatılıyor (canlı görüntü durduruldu)
 let player = null, lastFrame = 0, retry = 0, retryTimer = null, frames = 0;
 function status(t, live) { $('stt').textContent = t; $('dot').classList.toggle('live', !!live); }
 function message(t) { $('msg').textContent = t || ''; $('msg').style.display = t ? '' : 'none'; }
@@ -84,14 +106,100 @@ function start() {
   });
 }
 // Görüntü 6 sn donarsa yeniden bağlan
-setInterval(() => { if (player && Date.now() - lastFrame > 6000) scheduleRetry('Görüntü durdu'); }, 2000);
+setInterval(() => { if (!pbOn && player && Date.now() - lastFrame > 6000) scheduleRetry('Görüntü durdu'); }, 2000);
 $('re').addEventListener('click', () => { retry = 0; start(); });
+
+// ---- Kaydet: kameranın son kaydı (4K, 1 dk'lık dosyalar) kutuya; Kayıtlar: kutuya kaydedilenler ----
+let toastTimer = null;
+function toast(t) { const el = $('toast'); el.textContent = t; el.style.display = 'block'; clearTimeout(toastTimer); toastTimer = setTimeout(() => { el.style.display = 'none'; }, 6000); }
+const mb = b => (b / 1048576).toFixed(0) + ' MB';
+function niceName(n) {
+  const m = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})/.exec(n);
+  return m ? `${m[3]}.${m[2]}.${m[1]} ${m[4]}:${m[5]}:${m[6]}` : n;
+}
+$('save').addEventListener('click', async () => {
+  $('save').disabled = true;
+  try {
+    const j = await fetch('/api/dashcam/save', { method: 'POST' }).then(r => r.json());
+    if (j.error) toast('⚠ ' + j.error);
+    else toast('💾 Kaydediliyor: ' + (j.queued.length ? 'son tamamlanan dakika şimdi iniyor' : 'son dakika zaten kayıtlı') + (j.waiting ? ', şu an yazılan dakika bitince inecek' : '') + ' (4K, dakikası ~2-3 dk sürer)');
+    if (!$('panel').classList.contains('open')) openPanel();
+  } catch (e) { toast('⚠ ' + e.message); }
+  $('save').disabled = false;
+});
+let panelTimer = null;
+async function loadPanel() {
+  let j;
+  try { j = await fetch('/api/dashcam/saved', { cache: 'no-store' }).then(r => r.json()); } catch { return; }
+  const L = $('plist'); L.textContent = '';
+  const row = (cls, name, sub, onClick) => {
+    const d = document.createElement('div'); d.className = 'it ' + cls;
+    const n = document.createElement('span'); n.className = 'n'; n.textContent = name;
+    const s = document.createElement('span'); s.className = 's'; s.textContent = sub;
+    d.append(n, s); if (onClick) d.addEventListener('click', onClick); L.appendChild(d);
+  };
+  j.jobs.forEach(x => row('job', '⬇ ' + niceName(x.name), x.status === 'error' ? '⚠ ' + x.error : x.status === 'queued' ? 'sırada' : mb(x.done) + (x.speed ? ' · ' + (x.speed / 1048576).toFixed(1) + ' MB/sn' : '')));
+  j.waiting.forEach(n => row('job', '⏳ ' + niceName(n), 'yazılması bitince inecek'));
+  j.items.forEach(x => row('', '▶ ' + niceName(x.name), mb(x.size), () => playSaved(x)));
+  if (!L.childNodes.length) row('job', 'Henüz kayıt yok', '💾 Kaydet ile kameranın son kaydı buraya iner');
+}
+// ---- Kaydı bu sayfada oynat ----
+// Park hâlinde: <video> (kamera dosyası 4K HEVC; tarayıcı çözebiliyorsa en iyi kalite).
+// Görüntü gelmezse (HEVC çözülemiyor) ya da 🚗 Sürüş modu seçiliyse: sunucu MPEG-1'e çevirir, <canvas>'ta oynar
+// (Tesla araç hareketliyken <video>'yu durduruyor, canvas'ı durdurmuyor).
+let pbPlayer = null, pbItem = null, pbCheck = null;
+function pbStopAll() {
+  clearTimeout(pbCheck);
+  const v = $('pv'); v.pause(); v.removeAttribute('src'); v.load(); v.style.display = 'none';
+  if (pbPlayer) { try { pbPlayer.destroy(); } catch {} pbPlayer = null; }
+  const old = $('pc'), c = document.createElement('canvas'); c.id = 'pc'; c.style.display = 'none'; old.replaceWith(c);
+}
+function pbVideo(x) {
+  pbStopAll();
+  const v = $('pv'); v.style.display = 'block';
+  $('pbt').textContent = niceName(x.name) + ' · 4K';
+  v.src = '/stream?path=' + encodeURIComponent(x.path);
+  v.play().catch(() => {});
+  v.onerror = () => pbCanvas(x, 'Tarayıcı bu videoyu açamadı');
+  pbCheck = setTimeout(() => { if (pbOn && pbItem === x && !v.videoWidth) pbCanvas(x, 'Görüntü çözülemedi (HEVC)'); }, 5000);
+}
+function pbCanvas(x, why) {
+  pbStopAll();
+  const c = $('pc'); c.style.display = 'block';
+  $('pbt').textContent = niceName(x.name) + ' · sürüş modu' + (why ? ' (' + why + ')' : '');
+  pbPlayer = new JSMpeg.Player('/api/drive?' + new URLSearchParams({ local: '1', live: '0', src: x.path }).toString(), {
+    canvas: c, source: FetchSource, audio: true, video: true, autoplay: true, pauseWhenHidden: false,
+    videoBufferSize: 12 * 1024 * 1024, audioBufferSize: 512 * 1024,
+    onEnd: e => { if (pbOn && pbItem === x) $('pbt').textContent = niceName(x.name) + ' · bitti'; }
+  });
+}
+function playSaved(x) {
+  pbOn = true; pbItem = x;
+  stop(); closePanel();
+  $('pb').classList.add('open');
+  if (localStorage.getItem('dc-drive') === '1') pbCanvas(x); else pbVideo(x);
+}
+$('pbx').addEventListener('click', () => { pbStopAll(); pbOn = false; pbItem = null; $('pb').classList.remove('open'); retry = 0; start(); });
+$('pbp').addEventListener('click', () => {
+  const v = $('pv');
+  if (v.style.display === 'block') { if (v.paused) v.play(); else v.pause(); }
+  else if (pbPlayer) { if (pbPlayer.isPlaying) pbPlayer.pause(); else pbPlayer.play(); }
+});
+$('pbd').addEventListener('click', () => {
+  const on = localStorage.getItem('dc-drive') !== '1';
+  localStorage.setItem('dc-drive', on ? '1' : '0');
+  if (pbItem) { if (on) pbCanvas(pbItem); else pbVideo(pbItem); }
+});
+
+function openPanel() { $('panel').classList.add('open'); loadPanel(); clearInterval(panelTimer); panelTimer = setInterval(loadPanel, 3000); }
+function closePanel() { $('panel').classList.remove('open'); clearInterval(panelTimer); }
+$('files').addEventListener('click', () => { if ($('panel').classList.contains('open')) closePanel(); else openPanel(); });
 // Üst çubuk 4 sn sonra gizlenir, ekrana dokununca geri gelir
 let barTimer = null;
 function showBar() { $('bar').classList.remove('hide'); clearTimeout(barTimer); barTimer = setTimeout(() => { if (frames) $('bar').classList.add('hide'); }, 4000); }
 document.addEventListener('pointerdown', showBar);
 showBar();
-document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); else { retry = 0; start(); } });
+document.addEventListener('visibilitychange', () => { if (pbOn) return; if (document.hidden) stop(); else { retry = 0; start(); } });
 start();
 </script>
 </body>

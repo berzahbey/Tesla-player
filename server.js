@@ -1539,6 +1539,61 @@ srcCtx.onCopied = dest => {
 };
 require(path.join(__dirname, 'sources.js'))(app, srcCtx);
 
+// ---- Dashcam: "Kaydet" (kameranın son döngü kaydı kutuya) ve kaydedilenler ----
+// Kamera 1 dakikalık dosyalar yazıyor; en yenisi henüz yazılıyor. Kaydet: bir önceki (tamamlanmış) dosya hemen,
+// yazılmakta olan dosya da bitince (yeni dosya başlayınca) kutudaki "Dashcam" klasörüne kopyalanır.
+const dashcamSaveDir = () => BOX && !process.env.MEDIA_ROOT
+  ? ((boxMediaRoots()[0] || {}).name || 'Dahili Hafıza') + '/Dashcam'
+  : 'Dashcam';
+function dashcamQueue(name) {
+  const dest = dashcamSaveDir();
+  const dir = safeResolve(dest);
+  fs.mkdirSync(dir, { recursive: true });
+  if (fs.existsSync(path.join(dir, name))) return null;   // zaten kayıtlı
+  if (srcCtx.jobList().some(j => j.name === name && j.dest === dest && (j.status === 'queued' || j.status === 'running'))) return null;
+  return srcCtx.queueCopy('@dashcam/' + dashcam.FOLDERS[0].name + '/' + name, dest, name);
+}
+const dashcamWaiting = new Set();
+app.post('/api/dashcam/save', async (req, res) => {
+  if (!dashcam.enabled()) return res.status(503).json({ error: 'Kamera anahtarı ayarlı değil' });
+  try {
+    const list = await dashcam.listFiles('record', 3);
+    if (!list.length) return res.status(404).json({ error: 'Kamerada kayıt yok' });
+    const [cur, prev] = list;
+    const queued = [];
+    if (prev && dashcamQueue(prev.name)) queued.push(prev.name);
+    // Yazılmakta olan dosya: yenisi başlayınca kopyala (en çok ~3 dk bekle)
+    if (cur && !dashcamWaiting.has(cur.name)) {
+      dashcamWaiting.add(cur.name);
+      const until = Date.now() + 3 * 60 * 1000;
+      const check = async () => {
+        try {
+          const l = await dashcam.listFiles('record', 3);
+          if (l.length && l[0].name !== cur.name) { dashcamWaiting.delete(cur.name); dashcamQueue(cur.name); return; }
+        } catch (e) { console.log('Dashcam kaydet: ' + e.message); }
+        if (Date.now() < until) setTimeout(check, 15000);
+        else { dashcamWaiting.delete(cur.name); dashcamQueue(cur.name); }   // bitmediyse olduğu kadarıyla
+      };
+      setTimeout(check, 15000);
+    }
+    res.json({ ok: true, folder: dashcamSaveDir(), queued, waiting: cur ? cur.name : null });
+  } catch (e) { res.status(502).json({ error: e.message }); }
+});
+app.get('/api/dashcam/saved', (req, res) => {
+  const dest = dashcamSaveDir();
+  let items = [];
+  try {
+    const dir = safeResolve(dest);
+    items = fs.readdirSync(dir).filter(n => !n.startsWith('.') && /\.(mp4|mov|ts)$/i.test(n)).map(n => {
+      const st = fs.statSync(path.join(dir, n));
+      return { name: n, path: dest + '/' + n, size: st.size, mtime: st.mtimeMs };
+    }).sort((a, b) => b.name.localeCompare(a.name));
+  } catch {}
+  const jobs = srcCtx.jobList().filter(j => j.dest === dest && (j.status === 'queued' || j.status === 'running' || j.status === 'error'))
+    .map(j => ({ name: j.name, status: j.status, done: j.done, total: j.total, speed: j.speed, error: j.error }));
+  res.json({ folder: dest, items, jobs, waiting: [...dashcamWaiting] });
+});
+
 // ---- Dosya yöneticisi (/dosya): kutunun dahili hafızası ve SD kart; boyut, tarih, boş alan, indirme ----
 const FM_ALWAYS_HIDE = /^(Android|LOST\.DIR|System Volume Information|\$RECYCLE\.BIN|MIUI|Tencent|backups?|com\..+)$/i;
 const FM_STD_DIRS = /^(Alarms|Audiobooks|DCIM|Documents|Download|Movies|Music|Notifications|Pictures|Podcasts|Recordings|Ringtones|Screenshots)$/i;

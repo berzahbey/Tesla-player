@@ -866,13 +866,19 @@ module.exports = function setupSources(app, ctx) {
     } else {
       try { if (!fs.statSync(safeResolve(dest)).isDirectory()) throw new Error(); } catch { return res.status(400).json({ error: 'Hedef klasör yok' }); }
     }
-    const name = String(b.name || src.split('/').filter(Boolean).pop() || 'dosya');
-    const job = { id: newId('j'), name, src, dest, isDir: !!b.isDir, status: 'queued', done: 0, total: null, files: 0, filesDone: 0 };
+    res.json({ ok: true, job: queueCopy(src, dest, b.name, !!b.isDir) });
+  });
+  // Kopyalama işi ekle (Dashcam "Kaydet" de kullanır: kameradan kutuya)
+  function queueCopy(src, dest, name, isDir) {
+    name = String(name || src.split('/').filter(Boolean).pop() || 'dosya');
+    const job = { id: newId('j'), name, src, dest, isDir: !!isDir, status: 'queued', done: 0, total: null, files: 0, filesDone: 0 };
     jobs.push(job);
     while (jobs.length > 50) { const i = jobs.findIndex(j => j.status !== 'running' && j.status !== 'queued'); if (i < 0) break; jobs.splice(i, 1); }
     runJobs();
-    res.json({ ok: true, job: publicJob(job) });
-  });
+    return publicJob(job);
+  }
+  ctx.queueCopy = queueCopy;
+  ctx.jobList = () => jobs.map(publicJob);
   app.get('/api/files/jobs', (req, res) => res.json({ jobs: jobs.map(publicJob) }));
   app.post('/api/files/jobs/cancel', (req, res) => {
     const j = jobs.find(x => x.id === (req.body || {}).id);

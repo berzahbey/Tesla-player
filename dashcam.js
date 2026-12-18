@@ -220,13 +220,13 @@ module.exports = function mountDashcam(app, o) {
 
   // ---- Kayıtlar (Media Player kaynağı için) ----
   // Kameranın listesi sayfa sayfa gelir (uygulama 10'ar istiyor); hepsi toplanır, en yeni önce.
-  async function listFiles(type) {
+  async function listFiles(type, limit) {
     const c = await camReady();
     scheduleIdle();
     const out = [], seen = new Set();
     let start = '';
     for (let page = 0; page < 60; page++) {
-      const r = await c.send({ msg_id: 1282, param: 50, start_uid: start, type }, 10000);
+      const r = await c.send({ msg_id: 1282, param: limit && limit < 50 ? Math.max(limit, 10) : 50, start_uid: start, type }, 10000);
       if (r.rval !== 0) throw new Error('kamera listesi alınamadı (rval ' + r.rval + ')');
       const list = Array.isArray(r.list) ? r.list : [];
       let added = 0;
@@ -235,7 +235,7 @@ module.exports = function mountDashcam(app, o) {
         seen.add(f.name); out.push(f); added++;
       }
       const total = Number(r.total_size) || 0;
-      if (!added || !list.length || (total && out.length >= total)) break;
+      if (!added || !list.length || (total && out.length >= total) || (limit && out.length >= limit)) break;
       start = String(list[list.length - 1].uid);
     }
     return out;
