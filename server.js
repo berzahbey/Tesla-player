@@ -1701,8 +1701,24 @@ async function dcAutoTick() {
   dcAutoBusy = false;
   dcAutoSave();
 }
-// Liste isteği kameranın kaydını bir anlığına durduruyor: dakikada bir sor (10 sn'de bir değil)
-function dcAutoLoop(on) { clearInterval(dcAutoTimer); dcAutoTimer = on ? setInterval(dcAutoTick, 60000) : null; if (on) setTimeout(dcAutoTick, 1000); }
+// Liste isteği kameranın kaydını keser ve yeni dosya başlatır. Kamera da 60 sn'de bir kendisi yeni dosyaya geçer.
+// İkisi çakışıp 2-3 sn'lik parçalar oluşmasın diye liste, bir öncekinden 56 sn sonra istenir: kesme her zaman
+// kameranın kendi 60 sn'sinden önce gelir ve dosyalar ~56 sn'lik düzenli parçalar olur.
+const DC_AUTO_PERIOD = 56000;
+let dcAutoGen = 0;
+function dcAutoLoop(on) {
+  clearInterval(dcAutoTimer); clearTimeout(dcAutoTimer); dcAutoTimer = null;
+  const gen = ++dcAutoGen;
+  if (!on) return;
+  const run = async () => {
+    if (gen !== dcAutoGen) return;
+    const t0 = Date.now();
+    await dcAutoTick();
+    if (gen !== dcAutoGen || (!dcAuto.on && !dcAutoDraining)) return;
+    dcAutoTimer = setTimeout(run, Math.max(5000, DC_AUTO_PERIOD - (Date.now() - t0)));
+  };
+  dcAutoTimer = setTimeout(run, 1000);
+}
 if (dcAuto.on) setTimeout(() => dcAutoLoop(true), 20000);   // kutu yeniden başladıysa devam
 function dcAutoStatus() {
   const dl = dcAutoActiveJobs('main').length, upl = dcAutoActiveJobs('up').length;
