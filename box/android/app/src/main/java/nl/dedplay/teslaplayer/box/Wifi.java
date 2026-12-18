@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
+import android.net.wifi.SupplicantState;
 import android.net.wifi.WifiConfiguration;
 import android.net.wifi.WifiManager;
 import android.net.wifi.WifiNetworkSuggestion;
@@ -145,6 +146,15 @@ final class Wifi {
 
     static boolean isOn(Context c) {
         try { return wm(c).isWifiEnabled(); } catch (Throwable t) { return false; }
+    }
+
+    /** Android şu an bir ağa bağlanmaya çalışıyor mu (şifre doğrulanıyor / el sıkışma) */
+    static boolean connecting(Context c) {
+        try {
+            SupplicantState st = wm(c).getConnectionInfo().getSupplicantState();
+            return st == SupplicantState.AUTHENTICATING || st == SupplicantState.ASSOCIATING || st == SupplicantState.ASSOCIATED
+                    || st == SupplicantState.FOUR_WAY_HANDSHAKE || st == SupplicantState.GROUP_HANDSHAKE;
+        } catch (Throwable t) { return false; }
     }
 
     /** Wi-Fi üzerinden gerçekten internete çıkılıyor mu (Android'in doğruladığı bağlantı) */

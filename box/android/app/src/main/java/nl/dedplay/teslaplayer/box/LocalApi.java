@@ -208,6 +208,18 @@ final class LocalApi {
                 c.startActivity(i);
                 return ok("Wi-Fi ayarları kutuda açıldı");
             }
+            case "/wifi/connect": {
+                // Kameranın / evin Wi-Fi'ına bağlanma: hotspot 10 dk kapalı (bu kutu 5 GHz ağa hotspot açıkken bağlanamıyor),
+                // Wi-Fi açılır ve ayarları kutuda açılır; Ekran sayfasından ağ seçilip şifre girilir. Bağlanınca bekleme biter.
+                KeeperService.hotspotPauseUntil = System.currentTimeMillis() + 10 * 60_000L;
+                String h = Hotspot.disable(c);
+                String w = Wifi.isOn(c) ? "Wi-Fi açık" : Wifi.turnOnViaUi(c);
+                android.content.Intent i = new android.content.Intent(android.provider.Settings.ACTION_WIFI_SETTINGS)
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                c.startActivity(i);
+                return ok(h + " · " + w + " · Wi-Fi ayarları açıldı (hotspot 10 dk kapalı)");
+            }
+            case "/wifi/connect/cancel": KeeperService.hotspotPauseUntil = 0; return ok("Hotspot ~30 sn içinde açılır");
             case "/screen/input": return screenInput(req);
             case "/hotspot/enable": return ok(Hotspot.enable(c));
             case "/hotspot/auto": return ok("Hotspot her zaman açık");

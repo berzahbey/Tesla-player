@@ -257,6 +257,9 @@
     <input type="text" id="DASHCAM_HOST" placeholder="192.168.42.1" autocomplete="off" autocapitalize="off" spellcheck="false">
     <div class="hint">Kutu (ya da tablet) kameranın Wi-Fi'ına bağlıyken Player'daki 📷 Dashcam düğmesi canlı görüntüyü açar
       (araç hareket hâlindeyken de görünür). Kameranın Wi-Fi'ını Android ayarlarından kaydedin; "internet yok" uyarısında bağlı kalın.</div>
+    <div class="row"><button id="dc-wifi" class="sec">📶 Kameranın Wi-Fi'ına bağlan</button></div>
+    <div class="hint">Hotspot 10 dakika kapatılır ve kutunun Wi-Fi ayarları Ekran sayfasında açılır: kameranın ağını seçip şifreyi girin.
+      Bağlanınca kutu Wi-Fi'da kalır; bağlanamazsa 10 dk sonra hotspot kendiliğinden geri açılır.</div>
     <div class="row"><button id="dc-save">Kaydet</button><button id="dc-test" class="sec">Kamerayı dene</button><button id="dc-open" class="sec">Canlı görüntüyü aç</button></div>
     <div class="msg" id="dc-msg"></div>
   </section>
@@ -526,6 +529,12 @@ $('dc-paste').addEventListener('click', async () => {
   } catch {}
   const t = window.prompt('Kamera anahtarını buraya yapıştırın (uzun basın → Yapıştır):', '');
   if (t != null) dcSetKey(t);
+});
+$('dc-wifi').addEventListener('click', async () => {
+  msg('dc-msg', 'Hotspot kapatılıyor, Wi-Fi ayarları açılıyor…');
+  const j = await post('/api/device/wifi/connect');
+  if (j.error) return msg('dc-msg', j.error, true);
+  location.href = '/ekran';
 });
 $('dc-open').addEventListener('click', () => { location.href = '/dashcam'; });
 

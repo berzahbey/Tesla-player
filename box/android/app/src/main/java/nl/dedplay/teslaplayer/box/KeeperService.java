@@ -206,6 +206,12 @@ public class KeeperService extends Service {
      *  - Kullanıcı Wi-Fi'ı elle açtıysa ağ seçip şifre yazması için 5 dk beklenir.
      */
     private static final long BOOT_WIFI_WAIT_MS = 40_000, LOST_WIFI_MS = 120_000, USER_WIFI_GRACE_MS = 300_000;
+    // Wi-Fi'a bağlanırken bekçi hotspot'u açıp bağlantıyı bozmasın:
+    //  - Box sayfasından "Wi-Fi'a bağlan" denince hotspot 10 dk kapalı tutulur (hotspotPauseUntil)
+    //  - Android bir ağın şifresini doğrularken (kimlik doğrulanıyor) ve sonraki 90 sn hotspot'a dokunulmaz
+    static volatile long hotspotPauseUntil = 0;
+    private long lastWifiAttemptAt = 0;
+    private static final long WIFI_ATTEMPT_GRACE_MS = 90_000;
 
     private void checkHotspot() {
         Boolean on = Hotspot.isEnabled(this);
@@ -217,7 +223,12 @@ public class KeeperService extends Service {
             userWifiOn = now - bootAt >= BOOT_WIFI_WAIT_MS;
         }
         lastWifiOnState = wifiOn;
-        if (wifiConn) { lastWifiConnAt = now; offTries = 0; if (Prefs.wifiAutoOff(this)) Prefs.setWifiAutoOff(this, false); }
+        if (wifiConn) { lastWifiConnAt = now; offTries = 0; hotspotPauseUntil = 0; if (Prefs.wifiAutoOff(this)) Prefs.setWifiAutoOff(this, false); }
+        if (wifiOn && !wifiConn && Wifi.connecting(this)) lastWifiAttemptAt = now;
+        if (!wifiConn && (now < hotspotPauseUntil || now - lastWifiAttemptAt < WIFI_ATTEMPT_GRACE_MS)) {
+            Prefs.setLastHotspotResult(this, "Wi-Fi'a bağlanılıyor: hotspot bekletiliyor");
+            return;
+        }
 
         if (Boolean.TRUE.equals(on)) {
             if (hotspotOnAt == 0) { hotspotOnAt = now; Log.i(TAG, "Hotspot açık"); saveBootInfo(); }
