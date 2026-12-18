@@ -30,6 +30,7 @@
   .it .n { flex: 1; } .it .s { opacity: .7; font-size: 14px; }
   .it.job { cursor: default; opacity: .9; }
   .it button.up { color: #fff; background: #2f81f7; border: 0; border-radius: 8px; padding: 10px 12px; font-size: 15px; }
+  .it button.del { background: #a33; }
   #pb { position: fixed; inset: 0; background: #000; display: none; }
   #pb.open { display: block; }
   #pb video, #pb canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
@@ -180,6 +181,17 @@ async function loadPanel() {
       });
       d.appendChild(b);
     }
+    const del = document.createElement('button'); del.className = 'up del'; del.textContent = '🗑';
+    del.addEventListener('click', async ev => {
+      ev.stopPropagation();
+      if (!confirm(niceName(x.name) + ' kutudan silinsin mi?')) return;
+      try {
+        const r = await api('/api/dashcam/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: x.name }) });
+        if (r.error) throw new Error(r.error);
+        toast('🗑 Silindi: ' + niceName(x.name)); loadPanel();
+      } catch (e) { toast('⚠ ' + e.message); }
+    });
+    d.appendChild(del);
   });
   if (!L.childNodes.length) row('job', 'Henüz kayıt yok', '💾 Kaydet ile kameranın son kaydı buraya iner');
 }

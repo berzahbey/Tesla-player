@@ -1613,6 +1613,16 @@ app.post('/api/dashcam/upload', (req, res) => {
   srcCtx.queueCopy(src, dest, name);
   res.json({ ok: true });
 });
+// Kutuya kaydedilen kaydı sil
+app.post('/api/dashcam/delete', async (req, res) => {
+  const name = String((req.body || {}).name || '');
+  if (!/^[\w.-]+\.(mp4|mov|ts)$/i.test(name)) return res.status(400).json({ error: 'Dosya adı hatalı' });
+  const src = dashcamSaveDir() + '/' + name;
+  if (srcCtx.jobList().some(j => (j.src === src || (j.name === name && j.dest === dashcamSaveDir())) && (j.status === 'queued' || j.status === 'running')))
+    return res.status(409).json({ error: 'Bu kayıt şu an iniyor ya da sunucuya gidiyor' });
+  try { await fs.promises.unlink(safeResolve(src)); res.json({ ok: true }); }
+  catch (e) { res.status(500).json({ error: e.code === 'ENOENT' ? 'Kayıt zaten yok' : e.message }); }
+});
 // Kameradaki kayıtlar (seçip kutuya kaydetmek için)
 app.get('/api/dashcam/files', async (req, res) => {
   if (!dashcam.enabled()) return res.status(503).json({ error: 'Kamera anahtarı ayarlı değil' });
