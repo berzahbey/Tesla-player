@@ -710,7 +710,8 @@ module.exports = function setupSources(app, ctx) {
 
   // ---------- Kopyalama işleri (sırayla, arka planda) ----------
   const jobs = [];
-  let jobRunning = false;
+  // Kuyruklar: 'main' (kopyalama) ve 'up' (sunucuya gönderme; SIM'den gider, kameradan indirmeyle aynı anda çalışabilir)
+  const jobRunning = {};
   function publicJob(j) {
     return { id: j.id, name: j.name, src: j.src, dest: j.dest, move: !!j.move, status: j.status, error: j.error || '', done: j.done, total: j.total,
       files: j.files, filesDone: j.filesDone, current: j.current || '', speed: j.speed || 0, startedAt: j.startedAt, endedAt: j.endedAt || 0 };
@@ -757,11 +758,14 @@ module.exports = function setupSources(app, ctx) {
     }
   }
   async function runJobs() {
-    if (jobRunning) return;
-    jobRunning = true;
+    for (const lane of new Set(jobs.filter(j => j.status === 'queued').map(j => j.lane || 'main'))) runLane(lane);
+  }
+  async function runLane(lane) {
+    if (jobRunning[lane]) return;
+    jobRunning[lane] = true;
     try {
       let job;
-      while ((job = jobs.find(j => j.status === 'queued'))) {
+      while ((job = jobs.find(j => j.status === 'queued' && (j.lane || 'main') === lane))) {
         job.status = 'running';
         job.startedAt = Date.now();
         try {
@@ -802,7 +806,7 @@ module.exports = function setupSources(app, ctx) {
         job.endedAt = Date.now();
         if (job.status === 'done' && ctx.onCopied && !isRemote(job.dest)) ctx.onCopied(job.dest);
       }
-    } finally { jobRunning = false; }
+    } finally { jobRunning[lane] = false; }
   }
 
   // ---------- API ----------
@@ -921,11 +925,11 @@ module.exports = function setupSources(app, ctx) {
     res.json({ ok: true, job: queueCopy(src, dest, b.name, !!b.isDir) });
   });
   // Kopyalama işi ekle (Dashcam "Kaydet" de kullanır: kameradan kutuya)
-  function queueCopy(src, dest, name, isDir) {
+  function queueCopy(src, dest, name, isDir, lane) {
     name = String(name || src.split('/').filter(Boolean).pop() || 'dosya');
-    const job = { id: newId('j'), name, src, dest, isDir: !!isDir, status: 'queued', done: 0, total: null, files: 0, filesDone: 0 };
+    const job = { id: newId('j'), name, src, dest, isDir: !!isDir, status: 'queued', done: 0, total: null, files: 0, filesDone: 0, lane: lane || 'main' };
     jobs.push(job);
-    while (jobs.length > 50) { const i = jobs.findIndex(j => j.status !== 'running' && j.status !== 'queued'); if (i < 0) break; jobs.splice(i, 1); }
+    while (jobs.length > 200) { const i = jobs.findIndex(j => j.status !== 'running' && j.status !== 'queued'); if (i < 0) break; jobs.splice(i, 1); }
     runJobs();
     return publicJob(job);
   }

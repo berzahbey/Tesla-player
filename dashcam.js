@@ -314,5 +314,14 @@ module.exports = function mountDashcam(app, o) {
     r.body.pipeTo(ts.writable).catch(fin);
     return new Response(ts.readable, { status: r.status, headers: r.headers });
   }
-  return { enabled: () => !!m2(), FOLDERS, listFiles, fetchFile, pauseFor, livePaused };
+  // Oto kayıt için: ayar oku / değiştir (doğrulamalı)
+  async function getSetting(key) { const c = await camReady(); scheduleIdle(); return (await readSettings(c))[key]; }
+  async function setSetting(key, value) {
+    const c = await camReady(); scheduleIdle();
+    const r = await c.send({ msg_id: 2, type: key, param: value }, 8000);
+    const now = (await readSettings(c))[key];
+    if (r.rval !== 0 || now !== value) throw new Error(`kamera ${key}=${value} ayarını kabul etmedi`);
+    return now;
+  }
+  return { enabled: () => !!m2(), FOLDERS, listFiles, fetchFile, pauseFor, livePaused, getSetting, setSetting };
 };

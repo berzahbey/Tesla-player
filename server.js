@@ -1610,7 +1610,7 @@ app.post('/api/dashcam/upload', (req, res) => {
   const src = dashcamSaveDir() + '/' + name;
   try { safeResolve(src); if (!fs.existsSync(safeResolve(src))) throw new Error('Kayıt kutuda yok'); } catch (e) { return res.status(404).json({ error: e.message }); }
   if (srcCtx.jobList().some(j => j.src === src && j.dest === dest && (j.status === 'queued' || j.status === 'running'))) return res.json({ ok: true, already: true });
-  srcCtx.queueCopy(src, dest, name);
+  srcCtx.queueCopy(src, dest, name, false, 'up');
   res.json({ ok: true });
 });
 // Kutuya kaydedilen kaydı sil
@@ -1632,6 +1632,105 @@ app.get('/api/dashcam/files', async (req, res) => {
     res.json({ type: folder.type, name: folder.name, items: list.map(f => ({ name: f.name, size: f.size, time: f.time, ts: f.ts, reso: f.reso })) });
   } catch (e) { res.status(503).json({ error: e.message }); }
 });
+// ---- Dashcam oto kayıt: açıkken her biten dakika kutuya iner (istenirse sunucuya da gider), kapatınca durur ----
+// Açılınca kamera 1080P'ye alınır (4K dakikası ~244 MB, indirme ~1,5 MB/sn: yetişmez), kapatınca eski çözünürlüğe döner.
+// Geride kalınırsa en eski bekleyen dakikalar atlanır (en yeniler önemli). Kutuda yer azalırsa en eski oto kayıtlar silinir.
+const DC_AUTO_FILE = path.join(DATA_DIR, 'dashcam-auto.json');
+let dcAuto = { on: false, upload: true, since: '', prevRes: '', seen: [], files: [], uploaded: [], skipped: 0, lastError: '', startedAt: 0 };
+try { Object.assign(dcAuto, JSON.parse(fs.readFileSync(DC_AUTO_FILE, 'utf-8'))); } catch {}
+const dcAutoSave = () => { try { fs.writeFileSync(DC_AUTO_FILE, JSON.stringify(dcAuto)); } catch {} };
+const DC_AUTO_MAX_BEHIND = 3;              // en fazla bu kadar dakika bekler; fazlası atlanır
+const DC_AUTO_MIN_FREE = 3 * 1024 ** 3;     // kutuda en az 3 GB boş kalsın
+let dcAutoBusy = false, dcAutoTimer = null;
+let dcAutoDraining = false;   // kapatıldıktan sonra: inenler bitip sunucuya gidene kadar döngü sürer
+function dcAutoActiveJobs(lane) {
+  const dest = dashcamSaveDir();
+  return srcCtx.jobList().filter(j => (j.status === 'queued' || j.status === 'running') &&
+    (lane === 'up' ? j.src.startsWith(dest + '/') && j.dest.startsWith('@') : j.dest === dest));
+}
+async function dcAutoTick() {
+  if ((!dcAuto.on && !dcAutoDraining) || dcAutoBusy || !dashcam.enabled()) return;
+  dcAutoBusy = true;
+  try {
+    const l = dcAuto.on ? await dashcam.listFiles('record', 6) : [];
+    if (!dcAuto.since && l.length) { dcAuto.since = l[0].name; dcAutoSave(); }
+    const done = l.slice(1).filter(f => f.name >= dcAuto.since && !dcAuto.seen.includes(f.name)).reverse();   // eskiden yeniye
+    const room = Math.max(1, DC_AUTO_MAX_BEHIND - dcAutoActiveJobs('main').length);
+    while (done.length > room) { const f = done.shift(); dcAuto.seen.push(f.name); dcAuto.skipped++; console.log('Dashcam oto kayıt: geride kalındı, atlandı: ' + f.name); }
+    for (const f of done) {
+      dcAuto.seen.push(f.name);
+      if (!dcAuto.files.includes(f.name)) dcAuto.files.push(f.name);
+      dashcamQueue(f.name);
+    }
+    // İnmiş olanları sunucuya gönder
+    const up = dashcamUploadDest(), dir = safeResolve(dashcamSaveDir());
+    const busyNames = new Set(dcAutoActiveJobs('main').map(j => j.name));
+    if (dcAuto.upload && up) {
+      for (const n of dcAuto.files) {
+        if (dcAuto.uploaded.includes(n) || busyNames.has(n) || !fs.existsSync(path.join(dir, n))) continue;
+        const src = dashcamSaveDir() + '/' + n;
+        if (srcCtx.jobList().some(j => j.src === src && j.dest === up && j.status !== 'error' && j.status !== 'cancelled')) continue;
+        srcCtx.queueCopy(src, up, n, false, 'up');
+      }
+      for (const j of srcCtx.jobList()) if (j.dest === up && j.status === 'done' && dcAuto.files.includes(j.name) && !dcAuto.uploaded.includes(j.name)) dcAuto.uploaded.push(j.name);
+    }
+    // Yer aç: en eski oto kayıtlar (sunucuya gitmişse ya da gönderme kapalıysa)
+    let free = null; try { const st = await fs.promises.statfs(dir); free = st.bavail * st.bsize; } catch {}
+    for (let i = 0; free != null && free < DC_AUTO_MIN_FREE && i < dcAuto.files.length; i++) {
+      const n = dcAuto.files[i];
+      if (busyNames.has(n) || (dcAuto.upload && up && !dcAuto.uploaded.includes(n))) continue;
+      try { const fp = path.join(dir, n); const sz = fs.statSync(fp).size; fs.unlinkSync(fp); free += sz; console.log('Dashcam oto kayıt: yer açmak için silindi: ' + n); } catch {}
+      dcAuto.files.splice(i, 1); i--;
+    }
+    dcAuto.seen = dcAuto.seen.slice(-500); dcAuto.files = dcAuto.files.slice(-2000); dcAuto.uploaded = dcAuto.uploaded.slice(-2000);
+    dcAuto.lastError = '';
+    if (!dcAuto.on) {
+      const left = dcAutoActiveJobs('main').length + (dcAuto.upload && up ? dcAuto.files.filter(n => !dcAuto.uploaded.includes(n) && fs.existsSync(path.join(dir, n))).length : 0);
+      if (!left) { dcAutoDraining = false; dcAutoLoop(false); }
+    }
+  } catch (e) { dcAuto.lastError = e.message; }
+  dcAutoBusy = false;
+  dcAutoSave();
+}
+function dcAutoLoop(on) { clearInterval(dcAutoTimer); dcAutoTimer = on ? setInterval(dcAutoTick, 10000) : null; if (on) setTimeout(dcAutoTick, 1000); }
+if (dcAuto.on) setTimeout(() => dcAutoLoop(true), 20000);   // kutu yeniden başladıysa devam
+function dcAutoStatus() {
+  const dl = dcAutoActiveJobs('main').length, upl = dcAutoActiveJobs('up').length;
+  return { on: dcAuto.on, upload: dcAuto.upload, canUpload: !!dashcamUploadDest(), saved: dcAuto.files.length, uploaded: dcAuto.uploaded.length,
+    skipped: dcAuto.skipped, downloading: dl, uploading: upl, lastError: dcAuto.lastError, startedAt: dcAuto.startedAt, res: dcAuto.on ? dcAuto.res || '' : '' };
+}
+app.get('/api/dashcam/auto', (req, res) => res.json(dcAutoStatus()));
+app.post('/api/dashcam/auto', async (req, res) => {
+  const b = req.body || {};
+  if (typeof b.upload === 'boolean') dcAuto.upload = b.upload;
+  if (typeof b.on === 'boolean' && b.on !== dcAuto.on) {
+    if (b.on) {
+      if (!dashcam.enabled()) return res.status(503).json({ error: 'Kamera anahtarı ayarlı değil' });
+      Object.assign(dcAuto, { on: true, since: '', seen: [], skipped: 0, lastError: '', startedAt: Date.now(), prevRes: '', res: '' });
+      try {
+        const cur = await dashcam.getSetting('dcr_video_resolution');
+        dcAuto.res = cur || '';
+        if (cur && !/1080P/i.test(cur)) {
+          dcAuto.prevRes = cur;
+          dcAuto.res = await dashcam.setSetting('dcr_video_resolution', '1080P  60FPS');
+        }
+      } catch (e) { dcAuto.lastError = 'Çözünürlük 1080P yapılamadı: ' + e.message; }
+      try { const l = await dashcam.listFiles('record', 2); dcAuto.since = l.length ? l[0].name : ''; } catch {}
+      console.log('Dashcam oto kayıt açıldı (' + (dcAuto.res || '?') + ')');
+    } else {
+      dcAuto.on = false;
+      if (dcAuto.prevRes) {
+        try { await dashcam.setSetting('dcr_video_resolution', dcAuto.prevRes); dcAuto.prevRes = ''; }
+        catch (e) { dcAuto.lastError = 'Çözünürlük geri alınamadı: ' + e.message; }
+      }
+      console.log('Dashcam oto kayıt kapatıldı');
+      dcAutoDraining = true;   // inmekte olanlar bitsin, sunucuya gitsin
+    }
+    dcAutoLoop(true);
+  }
+  dcAutoSave();
+  res.json(dcAutoStatus());
+});
 app.get('/api/dashcam/saved', (req, res) => {
   const dest = dashcamSaveDir();
   let items = [];
@@ -1647,7 +1746,7 @@ app.get('/api/dashcam/saved', (req, res) => {
   const up = dashcamUploadDest();
   const uploads = up ? srcCtx.jobList().filter(j => j.dest === up && j.src.startsWith(dest + '/'))
     .map(j => ({ name: j.name, status: j.status, done: j.done, total: j.total, speed: j.speed, error: j.error })) : [];
-  res.json({ folder: dest, items, jobs, uploads, canUpload: !!up, waiting: [...dashcamWaiting], livePaused: dashcam.livePaused() });
+  res.json({ folder: dest, items, jobs, uploads, canUpload: !!up, waiting: [...dashcamWaiting], livePaused: dashcam.livePaused(), auto: dcAutoStatus() });
 });
 
 // ---- Dosya yöneticisi (/dosya): kutunun dahili hafızası ve SD kart; boyut, tarih, boş alan, indirme ----
