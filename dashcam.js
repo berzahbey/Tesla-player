@@ -18,8 +18,8 @@ const path = require('path');
 const HEARTBEAT_ID = 268435457;
 
 class CamSession {
-  constructor(host, m2) {
-    this.host = host; this.m2 = m2;
+  constructor(host, m2, port) {
+    this.host = host; this.m2 = m2; this.port = port || 7878;
     this.sock = null; this.token = null; this.info = null; this.idx = 0;
     this.pending = new Map(); this.buf = Buffer.alloc(0); this.hb = null; this.connecting = null;
     this.lastError = '';
@@ -70,7 +70,7 @@ class CamSession {
     if (this.ready) return Promise.resolve();
     if (this.connecting) return this.connecting;
     this.connecting = new Promise((resolve, reject) => {
-      const s = net.createConnection({ host: this.host, port: 7878, timeout: 5000 });
+      const s = net.createConnection({ host: this.host, port: this.port, timeout: 5000 });
       const fail = e => { this.close(e.message || String(e)); reject(e); };
       s.once('connect', async () => {
         s.setTimeout(0);
@@ -110,11 +110,43 @@ module.exports = function mountDashcam(app, o) {
   const redact = o.redact || (x => String(x));
   const host = () => String(process.env.DASHCAM_HOST || '192.168.42.1').trim();
   const m2 = () => String(process.env.DASHCAM_M2 || '').trim();
+
+  // Kutu (Android): SIM açıkken Android bağlantıları SIM'den gönderiyor, kamera Wi-Fi'da: kutu uygulamasının
+  // aktarıcısı (CamRelay.java) 127.0.0.1'de dinler ve kameraya Wi-Fi üzerinden bağlanır. Eski APK'da yoksa doğrudan.
+  const DEVICE_PORT = parseInt(process.env.BOX_DEVICE_PORT || '8081', 10);
+  let relayHost = null;   // aktarıcının açık olduğu kamera adresi
+  function ensureRelay() {
+    if (!o.BOX) return Promise.resolve(false);
+    if (relayHost === host()) return Promise.resolve(true);
+    return new Promise(resolve => {
+      const body = Buffer.from(JSON.stringify({ host: host() }));
+      const r = require('http').request({ host: '127.0.0.1', port: DEVICE_PORT, path: '/camrelay', method: 'POST', timeout: 5000,
+        headers: { 'Content-Type': 'application/json', 'Content-Length': body.length } }, res => {
+        let b = ''; res.on('data', d => { b += d; });
+        res.on('end', () => {
+          let ok = false; try { ok = res.statusCode === 200 && JSON.parse(b).ok === true && !/açılamadı/.test(JSON.parse(b).message || ''); } catch {}
+          if (ok) { relayHost = host(); console.log('Dashcam: kutu aktarıcısı kullanılıyor (Wi-Fi üzerinden)'); }
+          else console.log('Dashcam: kutu aktarıcısı yok, doğrudan bağlanılıyor');
+          resolve(ok);
+        });
+      });
+      r.on('timeout', () => r.destroy());
+      r.on('error', () => resolve(false));
+      r.end(body);
+    });
+  }
+  // Kameranın uçları (aktarıcı varsa 127.0.0.1 üzerinden)
+  const ep = () => relayHost && relayHost === host()
+    ? { host: '127.0.0.1', cmd: 17878, rtsp: 10554, http: 19090, relay: true }
+    : { host: host(), cmd: 7878, rtsp: 554, http: 9090, relay: false };
+
   let cam = null;
   const getCam = () => {
-    if (!cam || cam.host !== host() || cam.m2 !== m2()) { if (cam) cam.close(); cam = new CamSession(host(), m2()); }
+    const e = ep();
+    if (!cam || cam.host !== e.host || cam.port !== e.cmd || cam.m2 !== m2()) { if (cam) cam.close(); cam = new CamSession(e.host, m2(), e.cmd); }
     return cam;
   };
+  const camReady = async () => { await ensureRelay(); const c = getCam(); await c.connect(); return c; };
   // İzleyen kalmayınca 30 sn sonra kameradan çıkılır
   let viewers = 0, idleTimer = null;
   const viewerIn = () => { viewers++; clearTimeout(idleTimer); };
@@ -132,8 +164,8 @@ module.exports = function mountDashcam(app, o) {
 
   app.get('/api/dashcam/status', async (req, res) => {
     if (!m2()) return res.json({ ok: false, error: 'Kamera anahtarı (DASHCAM_M2) ayarlı değil', host: host() });
-    const c = getCam();
-    try { await c.connect(); res.json({ ok: true, host: host(), info: c.info, token: c.token }); }
+    let c;
+    try { c = await camReady(); res.json({ ok: true, host: host(), relay: ep().relay, info: c.info, token: c.token }); }
     catch (e) { res.json({ ok: false, host: host(), error: e.message }); }
     scheduleIdle();   // yalnızca durum sorulduysa 30 sn sonra kameradan çık
   });
@@ -141,12 +173,12 @@ module.exports = function mountDashcam(app, o) {
   let proc = null;
   app.get('/api/dashcam/stream', async (req, res) => {
     if (!m2()) return res.status(503).json({ error: 'Kamera anahtarı (DASHCAM_M2) ayarlı değil' });
-    const c = getCam();
-    try { await c.connect(); } catch (e) { return res.status(502).json({ error: e.message }); }
+    try { await camReady(); } catch (e) { return res.status(502).json({ error: e.message }); }
     // Tek akış: yeni izleyici öncekini kapatır (kamera az bağlantı kaldırıyor)
     if (proc) { proc.superseded = true; try { proc.kill('SIGTERM'); } catch {} proc = null; }
     viewerIn();
-    const url = `rtsp://${host()}:554/qhcardvrlive?m2=${encodeURIComponent(m2())}`;
+    const E = ep();
+    const url = `rtsp://${E.host}:${E.rtsp}/qhcardvrlive?m2=${encodeURIComponent(m2())}`;
     res.writeHead(200, { 'Content-Type': 'video/mp2t', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
     let closed = false, ff = null, left = false;
     const leave = () => { if (!left) { left = true; viewerOut(); } };
@@ -166,14 +198,14 @@ module.exports = function mountDashcam(app, o) {
         if (proc === p) proc = null;
         if (closed || p.superseded) { try { res.end(); } catch {} return leave(); }
         // TCP ile hiç görüntü gelmediyse kameranın kullandığı UDP ile bir kez daha dene
-        if (bytes < 4096 && transport === 'tcp') { console.log(`Dashcam: TCP ile açılamadı (kod ${code}), UDP deneniyor`); return run('udp'); }
+        if (bytes < 4096 && transport === 'tcp' && !E.relay) { console.log(`Dashcam: TCP ile açılamadı (kod ${code}), UDP deneniyor`); return run('udp'); }
         console.log(`Dashcam: akış bitti (ffmpeg kod ${code})`);
         try { res.end(); } catch {}
         leave();
       });
       p.on('error', () => { try { res.end(); } catch {} leave(); });
     };
-    run(String(req.query.t || '') === 'udp' ? 'udp' : 'tcp');
+    run(String(req.query.t || '') === 'udp' && !E.relay ? 'udp' : 'tcp');
     const stop = () => {
       if (closed) return; closed = true;
       // SIGTERM: ffmpeg kameraya TEARDOWN gönderip kapanır; kapanmazsa 2 sn sonra zorla
@@ -189,8 +221,7 @@ module.exports = function mountDashcam(app, o) {
   // ---- Kayıtlar (Media Player kaynağı için) ----
   // Kameranın listesi sayfa sayfa gelir (uygulama 10'ar istiyor); hepsi toplanır, en yeni önce.
   async function listFiles(type) {
-    const c = getCam();
-    await c.connect();
+    const c = await camReady();
     scheduleIdle();
     const out = [], seen = new Set();
     let start = '';
@@ -210,12 +241,12 @@ module.exports = function mountDashcam(app, o) {
     return out;
   }
   function fileUrl(dir, name, thumb) {
-    return `http://${host()}:9090/360CARDVR/${dir}/${encodeURIComponent(name)}?${thumb ? 'fmt=thumb&' : ''}m2=${encodeURIComponent(m2())}`;
+    const E = ep();
+    return `http://${E.host}:${E.http}/360CARDVR/${dir}/${encodeURIComponent(name)}?${thumb ? 'fmt=thumb&' : ''}m2=${encodeURIComponent(m2())}`;
   }
   // Dosyayı kameradan iste (Range destekli). Önce 7878 girişi (kamera dosya sunucusunu oturumla açıyor olabilir).
   async function fetchFile(dir, name, range, thumb) {
-    const c = getCam();
-    await c.connect();
+    await camReady();
     scheduleIdle();
     const r = await fetch(fileUrl(dir, name, thumb), { headers: range ? { Range: range } : {} });
     if (!r.ok && r.status !== 206) { try { await r.body.cancel(); } catch {} throw new Error('kamera dosyası: HTTP ' + r.status); }

@@ -301,7 +301,7 @@ app.get('/arac', (req, res) => {
   res.type('html').send(CAR_HTML);
 });
 // Dashcam canlı görüntü (/dashcam sayfası, /api/dashcam/*): dashcam.js
-const dashcam = require('./dashcam')(app, { ffSpawn, FFMPEG_BIN, PUBLIC_DIR, redact });
+const dashcam = require('./dashcam')(app, { ffSpawn, FFMPEG_BIN, PUBLIC_DIR, redact, BOX });
 app.use(express.static(PUBLIC_DIR, { index: false }));
 // Oynatıcı kütüphaneleri container içinden (CDN'e gerek yok)
 app.get('/vendor/hls.min.js', (req, res) => res.sendFile(require.resolve('hls.js/dist/hls.min.js')));
