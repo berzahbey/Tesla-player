@@ -171,8 +171,14 @@ module.exports = function mountDashcam(app, o) {
   });
 
   let proc = null;
+  // Kayıt indirilirken canlı görüntü kapatılır: kamera ikisini aynı anda iyi kaldırmıyor (bağlantı kopuyor)
+  let downloads = 0, pausedUntil = 0;
+  const livePaused = () => downloads > 0 || Date.now() < pausedUntil;
+  const killLive = () => { if (proc) { proc.superseded = true; try { proc.kill('SIGTERM'); } catch {} const p = proc; setTimeout(() => { try { p.exitCode == null && p.kill('SIGKILL'); } catch {} }, 2000); proc = null; } };
+  const pauseFor = ms => { pausedUntil = Math.max(pausedUntil, Date.now() + ms); killLive(); };
   app.get('/api/dashcam/stream', async (req, res) => {
     if (!m2()) return res.status(503).json({ error: 'Kamera anahtarı (DASHCAM_M2) ayarlı değil' });
+    if (livePaused()) return res.status(409).json({ paused: true, error: 'Kayıt indiriliyor, canlı görüntü bekliyor' });
     try { await camReady(); } catch (e) { return res.status(502).json({ error: e.message }); }
     // Tek akış: yeni izleyici öncekini kapatır (kamera az bağlantı kaldırıyor)
     if (proc) { proc.superseded = true; try { proc.kill('SIGTERM'); } catch {} proc = null; }
@@ -246,6 +252,7 @@ module.exports = function mountDashcam(app, o) {
   }
   // Dosyayı kameradan iste (Range destekli). Önce 7878 girişi (kamera dosya sunucusunu oturumla açıyor olabilir).
   async function fetchFile(dir, name, range, thumb) {
+    if (!range && !thumb) pauseFor(15000);   // bağlanırken de canlı akış kameraya yük olmasın
     await camReady();
     scheduleIdle();
     const r = await fetch(fileUrl(dir, name, thumb), { headers: range ? { Range: range } : {} });
@@ -253,11 +260,13 @@ module.exports = function mountDashcam(app, o) {
     if (!r.body) return r;
     // İndirme/oynatma sürerken kamera oturumu açık kalsın (kalp atışı); akış bitince/iptal olunca bırak
     viewerIn();
+    const dl = !range && !thumb;   // dosyanın tamamı = kutuya kopyalama: bu sürede canlı görüntü kapalı
+    if (dl) { downloads++; killLive(); }
     let done = false;
-    const fin = () => { if (!done) { done = true; viewerOut(); } };
+    const fin = () => { if (!done) { done = true; viewerOut(); if (dl) downloads = Math.max(0, downloads - 1); } };
     const ts = new TransformStream({ flush: fin });
     r.body.pipeTo(ts.writable).catch(fin);
     return new Response(ts.readable, { status: r.status, headers: r.headers });
   }
-  return { enabled: () => !!m2(), FOLDERS, listFiles, fetchFile };
+  return { enabled: () => !!m2(), FOLDERS, listFiles, fetchFile, pauseFor, livePaused };
 };

@@ -1557,6 +1557,8 @@ const dashcamWaiting = new Set();
 app.post('/api/dashcam/save', async (req, res) => {
   if (!dashcam.enabled()) return res.status(503).json({ error: 'Kamera anahtarı ayarlı değil' });
   try {
+    dashcam.pauseFor(20000);   // canlı görüntüyü kapat: kamera canlı yayın sırasında dosya vermekte zorlanıyor
+    await new Promise(r => setTimeout(r, 1500));
     const list = await dashcam.listFiles('record', 3);
     if (!list.length) return res.status(404).json({ error: 'Kamerada kayıt yok' });
     const [cur, prev] = list;
@@ -1591,7 +1593,7 @@ app.get('/api/dashcam/saved', (req, res) => {
   } catch {}
   const jobs = srcCtx.jobList().filter(j => j.dest === dest && (j.status === 'queued' || j.status === 'running' || j.status === 'error'))
     .map(j => ({ name: j.name, status: j.status, done: j.done, total: j.total, speed: j.speed, error: j.error }));
-  res.json({ folder: dest, items, jobs, waiting: [...dashcamWaiting] });
+  res.json({ folder: dest, items, jobs, waiting: [...dashcamWaiting], livePaused: dashcam.livePaused() });
 });
 
 // ---- Dosya yöneticisi (/dosya): kutunun dahili hafızası ve SD kart; boyut, tarih, boş alan, indirme ----

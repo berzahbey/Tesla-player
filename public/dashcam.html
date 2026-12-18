@@ -86,8 +86,10 @@ function message(t) { $('msg').textContent = t || ''; $('msg').style.display = t
 function stop() { clearTimeout(retryTimer); if (player) { try { player.destroy(); } catch {} player = null; } }
 function scheduleRetry(why) {
   stop();
-  retry++;
-  const wait = Math.min(15, 2 * retry);
+  const paused = /Kayıt indiriliyor/.test(why || '');
+  if (!paused) retry++;
+  const wait = paused ? 5 : Math.min(15, 2 * retry);
+  if (paused) { status('⏸ indiriliyor'); message('⏸ Kayıt kutuya indiriliyor. Canlı görüntü indirme bitince kendiliğinden açılır.'); retryTimer = setTimeout(start, wait * 1000); return; }
   status('bekleniyor'); message((why ? why + '. ' : '') + wait + ' sn sonra tekrar denenecek…');
   retryTimer = setTimeout(start, wait * 1000);
 }
