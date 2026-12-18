@@ -73,6 +73,8 @@ module.exports = function setupSources(app, ctx) {
     const id = parts[0].slice(1);
     // Yerleşik kaynak: dashcam (kamera anahtarı ayarlıysa; dashcam.js)
     if (id === 'dashcam' && ctx.dashcam && ctx.dashcam.enabled()) return { src: { id: 'dashcam', type: 'dashcam', name: 'Dashcam' }, rel: parts.slice(1) };
+    // Kutunun uzaktan erişim bağlantısının sunucusu (dedplay): yalnızca dosya göndermek için (şifre: tünel şifresi)
+    if (id === 'tunnel' && ctx.tunnelTarget && ctx.tunnelTarget()) return { src: ctx.tunnelTarget(), rel: parts.slice(1) };
     const src = sources.find(s => s.id === id);
     if (!src) throw new Error('Kaynak bulunamadı');
     return { src, rel: parts.slice(1) };
@@ -259,9 +261,10 @@ module.exports = function setupSources(app, ctx) {
         for (let tries = 0; tries < 4 && !ok; tries++) {
           if (tries) await new Promise(r => setTimeout(r, 3000 * tries));
           try {
-            const r = await fetch(tpBase(dsrc) + '/api/files/upload-chunk?' + q, {
+            const r = await fetch(tpBase(dsrc) + (dsrc.boxKey ? '/api/box-tunnel/upload?' : '/api/files/upload-chunk?') + q, {
               method: 'PUT', redirect: 'manual', body: buf.subarray(0, bytesRead),
-              headers: tpHeaders(dsrc, { 'Content-Type': 'application/octet-stream' })
+              headers: dsrc.boxKey ? { 'Content-Type': 'application/octet-stream', 'x-tp-key': dsrc.boxKey }
+                : tpHeaders(dsrc, { 'Content-Type': 'application/octet-stream' })
             });
             if (tpAccessBlocked(r)) throw new Error('Cloudflare Access belirteci kabul etmedi');
             const t = await r.text();
@@ -279,7 +282,9 @@ module.exports = function setupSources(app, ctx) {
     } finally { await fh.close(); job.abort = null; }
     job.filesDone++;
   }
-  ctx.uploadTargets = () => sources.filter(s => s.type === 'tp').map(s => ({ id: s.id, name: s.name }));
+  // Önce kutunun uzaktan erişim sunucusu (ayar gerekmez), yoksa eklenmiş Tesla Player sunucusu kaynakları
+  ctx.uploadTargets = () => (ctx.tunnelTarget && ctx.tunnelTarget() ? [{ id: 'tunnel', name: 'dedplay' }] : [])
+    .concat(sources.filter(s => s.type === 'tp').map(s => ({ id: s.id, name: s.name })));
 
   // ---------- Google Drive (hizmet hesabı) ----------
   const GD_FOLDER = 'application/vnd.google-apps.folder';
@@ -1003,7 +1008,9 @@ module.exports = function setupSources(app, ctx) {
   });
   // Parça parça yükleme (başka bir kutu/Tesla Player'dan, Cloudflare'in 100 MB sınırı yüzünden):
   // PUT /api/files/upload-chunk?path=<klasör>&name=<ad>&offset=<bayt>&done=0|1, gövde = ham bayt
-  app.put('/api/files/upload-chunk', (req, res) => {
+  app.put('/api/files/upload-chunk', (req, res) => chunkUpload(req, res));
+  ctx.chunkUpload = (req, res) => chunkUpload(req, res);
+  function chunkUpload(req, res) {
     let dir, part, final;
     const off = Number(req.query.offset) || 0;
     try {
@@ -1031,7 +1038,7 @@ module.exports = function setupSources(app, ctx) {
       res.json({ ok: true, size });
     });
     req.pipe(out);
-  });
+  }
   app.post('/api/files/mkdir', (req, res) => {
     try {
       const b = req.body || {};

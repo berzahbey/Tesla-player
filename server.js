@@ -60,6 +60,13 @@ if (boxHub) {
   // box.* adresine gelen her şey (gövdesi çözülmeden) kutuya gider
   app.use((req, res, next) => (isBoxHost(req) ? boxHub.handle(req, res) : next()));
   app.get('/api/box-tunnel/status', (req, res) => res.json(boxHub.status()));
+  // Kutudan dosya gönderme (dashcam kayıtları): kutunun tünel şifresiyle, parça parça (sources.js chunkUpload)
+  app.put('/api/box-tunnel/upload', (req, res) => {
+    const g = Buffer.from(String(req.headers['x-tp-key'] || '')), k = Buffer.from(BOX_TUNNEL_KEY);
+    if (g.length !== k.length || !require('crypto').timingSafeEqual(g, k)) { req.resume(); return res.status(403).json({ error: 'Kutu şifresi yanlış' }); }
+    if (!srcCtx.chunkUpload) { req.resume(); return res.status(503).json({ error: 'Hazır değil' }); }
+    srcCtx.chunkUpload(req, res);
+  });
 }
 // ---- Kutunun canlı TV kapısı: live.dedplay.nl/k/<anahtar>/... ----
 // Kutunun "IPTV / M3U" sekmesi (Kaynak: Sunucu) kanal listelerini ve yayını doğrudan buradan çeker: görüntü kutunun
@@ -1518,7 +1525,9 @@ app.get('/api/books/chapters', (req, res) => {
 require('./radio')(app, { getState: () => state, saveState: () => saveState(state), newId, DATA_DIR });
 
 // ---- Dosyalar: uzak kaynaklar (dedplay, SMB, Google Drive), kopyalama, yükleme ----
-const srcCtx = { DATA_DIR, safeResolve, mime, isBox: BOX, mediaRoots: boxMediaRoots, dashcam };
+const srcCtx = { DATA_DIR, safeResolve, mime, isBox: BOX, mediaRoots: boxMediaRoots, dashcam,
+  // Kutu: uzaktan erişim sunucusu (dedplay) dosya gönderme hedefi olarak
+  tunnelTarget: () => { if (!BOX) return null; const c = readBoxConfig(); return c.TUNNEL_URL && c.TUNNEL_KEY ? { id: 'tunnel', type: 'tp', name: 'dedplay', url: c.TUNNEL_URL, boxKey: c.TUNNEL_KEY } : null; } };
 // Kutu: yeni/değişen dosyaları Android'in dosya dizinine (MediaStore) kaydet, diğer uygulamaların dosya seçicisi görsün
 if (BOX) srcCtx.mediaScan = paths => {
   const body = Buffer.from(JSON.stringify({ paths }));
@@ -1597,7 +1606,7 @@ app.post('/api/dashcam/upload', (req, res) => {
   const name = String((req.body || {}).name || '');
   if (!/^[\w.-]+\.(mp4|mov|ts)$/i.test(name)) return res.status(400).json({ error: 'Dosya adı hatalı' });
   const dest = dashcamUploadDest();
-  if (!dest) return res.status(400).json({ error: 'Kutuda dedplay sunucusu kaynak olarak ekli değil (Media Player → Kaynak ekle → Tesla Player sunucusu)' });
+  if (!dest) return res.status(400).json({ error: 'Kutunun uzaktan erişimi (dedplay sunucusu) ayarlı değil' });
   const src = dashcamSaveDir() + '/' + name;
   try { safeResolve(src); if (!fs.existsSync(safeResolve(src))) throw new Error('Kayıt kutuda yok'); } catch (e) { return res.status(404).json({ error: e.message }); }
   if (srcCtx.jobList().some(j => j.src === src && j.dest === dest && (j.status === 'queued' || j.status === 'running'))) return res.json({ ok: true, already: true });

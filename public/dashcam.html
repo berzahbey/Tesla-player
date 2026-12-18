@@ -168,7 +168,7 @@ async function loadPanel() {
   j.items.forEach(x => {
     const u = ups[x.name];
     const d = row('', '▶ ' + niceName(x.name), mb(x.size) + (u && u.status === 'done' ? ' · ☁ sunucuda' : u && u.status === 'error' ? ' · ☁ ⚠ ' + u.error : ''), () => playSaved(x));
-    if (j.canUpload && !(u && (u.status === 'done' || u.status === 'running' || u.status === 'queued'))) {
+    if (!(u && (u.status === 'done' || u.status === 'running' || u.status === 'queued'))) {
       const b = document.createElement('button'); b.className = 'up'; b.textContent = '☁ Sunucuya';
       b.addEventListener('click', async ev => {
         ev.stopPropagation(); b.disabled = true;
