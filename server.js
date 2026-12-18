@@ -1569,7 +1569,7 @@ app.post('/api/dashcam/save', async (req, res) => {
   // Listeden seçilen tek dosya: { type: record|event|bt_video, name }
   if (b.name) {
     const folder = dashcam.FOLDERS.find(f => f.type === b.type) || dashcam.FOLDERS[0];
-    if (!/^[\w.-]+\.(mp4|mov|ts)$/i.test(String(b.name))) return res.status(400).json({ error: 'Dosya adı hatalı' });
+    if (!/^[\w.-]+\.(mp4|mov|ts|jpe?g)$/i.test(String(b.name))) return res.status(400).json({ error: 'Dosya adı hatalı' });
     try {
       const j = dashcamQueue(String(b.name), folder);
       return res.json({ ok: true, folder: dashcamSaveDir(), queued: j ? [b.name] : [], waiting: null, already: !j });
@@ -1604,7 +1604,7 @@ app.post('/api/dashcam/save', async (req, res) => {
 const dashcamUploadDest = () => { const t = (srcCtx.uploadTargets ? srcCtx.uploadTargets() : [])[0]; return t ? '@' + t.id + '/Dashcam' : null; };
 app.post('/api/dashcam/upload', (req, res) => {
   const name = String((req.body || {}).name || '');
-  if (!/^[\w.-]+\.(mp4|mov|ts)$/i.test(name)) return res.status(400).json({ error: 'Dosya adı hatalı' });
+  if (!/^[\w.-]+\.(mp4|mov|ts|jpe?g)$/i.test(name)) return res.status(400).json({ error: 'Dosya adı hatalı' });
   const dest = dashcamUploadDest();
   if (!dest) return res.status(400).json({ error: 'Kutunun uzaktan erişimi (dedplay sunucusu) ayarlı değil' });
   const src = dashcamSaveDir() + '/' + name;
@@ -1616,7 +1616,7 @@ app.post('/api/dashcam/upload', (req, res) => {
 // Kutuya kaydedilen kaydı sil
 app.post('/api/dashcam/delete', async (req, res) => {
   const name = String((req.body || {}).name || '');
-  if (!/^[\w.-]+\.(mp4|mov|ts)$/i.test(name)) return res.status(400).json({ error: 'Dosya adı hatalı' });
+  if (!/^[\w.-]+\.(mp4|mov|ts|jpe?g)$/i.test(name)) return res.status(400).json({ error: 'Dosya adı hatalı' });
   const src = dashcamSaveDir() + '/' + name;
   if (srcCtx.jobList().some(j => (j.src === src || (j.name === name && j.dest === dashcamSaveDir())) && (j.status === 'queued' || j.status === 'running')))
     return res.status(409).json({ error: 'Bu kayıt şu an iniyor ya da sunucuya gidiyor' });
@@ -1736,7 +1736,7 @@ app.get('/api/dashcam/saved', (req, res) => {
   let items = [];
   try {
     const dir = safeResolve(dest);
-    items = fs.readdirSync(dir).filter(n => !n.startsWith('.') && /\.(mp4|mov|ts)$/i.test(n)).map(n => {
+    items = fs.readdirSync(dir).filter(n => !n.startsWith('.') && /\.(mp4|mov|ts|jpe?g)$/i.test(n)).map(n => {
       const st = fs.statSync(path.join(dir, n));
       return { name: n, path: dest + '/' + n, size: st.size, mtime: st.mtimeMs };
     }).sort((a, b) => b.name.localeCompare(a.name));

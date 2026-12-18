@@ -45,6 +45,14 @@
   .it button.up { color: #fff; background: #2f81f7; border: 0; border-radius: 8px; padding: 10px 12px; font-size: 15px; }
   .it button.del { background: #a33; }
   #pb { position: fixed; inset: 0; background: #000; display: none; }
+  #ph { position: fixed; inset: 0; background: #000; display: none; z-index: 5; }
+  #ph.open { display: block; }
+  #ph img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  #phbar { position: absolute; left: 0; right: 0; bottom: 0; display: flex; gap: 12px; align-items: center; padding: 12px 16px; background: linear-gradient(#0000, #000c); }
+  #phbar button { color: #fff; background: #ffffff22; border: 0; border-radius: 10px; padding: 12px 18px; font-size: 18px; }
+  #sinfo { background: #ffffff10; border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; line-height: 1.6; font-size: 15px; }
+  #sacts { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 6px; }
+  #sacts button { color: #fff; background: #ffffff22; border: 0; border-radius: 10px; padding: 12px 14px; font-size: 16px; }
   #pb.open { display: block; }
   #pb video, #pb canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
   #pbbar { position: absolute; left: 0; right: 0; bottom: 0; display: flex; gap: 12px; align-items: center; padding: 12px 16px; background: linear-gradient(#0000, #000c); }
@@ -65,10 +73,13 @@
   <label><input type="checkbox" id="autoup"> ☁ Oto kayıtları sunucuya da gönder</label></div>
   <h3>📁 Kutuya kaydedilenler</h3><div id="plist"></div>
   <h3 style="margin-top:22px">📷 Kameradaki kayıtlar</h3>
-  <div id="ctabs"><button data-t="record">Döngü</button><button data-t="event">Acil</button><button data-t="bt_video">Kısa</button></div>
+  <div id="ctabs"><button data-t="record">Döngü</button><button data-t="event">Acil</button><button data-t="bt_video">Kısa</button><button data-t="photo">Foto</button></div>
   <div id="clist"><div class="it job"><span class="n">Bir klasör seç; kayda dokununca kutuya iner</span></div></div></div>
-<div id="setp" class="side"><h3>⚙ Kamera ayarları</h3><div id="slist"></div></div>
+<div id="setp" class="side"><h3>⚙ Kamera</h3><div id="sinfo"></div>
+  <div id="sacts"><button id="sphoto">📸 Fotoğraf çek</button><button id="svid">🎬 Kısa video çek</button><button id="stime">⏱ Saati eşitle</button></div>
+  <h3 style="margin-top:14px">Ayarlar</h3><div id="slist"></div></div>
 <div id="toast"></div>
+<div id="ph"><img id="phi" alt=""><div id="phbar"><button id="phx">✕ Kapat</button><span id="pht"></span></div></div>
 <div id="pb"><video id="pv" playsinline></video><canvas id="pc"></canvas>
   <div id="pbbar"><div id="pbseek"><input id="pbs" type="range" min="0" max="60" step="0.5" value="0"><span id="pbtime">0:00 / 0:00</span></div>
   <button id="pbx">✕ Canlıya dön</button><button id="pbb">⏪ 10 sn</button><button id="pbp">⏯</button><button id="pbf">⏩ 10 sn</button><button id="pbd">🚗 Sürüş modu</button><span id="pbt"></span></div></div>
@@ -76,6 +87,7 @@
   <a href="/">← Player</a>
   <span id="title">📷 Dashcam</span>
   <button id="re">Yeniden bağlan</button>
+  <button id="photo">📸 Foto</button>
   <button id="save">💾 Kaydet</button>
   <button id="auto">⏺ Oto kayıt</button>
   <button id="files">📁 Kayıtlar</button>
@@ -186,7 +198,7 @@ async function loadPanel() {
     row('job', '☁ ' + niceName(u.name), u.status === 'queued' ? 'sunucuya: sırada' : 'sunucuya: ' + (u.total ? Math.floor(100 * u.done / u.total) + '%' : mb(u.done)) + (u.speed ? ' · ' + (u.speed / 1048576).toFixed(1) + ' MB/sn' : '')));
   j.items.forEach(x => {
     const u = ups[x.name];
-    const d = row('', '▶ ' + niceName(x.name), mb(x.size) + (u && u.status === 'done' ? ' · ☁ sunucuda' : u && u.status === 'error' ? ' · ☁ ⚠ ' + u.error : ''), () => playSaved(x));
+    const d = row('', (isPhoto(x.name) ? '🖼 ' : '▶ ') + niceName(x.name), mb(x.size) + (u && u.status === 'done' ? ' · ☁ sunucuda' : u && u.status === 'error' ? ' · ☁ ⚠ ' + u.error : ''), () => openMedia(x));
     if (!(u && (u.status === 'done' || u.status === 'running' || u.status === 'queued'))) {
       const b = document.createElement('button'); b.className = 'up'; b.textContent = '☁ Sunucuya';
       b.addEventListener('click', async ev => {
@@ -309,7 +321,7 @@ async function loadCam(type) {
   j.items.forEach(x => {
     // Dokun: kameradan doğrudan oynat (indirmeden). ⬇: kutuya kaydet.
     const d = row('', '▶ ' + niceName(x.name), (x.time ? x.time + ' sn · ' : '') + mb(x.size),
-      () => playSaved({ name: x.name, size: x.size, time: x.time, remote: true, path: '@dashcam/' + j.name + '/' + x.name }));
+      () => openMedia({ name: x.name, size: x.size, time: x.time, remote: true, path: '@dashcam/' + j.name + '/' + x.name }));
     const sb = document.createElement('button'); sb.className = 'up'; sb.textContent = '⬇ Kaydet';
     d.appendChild(sb);
     sb.addEventListener('click', async ev => {
@@ -326,6 +338,26 @@ async function loadCam(type) {
   });
 }
 document.querySelectorAll('#ctabs button').forEach(b => b.addEventListener('click', () => loadCam(b.dataset.t)));
+// ---- Fotoğraf: göster, çek ----
+const isPhoto = n => /\.jpe?g$/i.test(n || '');
+function openMedia(x) { if (isPhoto(x.name)) showPhoto(x); else playSaved(x); }
+function showPhoto(x) {
+  $('phi').src = '/stream?path=' + encodeURIComponent(x.path);
+  $('pht').textContent = niceName(x.name) + (x.remote ? ' · kameradan' : ' · kutudan');
+  $('ph').classList.add('open');
+}
+$('phx').addEventListener('click', () => { $('ph').classList.remove('open'); $('phi').removeAttribute('src'); });
+async function capture(kind) {
+  toast(kind === 'video' ? '🎬 Kısa video çekiliyor…' : '📸 Fotoğraf çekiliyor…');
+  try {
+    const r = await api('/api/dashcam/capture', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind }) });
+    if (r.error) throw new Error(r.error);
+    toast((kind === 'video' ? '🎬 Kısa video çekildi: ' : '📸 Fotoğraf çekildi: ') + niceName(r.name));
+    if (kind === 'photo' && r.path) setTimeout(() => showPhoto({ name: r.name, path: r.path, remote: true }), 800);
+  } catch (e) { toast('⚠ ' + e.message); }
+}
+$('photo').addEventListener('click', () => capture('photo'));
+
 // ---- Oto kayıt ----
 let autoState = null;
 function showAuto(a) {
@@ -380,7 +412,41 @@ const SET_GROUPS = [
 const VAL_TR = { on: 'Açık', off: 'Kapalı', low: 'Düşük', medium: 'Orta', high: 'Yüksek', standard: 'Normal', Auto: 'Otomatik',
   time: 'Saat', screen_off: 'Ekran kapalı', '12-hour': '12 saat', '24-hour': '24 saat', EN: 'English', TU: 'Türkçe',
   '8hour': '8 saat', '16hour': '16 saat', '24hour': '24 saat', '30s': '30 sn', '60s': '60 sn' };
+// Saati uygulamanın biçiminde hazırla: "12-18-2026 16:48:40 CET", yaz/kış saati geçişleri ("3-29-2026 3:0:0")
+function timeMsg() {
+  const d = new Date(), off = -d.getTimezoneOffset();
+  const fmt = (x, pad) => (x.getMonth() + 1) + '-' + x.getDate() + '-' + x.getFullYear() + ' ' +
+    (pad ? [x.getHours(), x.getMinutes(), x.getSeconds()].map(v => String(v).padStart(2, '0')).join(':') : x.getHours() + ':' + x.getMinutes() + ':' + x.getSeconds());
+  let abbr = ''; try { abbr = d.toLocaleTimeString('en-US', { timeZoneName: 'short' }).split(' ').pop(); } catch {}
+  const y = d.getFullYear(), ch = [];
+  let prev = new Date(y, 0, 1).getTimezoneOffset();
+  for (let t = Date.UTC(y, 0, 1); t < Date.UTC(y + 1, 0, 1); t += 3600000) {
+    const o = new Date(t).getTimezoneOffset();
+    if (o !== prev) { ch.push({ at: new Date(t), dst: o < prev, diff: Math.abs(o - prev) }); prev = o; }
+  }
+  const st = ch.find(c => c.dst), en = ch.find(c => !c.dst);
+  const winter = Math.max(new Date(y, 0, 1).getTimezoneOffset(), new Date(y, 6, 1).getTimezoneOffset());
+  const std = -winter, sign = std < 0 ? '-' : '';
+  const m = { param: fmt(d, true) + (abbr ? ' ' + abbr : ''), timeZoneOffset: sign + Math.floor(Math.abs(std) / 60) + ':' + String(Math.abs(std) % 60).padStart(2, '0'),
+    timezoneId: (Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'), supportDst: !!st, isNowDst: !!st && off > std, dstOffsetMs: st ? st.diff * 60000 : 0 };
+  if (st) m.dstStart = fmt(st.at); if (en) m.dstEnd = fmt(en.at);
+  return m;
+}
+async function loadInfo() {
+  const I = $('sinfo'); I.textContent = 'Kamera bilgisi okunuyor…';
+  try {
+    const i = await api('/api/dashcam/info'); if (i.error) throw new Error(i.error);
+    const gb = b => (b / 1e9).toFixed(1) + ' GB';
+    I.textContent = '';
+    [['Model', (i.brand ? i.brand + ' ' : '') + (i.product || '?')], ['Yazılım', i.fw], ['Seri no', i.sn],
+     ['SD kart', i.sd && i.sd.total ? gb(i.sd.free) + ' boş / ' + gb(i.sd.total) : 'bilgi yok']].forEach(([k, v]) => {
+      const r = document.createElement('div'); r.textContent = k + ': ' + (v || '-'); I.appendChild(r);
+    });
+    $('svid').style.display = i.canVideo ? '' : 'none';
+  } catch (e) { I.textContent = '⚠ ' + e.message; }
+}
 async function loadSettings() {
+  loadInfo();
   const L = $('slist'); L.textContent = 'Kameradan okunuyor…';
   let j;
   try { j = await api('/api/dashcam/settings'); if (j.error) throw new Error(j.error); }
@@ -416,6 +482,15 @@ async function loadSettings() {
   const rest = Object.keys(j.options).filter(k => !known.has(k));
   if (rest.length) { const h = document.createElement('h4'); h.textContent = 'Diğer (fotoğraf/diğer modlar)'; L.appendChild(h); rest.forEach(k => addRow(k, k)); }
 }
+$('sphoto').addEventListener('click', () => capture('photo'));
+$('svid').addEventListener('click', () => capture('video'));
+$('stime').addEventListener('click', async () => {
+  try {
+    const r = await api('/api/dashcam/time', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(timeMsg()) });
+    if (r.error) throw new Error(r.error);
+    toast('⏱ Kameranın saati eşitlendi: ' + new Date().toLocaleString('tr-TR'));
+  } catch (e) { toast('⚠ ' + e.message); }
+});
 $('sets').addEventListener('click', () => {
   const p = $('setp');
   if (p.classList.contains('open')) { p.classList.remove('open'); return; }

@@ -80,6 +80,7 @@ class CamSession {
         try {
           const info = await this.send({ msg_id: 11, token: 0 });
           this.info = { product: info.product_ver, fw: info.fw_ver, chip: info.chip };
+          this.rawInfo = info;
           const r = await this.send({ msg_id: 257, token: 0, m2: this.m2 });
           if (r.rval !== 0 || r.param == null) throw new Error('kamera girişi kabul etmedi (rval ' + r.rval + ')');
           this.token = r.param;
@@ -104,7 +105,8 @@ class CamSession {
 const FOLDERS = [
   { name: 'Döngü kayıtları', type: 'record', dir: 'REC' },
   { name: 'Acil kayıtlar', type: 'event', dir: 'EMERGENCY' },
-  { name: 'Kısa videolar', type: 'bt_video', dir: 'SVIDEO' }
+  { name: 'Kısa videolar', type: 'bt_video', dir: 'SVIDEO' },
+  { name: 'Fotoğraflar', type: 'photo', dir: 'DCIM' }
 ];
 
 module.exports = function mountDashcam(app, o) {
@@ -266,6 +268,55 @@ module.exports = function mountDashcam(app, o) {
       const ok = r.rval === 0 && settings[key] === value;
       console.log(`Dashcam ayarı: ${key} = ${value} (${ok ? 'tamam' : 'kamera kabul etmedi, rval ' + r.rval})`);
       res.json({ ok, rval: r.rval, settings, error: ok ? undefined : 'Kamera bu değişikliği kabul etmedi' });
+    } catch (e) { res.status(503).json({ error: e.message }); }
+    scheduleIdle();
+  });
+
+  // ---- Kamera bilgisi, fotoğraf / kısa video çekme, saat eşitleme (uygulamanın güvenli işlevleri) ----
+  app.get('/api/dashcam/info', async (req, res) => {
+    if (!m2()) return res.status(503).json({ error: 'Kamera anahtarı (DASHCAM_M2) ayarlı değil' });
+    try {
+      const c = await camReady();
+      const i = c.rawInfo || {};
+      let sd = null;
+      try { const r = await c.send({ msg_id: 10018, type: 'cardinfo' }, 8000); const b = r.body || {}; sd = { total: Number(b.sd_volume) || 0, free: Number(b.sd_space_left) || 0 }; } catch {}
+      res.json({ brand: i.brand, product: i.product_ver, fw: i.fw_ver, chip: i.chip, sn: i.SN, mac: i.MAC, sd,
+        canPhoto: i.capture_photo === 'on', canVideo: i.capture_video === 'on' });
+    } catch (e) { res.status(503).json({ error: e.message }); }
+    scheduleIdle();
+  });
+  // Fotoğraf: msg 769 {param:0, type:'photo'} (uygulamadan kaydedildi) -> {name, prefix:/360CARDVR/DCIM}
+  // Kısa video: aynı komut type:'video' ile (uygulamada görülmedi; kamera kabul etmezse hata döner)
+  app.post('/api/dashcam/capture', async (req, res) => {
+    if (!m2()) return res.status(503).json({ error: 'Kamera anahtarı (DASHCAM_M2) ayarlı değil' });
+    const kind = (req.body || {}).kind === 'video' ? 'video' : 'photo';
+    try {
+      const c = await camReady();
+      const r = await c.send({ msg_id: 769, param: 0, type: kind }, kind === 'video' ? 30000 : 10000);
+      console.log(`Dashcam: ${kind} çekildi (rval ${r.rval}${r.name ? ', ' + r.name : ''})`);
+      if (r.rval !== 0) return res.status(400).json({ error: 'Kamera kabul etmedi (rval ' + r.rval + ')' });
+      const dir = String(r.prefix || '').split('/').filter(Boolean).pop() || (kind === 'photo' ? 'DCIM' : 'SVIDEO');
+      const folder = FOLDERS.find(f => f.dir === dir);
+      res.json({ ok: true, name: r.name || '', dir, path: folder && r.name ? '@dashcam/' + folder.name + '/' + r.name : '' });
+    } catch (e) { res.status(503).json({ error: e.message }); }
+    scheduleIdle();
+  });
+  // Saat: tarayıcının saati ve saat dilimi (uygulamanın gönderdiği biçimde) kameraya
+  app.post('/api/dashcam/time', async (req, res) => {
+    if (!m2()) return res.status(503).json({ error: 'Kamera anahtarı (DASHCAM_M2) ayarlı değil' });
+    const b = req.body || {};
+    const pat = /^\d{1,2}-\d{1,2}-\d{4} \d{1,2}:\d{1,2}:\d{1,2}/;
+    if (!pat.test(String(b.param || ''))) return res.status(400).json({ error: 'Saat biçimi hatalı' });
+    const msg = { msg_id: 2, type: 'datetime', param: String(b.param).slice(0, 40), timeZoneOffset: String(b.timeZoneOffset || '0:00').slice(0, 8),
+      timezoneId: String(b.timezoneId || 'UTC').slice(0, 60), supportDst: !!b.supportDst, isNowDst: !!b.isNowDst,
+      dstOffsetMs: Number(b.dstOffsetMs) || 0 };
+    if (b.dstStart && pat.test(b.dstStart)) msg.dstStart = String(b.dstStart).slice(0, 30);
+    if (b.dstEnd && pat.test(b.dstEnd)) msg.dstEnd = String(b.dstEnd).slice(0, 30);
+    try {
+      const c = await camReady();
+      const r = await c.send(msg, 8000);
+      if (r.rval !== 0) return res.status(400).json({ error: 'Kamera kabul etmedi (rval ' + r.rval + ')' });
+      res.json({ ok: true });
     } catch (e) { res.status(503).json({ error: e.message }); }
     scheduleIdle();
   });
