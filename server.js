@@ -1591,6 +1591,19 @@ app.post('/api/dashcam/save', async (req, res) => {
     res.json({ ok: true, folder: dashcamSaveDir(), queued, waiting: cur ? cur.name : null });
   } catch (e) { res.status(503).json({ error: e.message }); }
 });
+// Kutuya kaydedilen kaydı dedplay sunucusuna gönder (kutuda "Tesla Player sunucusu" kaynağı ekli olmalı)
+const dashcamUploadDest = () => { const t = (srcCtx.uploadTargets ? srcCtx.uploadTargets() : [])[0]; return t ? '@' + t.id + '/Dashcam' : null; };
+app.post('/api/dashcam/upload', (req, res) => {
+  const name = String((req.body || {}).name || '');
+  if (!/^[\w.-]+\.(mp4|mov|ts)$/i.test(name)) return res.status(400).json({ error: 'Dosya adı hatalı' });
+  const dest = dashcamUploadDest();
+  if (!dest) return res.status(400).json({ error: 'Kutuda dedplay sunucusu kaynak olarak ekli değil (Media Player → Kaynak ekle → Tesla Player sunucusu)' });
+  const src = dashcamSaveDir() + '/' + name;
+  try { safeResolve(src); if (!fs.existsSync(safeResolve(src))) throw new Error('Kayıt kutuda yok'); } catch (e) { return res.status(404).json({ error: e.message }); }
+  if (srcCtx.jobList().some(j => j.src === src && j.dest === dest && (j.status === 'queued' || j.status === 'running'))) return res.json({ ok: true, already: true });
+  srcCtx.queueCopy(src, dest, name);
+  res.json({ ok: true });
+});
 // Kameradaki kayıtlar (seçip kutuya kaydetmek için)
 app.get('/api/dashcam/files', async (req, res) => {
   if (!dashcam.enabled()) return res.status(503).json({ error: 'Kamera anahtarı ayarlı değil' });
@@ -1612,7 +1625,10 @@ app.get('/api/dashcam/saved', (req, res) => {
   } catch {}
   const jobs = srcCtx.jobList().filter(j => j.dest === dest && (j.status === 'queued' || j.status === 'running' || j.status === 'error'))
     .map(j => ({ name: j.name, status: j.status, done: j.done, total: j.total, speed: j.speed, error: j.error }));
-  res.json({ folder: dest, items, jobs, waiting: [...dashcamWaiting], livePaused: dashcam.livePaused() });
+  const up = dashcamUploadDest();
+  const uploads = up ? srcCtx.jobList().filter(j => j.dest === up && j.src.startsWith(dest + '/'))
+    .map(j => ({ name: j.name, status: j.status, done: j.done, total: j.total, speed: j.speed, error: j.error })) : [];
+  res.json({ folder: dest, items, jobs, uploads, canUpload: !!up, waiting: [...dashcamWaiting], livePaused: dashcam.livePaused() });
 });
 
 // ---- Dosya yöneticisi (/dosya): kutunun dahili hafızası ve SD kart; boyut, tarih, boş alan, indirme ----

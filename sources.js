@@ -235,6 +235,52 @@ module.exports = function setupSources(app, ctx) {
     job.filesDone++;
   }
 
+  // Kutudaki dosyayı bir Tesla Player sunucusuna (dedplay) gönder: Cloudflare istek başına ~100 MB'tan büyüğünü
+  // kabul etmiyor, bu yüzden 16 MB'lık parçalar halinde PUT /api/files/upload-chunk (sunucu .upload dosyasına ekler).
+  const TP_CHUNK = 16 * 1024 * 1024;
+  async function copyToTp(job, srcPath, dsrc, drel, name) {
+    if (isRemote(srcPath)) throw new Error('Sunucuya yalnızca kutudaki dosyalar gönderilebilir');
+    job.current = name;
+    const file = safeResolve(srcPath);
+    const size = (await fs.promises.stat(file)).size;
+    if (!job.total) job.total = size;
+    const fh = await fs.promises.open(file, 'r');
+    let aborted = false;
+    job.abort = () => { aborted = true; };
+    try {
+      let off = 0, last = Date.now(), lastBytes = job.done;
+      const buf = Buffer.alloc(Math.min(TP_CHUNK, Math.max(1, size)));
+      do {
+        if (aborted || job.status === 'cancelled') throw new Error('İptal edildi');
+        const { bytesRead } = await fh.read(buf, 0, Math.min(buf.length, size - off), off);
+        const isLast = off + bytesRead >= size;
+        const q = new URLSearchParams({ path: drel.join('/'), name: safeName(name), offset: String(off), done: isLast ? '1' : '0' });
+        let ok = false, err = null;
+        for (let tries = 0; tries < 4 && !ok; tries++) {
+          if (tries) await new Promise(r => setTimeout(r, 3000 * tries));
+          try {
+            const r = await fetch(tpBase(dsrc) + '/api/files/upload-chunk?' + q, {
+              method: 'PUT', redirect: 'manual', body: buf.subarray(0, bytesRead),
+              headers: tpHeaders(dsrc, { 'Content-Type': 'application/octet-stream' })
+            });
+            if (tpAccessBlocked(r)) throw new Error('Cloudflare Access belirteci kabul etmedi');
+            const t = await r.text();
+            let j = {}; try { j = JSON.parse(t); } catch { throw new Error('Sunucu: HTTP ' + r.status + (r.status === 404 ? ' (dedplay sunucusu güncel değil)' : '')); }
+            if (r.status === 409 && typeof j.size === 'number') { err = new Error('Sunucudaki parça uyuşmadı'); break; }
+            if (!r.ok || j.error) throw new Error(j.error || ('Sunucu: HTTP ' + r.status));
+            ok = true;
+          } catch (e) { err = e; }
+        }
+        if (!ok) throw err || new Error('Gönderilemedi');
+        off += bytesRead; job.done += bytesRead;
+        const now = Date.now();
+        if (now - last > 1000) { job.speed = Math.round((job.done - lastBytes) * 1000 / (now - last)); last = now; lastBytes = job.done; }
+      } while (off < size);
+    } finally { await fh.close(); job.abort = null; }
+    job.filesDone++;
+  }
+  ctx.uploadTargets = () => sources.filter(s => s.type === 'tp').map(s => ({ id: s.id, name: s.name }));
+
   // ---------- Google Drive (hizmet hesabı) ----------
   const GD_FOLDER = 'application/vnd.google-apps.folder';
   const gdTokens = new Map();
@@ -718,7 +764,7 @@ module.exports = function setupSources(app, ctx) {
           let destRoot = null, dsrc = null, drel = null;
           if (remoteDest) {
             ({ src: dsrc, rel: drel } = splitRemote(job.dest));
-            if (dsrc.type !== 'smb') throw new Error('Bu kaynağa yazılamaz');
+            if (dsrc.type !== 'smb' && dsrc.type !== 'tp') throw new Error('Bu kaynağa yazılamaz');
           } else destRoot = safeResolve(job.dest);
           const list = [];
           const top = job.isDir ? [safeName(job.name)] : [];
@@ -727,6 +773,7 @@ module.exports = function setupSources(app, ctx) {
           job.total = list.reduce((a, f) => a + (f.size || 0), 0) || null;
           for (const f of list) {
             if (job.status === 'cancelled') break;
+            if (remoteDest && dsrc.type === 'tp') { await copyToTp(job, f.src, dsrc, drel.concat(f.rel), f.name); continue; }
             if (remoteDest) {
               await smbMkdirP(dsrc, drel.concat(f.rel));
               await copyToSmb(job, f.src, dsrc, drel.concat(f.rel), f.name);
@@ -953,6 +1000,37 @@ module.exports = function setupSources(app, ctx) {
       if (ctx.onCopied) ctx.onCopied(String(req.query.path || ''));
       res.json({ ok: true, files: done });
     });
+  });
+  // Parça parça yükleme (başka bir kutu/Tesla Player'dan, Cloudflare'in 100 MB sınırı yüzünden):
+  // PUT /api/files/upload-chunk?path=<klasör>&name=<ad>&offset=<bayt>&done=0|1, gövde = ham bayt
+  app.put('/api/files/upload-chunk', (req, res) => {
+    let dir, part, final;
+    const off = Number(req.query.offset) || 0;
+    try {
+      const name = safeName(String(req.query.name || '').trim());
+      if (!name) throw new Error('Dosya adı?');
+      dir = safeResolve(String(req.query.path || ''));
+      fs.mkdirSync(dir, { recursive: true });
+      part = path.join(dir, '.' + name + '.upload');
+      final = path.join(dir, name);
+      if (off > 0) {
+        let have = -1; try { have = fs.statSync(part).size; } catch {}
+        if (have !== off) { req.resume(); return res.status(409).json({ error: 'Parça sırası bozuk', size: have }); }
+      }
+    } catch (e) { req.resume(); return res.status(400).json({ error: e.message }); }
+    const out = fs.createWriteStream(part, { flags: off > 0 ? 'a' : 'w' });
+    out.on('error', e => { if (!res.headersSent) res.status(500).json({ error: e.message }); });
+    req.on('aborted', () => out.destroy());
+    out.on('finish', async () => {
+      let size = 0; try { size = fs.statSync(part).size; } catch {}
+      if (req.query.done === '1') {
+        try { await fs.promises.rename(part, final); } catch (e) { return res.status(500).json({ error: e.message }); }
+        if (ctx.mediaScan) ctx.mediaScan([final]);
+        if (ctx.onCopied) ctx.onCopied(String(req.query.path || ''));
+      }
+      res.json({ ok: true, size });
+    });
+    req.pipe(out);
   });
   app.post('/api/files/mkdir', (req, res) => {
     try {
