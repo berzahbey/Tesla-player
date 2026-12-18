@@ -513,7 +513,7 @@ $('dc-test').addEventListener('click', async () => {
   msg('dc-msg', 'Kameraya bağlanılıyor…');
   try {
     const j = await fetch('/api/dashcam/status', { cache: 'no-store' }).then(r => r.json());
-    if (j.ok) msg('dc-msg', 'Bağlandı ✓ ' + [j.info && j.info.product, j.info && j.info.fw].filter(Boolean).join(' · ') + ' (' + j.host + ')');
+    if (j.ok) msg('dc-msg', 'Bağlandı ✓ ' + [j.info && j.info.product, j.info && j.info.fw].filter(Boolean).join(' · ') + ' (' + j.host + (j.relay ? ', Wi-Fi aktarıcısı' : '') + ')');
     else msg('dc-msg', (j.error || 'Bağlanamadı') + (j.host ? ' (' + j.host + ')' : ''), true);
   } catch (e) { msg('dc-msg', 'Sunucuya ulaşılamadı: ' + e.message, true); }
 });
