@@ -301,7 +301,7 @@ app.get('/arac', (req, res) => {
   res.type('html').send(CAR_HTML);
 });
 // Dashcam canlı görüntü (/dashcam sayfası, /api/dashcam/*): dashcam.js
-require('./dashcam')(app, { ffSpawn, FFMPEG_BIN, PUBLIC_DIR, redact });
+const dashcam = require('./dashcam')(app, { ffSpawn, FFMPEG_BIN, PUBLIC_DIR, redact });
 app.use(express.static(PUBLIC_DIR, { index: false }));
 // Oynatıcı kütüphaneleri container içinden (CDN'e gerek yok)
 app.get('/vendor/hls.min.js', (req, res) => res.sendFile(require.resolve('hls.js/dist/hls.min.js')));
@@ -1518,7 +1518,7 @@ app.get('/api/books/chapters', (req, res) => {
 require('./radio')(app, { getState: () => state, saveState: () => saveState(state), newId, DATA_DIR });
 
 // ---- Dosyalar: uzak kaynaklar (dedplay, SMB, Google Drive), kopyalama, yükleme ----
-const srcCtx = { DATA_DIR, safeResolve, mime, isBox: BOX, mediaRoots: boxMediaRoots };
+const srcCtx = { DATA_DIR, safeResolve, mime, isBox: BOX, mediaRoots: boxMediaRoots, dashcam };
 // Kutu: yeni/değişen dosyaları Android'in dosya dizinine (MediaStore) kaydet, diğer uygulamaların dosya seçicisi görsün
 if (BOX) srcCtx.mediaScan = paths => {
   const body = Buffer.from(JSON.stringify({ paths }));

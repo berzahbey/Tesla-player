@@ -5,6 +5,9 @@
 //  2) msg 11 (cihaz bilgisi), msg 257 {token:0, m2} -> param = oturum numarası (token)
 //  3) 10 sn'de bir kalp atışı: msg 268435457 {token}
 //  4) Giriş yapılınca RTSP açılır: rtsp://<kamera>:554/qhcardvrlive?m2=<m2>  (H.264 848x480 30 fps)
+//  5) Kayıt listesi: msg 1282 {param: sayfa boyu, start_uid, type: record | event | bt_video}
+//     -> list[{name, uid, size, ts, time, reso, thumbnail}]. Dosyalar HTTP 9090'dan: /360CARDVR/<klasör>/<ad>?m2=…
+//     (Range destekli; ?fmt=thumb küçük resim). Canlı izlerken kamera kayda devam ediyor.
 // Görüntü ffmpeg ile MPEG-1'e çevrilir, tarayıcıda JSMpeg ile <canvas>'a çizilir (Tesla sürüşte de durdurmaz).
 //
 // Ayarlar (ortam değişkeni ya da kutu ayarı): DASHCAM_HOST (varsayılan 192.168.42.1),
@@ -95,6 +98,13 @@ class CamSession {
   }
 }
 
+// Media Player'da "📷 Dashcam" kaynağının klasörleri (sources.js kullanır)
+const FOLDERS = [
+  { name: 'Döngü kayıtları', type: 'record', dir: 'REC' },
+  { name: 'Acil kayıtlar', type: 'event', dir: 'EMERGENCY' },
+  { name: 'Kısa videolar', type: 'bt_video', dir: 'SVIDEO' }
+];
+
 module.exports = function mountDashcam(app, o) {
   const { ffSpawn, FFMPEG_BIN, PUBLIC_DIR } = o;
   const redact = o.redact || (x => String(x));
@@ -175,4 +185,48 @@ module.exports = function mountDashcam(app, o) {
     req.on('close', stop);
     res.on('close', stop);
   });
+
+  // ---- Kayıtlar (Media Player kaynağı için) ----
+  // Kameranın listesi sayfa sayfa gelir (uygulama 10'ar istiyor); hepsi toplanır, en yeni önce.
+  async function listFiles(type) {
+    const c = getCam();
+    await c.connect();
+    scheduleIdle();
+    const out = [], seen = new Set();
+    let start = '';
+    for (let page = 0; page < 60; page++) {
+      const r = await c.send({ msg_id: 1282, param: 50, start_uid: start, type }, 10000);
+      if (r.rval !== 0) throw new Error('kamera listesi alınamadı (rval ' + r.rval + ')');
+      const list = Array.isArray(r.list) ? r.list : [];
+      let added = 0;
+      for (const f of list) {
+        if (!f || !f.name || seen.has(f.name)) continue;
+        seen.add(f.name); out.push(f); added++;
+      }
+      const total = Number(r.total_size) || 0;
+      if (!added || !list.length || (total && out.length >= total)) break;
+      start = String(list[list.length - 1].uid);
+    }
+    return out;
+  }
+  function fileUrl(dir, name, thumb) {
+    return `http://${host()}:9090/360CARDVR/${dir}/${encodeURIComponent(name)}?${thumb ? 'fmt=thumb&' : ''}m2=${encodeURIComponent(m2())}`;
+  }
+  // Dosyayı kameradan iste (Range destekli). Önce 7878 girişi (kamera dosya sunucusunu oturumla açıyor olabilir).
+  async function fetchFile(dir, name, range, thumb) {
+    const c = getCam();
+    await c.connect();
+    scheduleIdle();
+    const r = await fetch(fileUrl(dir, name, thumb), { headers: range ? { Range: range } : {} });
+    if (!r.ok && r.status !== 206) { try { await r.body.cancel(); } catch {} throw new Error('kamera dosyası: HTTP ' + r.status); }
+    if (!r.body) return r;
+    // İndirme/oynatma sürerken kamera oturumu açık kalsın (kalp atışı); akış bitince/iptal olunca bırak
+    viewerIn();
+    let done = false;
+    const fin = () => { if (!done) { done = true; viewerOut(); } };
+    const ts = new TransformStream({ flush: fin });
+    r.body.pipeTo(ts.writable).catch(fin);
+    return new Response(ts.readable, { status: r.status, headers: r.headers });
+  }
+  return { enabled: () => !!m2(), FOLDERS, listFiles, fetchFile };
 };

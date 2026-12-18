@@ -71,6 +71,8 @@ module.exports = function setupSources(app, ctx) {
   function splitRemote(p) {
     const parts = String(p).split('/').filter(Boolean);
     const id = parts[0].slice(1);
+    // Yerleşik kaynak: dashcam (kamera anahtarı ayarlıysa; dashcam.js)
+    if (id === 'dashcam' && ctx.dashcam && ctx.dashcam.enabled()) return { src: { id: 'dashcam', type: 'dashcam', name: 'Dashcam' }, rel: parts.slice(1) };
     const src = sources.find(s => s.id === id);
     if (!src) throw new Error('Kaynak bulunamadı');
     return { src, rel: parts.slice(1) };
@@ -524,6 +526,24 @@ module.exports = function setupSources(app, ctx) {
     return r;
   }
 
+  // ---------- Dashcam (kameranın SD kartı, salt okunur) ----------
+  // Kök: klasörler (Döngü / Acil / Kısa videolar); klasör: kameranın listesi (en yeni önce)
+  function dcFolder(rel) {
+    const f = ctx.dashcam.FOLDERS.find(x => x.name === rel[0]);
+    if (!f) throw new Error('Dashcam: klasör yok');
+    return f;
+  }
+  async function dcList(rel) {
+    if (!rel.length) return ctx.dashcam.FOLDERS.map(f => ({ name: f.name, type: 'folder', rel: [f.name] }));
+    const f = dcFolder(rel);
+    const files = await ctx.dashcam.listFiles(f.type);
+    return files.map(x => ({ name: x.name, type: fileType(x.name, false), rel: [f.name, x.name], size: Number(x.size) || undefined }));
+  }
+  function dcFetchFile(rel, range) {
+    if (rel.length !== 2) throw new Error('Dashcam: dosya yolu hatalı');
+    return ctx.dashcam.fetchFile(dcFolder(rel).dir, rel[1], range);
+  }
+
   // ---------- Ortak: listeleme ve okuma ----------
   async function listRemote(p) {
     const { src, rel } = splitRemote(p);
@@ -533,8 +553,10 @@ module.exports = function setupSources(app, ctx) {
     else if (src.type === 'gdrive') items = await gdList(src, rel);
     else if (src.type === 'zima') items = await zimaList(src, rel);
     else if (src.type === 'jf') items = await jfList(src, rel);
+    else if (src.type === 'dashcam') items = await dcList(rel);
     else throw new Error('Bilinmeyen kaynak');
-    return sortItems(items.map(i => ({ name: i.name, type: i.type, path: '@' + src.id + '/' + i.rel.join('/'), size: i.size, remote: true })));
+    const out = items.map(i => ({ name: i.name, type: i.type, path: '@' + src.id + '/' + i.rel.join('/'), size: i.size, remote: true }));
+    return src.type === 'dashcam' ? out : sortItems(out);   // kamera listesi zaten en yeni önce
   }
 
   // Uzak dosyayı tarayıcıya ver (Range destekli)
@@ -572,8 +594,8 @@ module.exports = function setupSources(app, ctx) {
       res.on('close', () => stream.destroy());
       return;
     }
-    if (src.type === 'zima' || src.type === 'jf') {
-      const up = src.type === 'jf' ? await jfFetchFile(src, rel, req.headers.range) : await zimaFetchFile(src, rel, req.headers.range);
+    if (src.type === 'zima' || src.type === 'jf' || src.type === 'dashcam') {
+      const up = src.type === 'dashcam' ? await dcFetchFile(rel, req.headers.range) : src.type === 'jf' ? await jfFetchFile(src, rel, req.headers.range) : await zimaFetchFile(src, rel, req.headers.range);
       const h = { 'Content-Type': ctype, 'Accept-Ranges': up.headers.get('accept-ranges') || 'bytes' };
       for (const k of ['content-length', 'content-range']) { const v = up.headers.get(k); if (v) h[k] = v; }
       res.writeHead(up.status, h);
@@ -610,8 +632,8 @@ module.exports = function setupSources(app, ctx) {
       const size = await smbSize(src, rel);
       return { stream: await smbOpen(src, rel), size };
     }
-    if (src.type === 'zima' || src.type === 'jf') {
-      const up = src.type === 'jf' ? await jfFetchFile(src, rel, null) : await zimaFetchFile(src, rel, null);
+    if (src.type === 'zima' || src.type === 'jf' || src.type === 'dashcam') {
+      const up = src.type === 'dashcam' ? await dcFetchFile(rel, null) : src.type === 'jf' ? await jfFetchFile(src, rel, null) : await zimaFetchFile(src, rel, null);
       return { stream: Readable.fromWeb(up.body), size: Number(up.headers.get('content-length')) || null };
     }
     if (src.type === 'gdrive') {
@@ -809,7 +831,7 @@ module.exports = function setupSources(app, ctx) {
   // Media Player kökünde kaynaklar
   ctx.rootSources = () => sources.map(s => ({
     name: (s.type === 'jf' ? '🎬 ' : s.type === 'zima' ? '🗄 ' : s.type === 'tp' ? '🖥 ' : s.type === 'smb' ? '🌐 ' : '☁ ') + s.name, type: 'folder', path: '@' + s.id, source: s.type
-  }));
+  })).concat(ctx.dashcam && ctx.dashcam.enabled() ? [{ name: '📷 Dashcam', type: 'folder', path: '@dashcam', source: 'dashcam' }] : []);
   ctx.isRemote = isRemote;
   ctx.isWritable = isWritable;
   ctx.openRemoteFile = openRemoteFile;
