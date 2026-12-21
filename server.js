@@ -108,6 +108,28 @@ if (!BOX) app.use((req, res, next) => {
   res.redirect = (a, b) => (typeof b === 'string' ? redir0(a, b.startsWith('/') ? base + b : b) : redir0(typeof a === 'string' && a.startsWith('/') ? base + a : a));
   next();
 });
+// ---- 🎮 PlayStation (PSRP) aynı adres üzerinden: ayrı sayfa, ayrı alan adı ve ikinci Cloudflare girişi yok ----
+// PLAYSTATION_URL: PSRP'nin ev ağındaki adresi (ör. http://192.168.1.2:10110). Boşsa sekme görünmez.
+// PSRP'nin yolları Tesla Player'ınkilerle çakışmaz. Canlı TV kapısından (şifresiz live.*) sonra gelir: oradan ulaşılamaz.
+const PS_UPSTREAM = !BOX && /^https?:\/\//i.test(process.env.PLAYSTATION_URL || '') ? process.env.PLAYSTATION_URL.trim().replace(/\/+$/, '') : '';
+const PS_PAGES = /^\/(login|register|devices|settings|streaming|oauth\/callback|logo\.svg)$/;
+const PS_PATHS = /^\/(assets|hubs|api\/(auth|webrtc|streaming|playstation|enum|profile|psn-remote))(\/|$)/i;
+function psRequest(req) {
+  const u = new URL(PS_UPSTREAM + req.url);
+  const headers = { ...req.headers };
+  Object.keys(headers).forEach(k => { if (k.startsWith('cf-') || k === 'cdn-loop') delete headers[k]; });
+  return (u.protocol === 'https:' ? https : http).request({ hostname: u.hostname, port: u.port, path: u.pathname + u.search, method: req.method, headers });
+}
+if (PS_UPSTREAM) app.use((req, res, next) => {
+  // PSRP'nin service worker'ı bütün siteyi (Tesla Player'ı da) üstlenirdi: kurulmasın
+  if (req.path === '/registerSW.js') return res.type('js').send('');
+  if (!PS_PATHS.test(req.path) && !(req.method === 'GET' && PS_PAGES.test(req.path))) return next();
+  const up = psRequest(req);
+  up.on('response', r => { res.writeHead(r.statusCode, r.headers); r.pipe(res); });
+  up.on('error', e => { if (!res.headersSent) res.status(502).type('text').send('PlayStation sunucusuna ulaşılamadı: ' + e.message); else res.end(); });
+  res.on('close', () => { if (!res.writableFinished) up.destroy(); });
+  req.pipe(up);
+});
 if (!BOX && LIVE_KEY) console.log(`Canlı TV kapısı açık: ${LIVE_HOST.endsWith('.') ? LIVE_HOST + '*' : LIVE_HOST} (yalnızca kutunun anahtarıyla)`);
 let boxTunnel = null;   // kutu tarafı: dedplay'e açılan bağlantı
 // Bir kanal/film oynarken (son 30 sn içinde yayın isteği geldiyse) ağır işler (kapak için filmden kare çıkarma) bekler
@@ -409,13 +431,11 @@ function remuxStream(source, req, res) {
 }
 
 // ---- Genel config ----
-// 🎮 PlayStation sekmesi: PSRP'nin adresi (public/playstation.js). Boşsa sekme görünmez.
-const PLAYSTATION_URL = /^https?:\/\//i.test(process.env.PLAYSTATION_URL || '') ? process.env.PLAYSTATION_URL.trim().replace(/\/+$/, '') : '';
 app.get('/api/config', (req, res) => {
   res.json({
     jellyfinUrl: process.env.JELLYFIN_URL || '',
     jellyfinProxy: JF_PROXY,
-    playstationUrl: PLAYSTATION_URL,
+    playstation: !!PS_UPSTREAM,
     box: BOX,
     ffmpeg: HAS_FFMPEG,
     videoEncode: HAS_FFMPEG && !NO_VIDEO_ENCODE,
@@ -3326,7 +3346,7 @@ const server = app.listen(PORT, () => {
     }
   }
 });
-// Jellyfin canlı bağlantısı (websocket) aktarımı
+// Jellyfin ve PlayStation canlı bağlantısı (websocket) aktarımı
 server.on('upgrade', (req, socket, head) => {
   // Kutunun tünel bağlantısı
   if (req.url.startsWith('/api/box-tunnel')) {
@@ -3334,10 +3354,12 @@ server.on('upgrade', (req, socket, head) => {
     return socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
   }
   if (boxHub && isBoxHost(req)) return socket.destroy();   // tünelden websocket geçmiyor (gerek de yok)
-  if (!JF_PROXY || req.url.startsWith('/api/')) return socket.destroy();
-  const u = jfTarget(req.url);
-  const mod = u.protocol === 'https:' ? https : http;
-  const up = mod.request({ hostname: u.hostname, port: u.port, path: u.pathname + u.search, method: 'GET', headers: { ...req.headers, host: u.host } });
+  if (!BOX && isLiveHost(req)) return socket.destroy();
+  const ps = PS_UPSTREAM && /^\/hubs\//i.test(req.url);   // PlayStation kolu ve yayın bağlantısı
+  if (!ps && (!JF_PROXY || req.url.startsWith('/api/'))) return socket.destroy();
+  const u = ps ? null : jfTarget(req.url);
+  const mod = u && u.protocol === 'https:' ? https : http;
+  const up = ps ? psRequest(req) : mod.request({ hostname: u.hostname, port: u.port, path: u.pathname + u.search, method: 'GET', headers: { ...req.headers, host: u.host } });
   up.on('upgrade', (upRes, upSocket, upHead) => {
     let raw = 'HTTP/1.1 101 Switching Protocols\r\n';
     for (const [k, v] of Object.entries(upRes.headers)) (Array.isArray(v) ? v : [v]).forEach(x => { raw += `${k}: ${x}\r\n`; });

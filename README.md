@@ -80,7 +80,7 @@ docker compose up -d --build
 
 ## PlayStation
 
-- `PLAYSTATION_URL` ayarlıysa 🎮 PlayStation sekmesi görünür; PS5 uzaktan oynatma sayfası ([PSRP](https://github.com/o1298098/remote-play), ayrı konteyner) sekmenin içinde açılır.
+- `PLAYSTATION_URL` ayarlıysa 🎮 PlayStation sekmesi görünür; PS5 uzaktan oynatma sayfası ([PSRP](https://github.com/o1298098/remote-play), ayrı konteyner) sekmenin içinde, bu sitenin kendi adresinden açılır (ayrı alan adı ve ikinci giriş gerekmez). Değer PSRP'nin ev ağındaki adresidir: `http://SUNUCU_IP:10110`.
 - Sekmeden çıkınca bağlantı kapanır. Araçta yalnızca park halinde kullanılır; konum izni varsa araç hareket edince oyun kapanır.
 
 ## Android TV / Google TV uygulaması (Mi Box, Google TV)
