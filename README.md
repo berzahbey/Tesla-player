@@ -78,6 +78,11 @@ docker compose up -d --build
 - Favoriler (sıralanabilir), kendi yayın adresini ekleme, son radyo ve ses seviyesi sunucuda saklanır.
 - Yayın sunucu üzerinden çalınır: http yayınlar HTTPS sayfada çalar, şu an çalan şarkı gösterilir. Bağlantı koparsa kendiliğinden yeniden bağlanır.
 
+## PlayStation
+
+- `PLAYSTATION_URL` ayarlıysa 🎮 PlayStation sekmesi görünür; PS5 uzaktan oynatma sayfası ([PSRP](https://github.com/o1298098/remote-play), ayrı konteyner) sekmenin içinde açılır.
+- Sekmeden çıkınca bağlantı kapanır. Araçta yalnızca park halinde kullanılır; konum izni varsa araç hareket edince oyun kapanır.
+
 ## Android TV / Google TV uygulaması (Mi Box, Google TV)
 
 - `android/` klasörü: sunucudaki Tesla Player'ı tam ekran açan TV uygulaması. Kumandayla kullanılır (yön tuşları, OK, Geri; filmde ◀ ▶ sarma, canlı TV'de ▲ ▼ kanal değiştirme).

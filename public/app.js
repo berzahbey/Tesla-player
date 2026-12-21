@@ -4255,7 +4255,7 @@ document.addEventListener('play', e => {
 // Jellyfin (ayrı site, iframe) içine dokunulunca orada bir şey izleneceği varsayılır: diğer her şey sussun
 window.addEventListener('blur', () => {
   setTimeout(() => {
-    if (document.activeElement && document.activeElement.id === 'jellyfin-frame') { driveYield(); driveSilenceOthers(); }
+    if (document.activeElement && /^(jellyfin|ps)-frame$/.test(document.activeElement.id)) { driveYield(); driveSilenceOthers(); }
   }, 0);
 });
 

@@ -409,10 +409,13 @@ function remuxStream(source, req, res) {
 }
 
 // ---- Genel config ----
+// 🎮 PlayStation sekmesi: PSRP'nin adresi (public/playstation.js). Boşsa sekme görünmez.
+const PLAYSTATION_URL = /^https?:\/\//i.test(process.env.PLAYSTATION_URL || '') ? process.env.PLAYSTATION_URL.trim().replace(/\/+$/, '') : '';
 app.get('/api/config', (req, res) => {
   res.json({
     jellyfinUrl: process.env.JELLYFIN_URL || '',
     jellyfinProxy: JF_PROXY,
+    playstationUrl: PLAYSTATION_URL,
     box: BOX,
     ffmpeg: HAS_FFMPEG,
     videoEncode: HAS_FFMPEG && !NO_VIDEO_ENCODE,

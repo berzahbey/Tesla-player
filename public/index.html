@@ -23,6 +23,7 @@
   <button class="tab-btn" data-ic="🎵" data-short="Müzik" data-tab="music">🎵 Müzik</button>
   <button class="tab-btn" data-ic="📻" data-short="Radyo" data-tab="radio">📻 Radyo</button>
   <button class="tab-btn" data-ic="📚" data-short="Kitap" data-tab="books">📚 Sesli Kitap</button>
+  <button class="tab-btn" data-ic="🎮" data-short="PS5" data-tab="playstation" style="display:none">🎮 PlayStation</button>
 </div>
 
 <div id="iptv" class="tab-content active">
@@ -105,6 +106,17 @@
 
 <div id="jellyfin" class="tab-content">
   <iframe id="jellyfin-frame" src="" allowfullscreen allow="autoplay; fullscreen; picture-in-picture"></iframe>
+</div>
+
+<div id="playstation" class="tab-content">
+  <iframe id="ps-frame" hidden allowfullscreen allow="autoplay; fullscreen; gamepad; hid; screen-wake-lock"></iframe>
+  <div id="ps-card" class="ps-card">
+    <div class="ps-ic">🎮</div>
+    <h3>PlayStation</h3>
+    <div id="ps-msg"></div>
+    <button id="ps-login" class="mu-primary" hidden>Giriş yap</button>
+    <button id="ps-go" class="mu-primary">Bağlan</button>
+  </div>
 </div>
 
 <div id="music" class="tab-content">
@@ -280,5 +292,6 @@
 <audio id="bg-audio" preload="auto" playsinline></audio>
 <div id="toast" class="toast"></div>
 <script src="app.js"></script>
+<script src="playstation.js"></script>
 </body>
 </html>
