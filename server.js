@@ -645,6 +645,20 @@ if (BOX) {
     up.on('error', e => { if (!res.headersSent) res.status(502).json({ error: 'Kutu uygulamasına ulaşılamadı (' + e.message + ')' }); else res.end(); });
     req.on('close', () => up.destroy());
   });
+  // Kutu ekranı akışı: kareler tek süren bağlantıdan gelir (her kare için ayrı istek yok, daha akıcı)
+  app.get('/api/box/screen/stream', (req, res) => {
+    const up = require('http').get({ host: '127.0.0.1', port: DEVICE_PORT, path: '/screen/stream', timeout: 15000 }, r => {
+      res.status(r.statusCode);
+      for (const h of ['content-type', 'x-stream']) if (r.headers[h]) res.setHeader(h, r.headers[h]);
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('X-Accel-Buffering', 'no');
+      if (res.flushHeaders) res.flushHeaders();
+      r.pipe(res);
+    });
+    up.on('timeout', () => up.destroy(new Error('zaman aşımı')));
+    up.on('error', e => { if (!res.headersSent) res.status(502).json({ error: 'Kutu uygulamasına ulaşılamadı (' + e.message + ')' }); else res.end(); });
+    req.on('close', () => up.destroy());
+  });
   // Son ekran karesi (JPEG); ?since=N: daha yenisi gelene kadar kısa süre bekler
   app.get('/api/box/screen/frame', (req, res) => {
     const since = parseInt(req.query.since, 10) || 0;

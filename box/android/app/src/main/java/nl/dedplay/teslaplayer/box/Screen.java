@@ -228,7 +228,7 @@ final class Screen {
         held = img;
         if (!encodeScheduled && handler != null) {
             encodeScheduled = true;
-            long gap = System.currentTimeMillis() - lastClient < ACTIVE_MS ? 66 : 1000;
+            long gap = System.currentTimeMillis() - lastClient < ACTIVE_MS ? 45 : 1000;
             handler.postDelayed(Screen::encodeHeld, Math.max(0, gap - (System.currentTimeMillis() - lastEncode)));
         }
     }
@@ -299,5 +299,51 @@ final class Screen {
                 + "\r\nX-W: " + frameW + "\r\nX-H: " + frameH + "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n")
                 .getBytes(StandardCharsets.UTF_8));
         os.write(img);
+    }
+
+    /**
+     * GET /screen/stream : kareleri tek bir süren bağlantıdan ardı ardına gönderir (her kare için ayrı istek yok,
+     * hotspot üzerinden daha akıcı). Her kare 12 baytlık başlıkla gelir: uzunluk(4) seq(4) en(2) boy(2), big-endian,
+     * ardından o uzunlukta JPEG. Yeni kare 1 sn gelmezse uzunluk 0'lı başlık (canlı tutma) yollanır, bağlantı kopmasın.
+     */
+    static void writeStream(OutputStream os) throws Exception {
+        lastClient = System.currentTimeMillis();
+        if (projection == null) {
+            byte[] b = new JSONObject().put("error", "Ekran kapalı").put("running", false).toString().getBytes(StandardCharsets.UTF_8);
+            os.write(("HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: "
+                    + b.length + "\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+            os.write(b);
+            return;
+        }
+        os.write(("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nX-Stream: jpeg\r\nCache-Control: no-store\r\n"
+                + "X-Accel-Buffering: no\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+        os.flush();
+        int sent = -1;
+        byte[] hdr = new byte[12];
+        while (projection != null) {
+            byte[] img;
+            int s, w, h;
+            synchronized (lock) {
+                long end = System.currentTimeMillis() + 1000;
+                while (seq <= sent && projection != null) {
+                    long left = end - System.currentTimeMillis();
+                    if (left <= 0) break;
+                    lock.wait(left);
+                }
+                img = jpeg;
+                s = seq;
+                w = frameW;
+                h = frameH;
+            }
+            lastClient = System.currentTimeMillis();
+            int len = (img != null && s > sent) ? img.length : 0;
+            if (len > 0) sent = s;
+            hdr[0] = (byte) (len >>> 24); hdr[1] = (byte) (len >>> 16); hdr[2] = (byte) (len >>> 8); hdr[3] = (byte) len;
+            hdr[4] = (byte) (s >>> 24);   hdr[5] = (byte) (s >>> 16);   hdr[6] = (byte) (s >>> 8);   hdr[7] = (byte) s;
+            hdr[8] = (byte) (w >>> 8);    hdr[9] = (byte) w;            hdr[10] = (byte) (h >>> 8);  hdr[11] = (byte) h;
+            os.write(hdr);
+            if (len > 0) os.write(img);
+            os.flush();
+        }
     }
 }

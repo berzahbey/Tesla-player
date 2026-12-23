@@ -98,6 +98,13 @@ final class LocalApi {
                 os.flush();
                 return;
             }
+            // Kutu ekranı akışı: tek bağlantıdan ardı ardına JPEG kareleri (başlık + JPEG), JSON değil
+            if ("/screen/stream".equals(uri.getPath())) {
+                sock.setSoTimeout(0);
+                OutputStream os = sock.getOutputStream();
+                try { Screen.writeStream(os); } catch (java.io.IOException ignored) { /* izleyen ayrıldı */ }
+                return;
+            }
             byte[] body = new byte[Math.min(len, 65536)];
             int got = 0;
             while (got < body.length) {

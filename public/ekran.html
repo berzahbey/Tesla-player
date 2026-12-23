@@ -114,7 +114,71 @@ function decode(blob) {
   });
 }
 
-async function loop() {
+// ---- Görüntü akışı (tek bağlantı) ----
+// Kutu /screen/stream'i destekliyorsa kareler tek bir süren bağlantıdan ardı ardına gelir: her kare için
+// ayrı istek yoktur, bu yüzden hotspot üzerinden belirgin biçimde daha akıcıdır. Kutu eski sürümse ya da
+// akış koparsa, tek tek kare isteyen eski yola (frameLoop) düşülür.
+async function videoLoop() {
+  if (await streamLoop()) return;
+  frameLoop();
+}
+
+// true: frameLoop'a DÜŞME (akış yeniden başlatıldı ya da sayfa kapanıyor). false: frameLoop'a düş.
+async function streamLoop() {
+  let r;
+  try {
+    r = await fetch('/api/box/screen/stream', { cache: 'no-store' });
+  } catch (e) { return false; }
+  if (r.status === 503) { gotFrame = false; msg('Kutunun ekranı yeniden açılıyor…'); await start(true); return true; }
+  if (!r.ok || !r.body || !r.body.getReader) return false;
+  const reader = r.body.getReader();
+  let buf = new Uint8Array(0);
+  async function pull() {
+    const { done, value } = await reader.read();
+    if (done || !value) return false;
+    const z = new Uint8Array(buf.length + value.length);
+    z.set(buf); z.set(value, buf.length);
+    buf = z;
+    return true;
+  }
+  try {
+    while (live) {
+      if (document.hidden) { await sleep(300); }
+      // Başlık 12 bayt: uzunluk(4) seq(4) en(2) boy(2), ardından o uzunlukta JPEG. uzunluk 0 = canlı tutma.
+      while (buf.length < 12) { if (!await pull()) return false; }
+      const dv = new DataView(buf.buffer, buf.byteOffset, 12);
+      const len = dv.getUint32(0), s = dv.getUint32(4), w = dv.getUint16(8), h = dv.getUint16(10);
+      while (buf.length < 12 + len) { if (!await pull()) return false; }
+      const payload = buf.slice(12, 12 + len);
+      buf = buf.slice(12 + len);
+      if (len > 0 && !document.hidden) {
+        seq = s; imgW = w; imgH = h;
+        const img = await decode(new Blob([payload], { type: 'image/jpeg' }));
+        if (lastImg && lastImg.close && lastImg !== img) { try { lastImg.close(); } catch (e) {} }
+        draw(img);
+        frames++;
+        if (!gotFrame) { gotFrame = true; msg(''); }
+      }
+      tickFps();
+    }
+  } catch (e) {
+    if (!live) return true;
+    return false;   // akış koptu: frameLoop devralsın (gerekirse yeniden açar)
+  }
+  return true;
+}
+
+// Durum çubuğundaki kare/sn sayacı (hem akış hem frameLoop kullanır)
+function tickFps() {
+  const now = Date.now();
+  if (now > errUntil && stEl.style.color) stEl.style.color = '';
+  if (now - lastFpsAt > 2000 && now > errUntil) {
+    stEl.textContent = imgW ? `${imgW}×${imgH} · ${Math.round(frames * 1000 / (now - lastFpsAt))} kare/sn` : '';
+    frames = 0; lastFpsAt = now;
+  }
+}
+
+async function frameLoop() {
   let fails = 0;
   while (live) {
     if (document.hidden) { await sleep(500); continue; }
@@ -145,9 +209,7 @@ async function loop() {
       if (fails >= 3) msg('Kutuya ulaşılamıyor (' + e.message + ').<br>Hotspot bağlantısını kontrol et.', false);
       await sleep(1000);
     }
-    const now = Date.now();
-    if (now > errUntil && stEl.style.color) stEl.style.color = '';
-    if (now - lastFpsAt > 2000 && now > errUntil) { stEl.textContent = imgW ? `${imgW}×${imgH} · ${Math.round(frames * 1000 / (now - lastFpsAt))} kare/sn` : ''; frames = 0; lastFpsAt = now; }
+    tickFps();
   }
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -167,7 +229,7 @@ async function start(fromLoop) {
     liveTouch = !!s.live;
     warnEl.style.display = s.touch ? 'none' : 'block';
     warnEl.textContent = s.touch ? '' : 'Görüntü var ama dokunma kapalı: kutuda Android ayarları → Erişilebilirlik → "Tesla Player Box – Otomatik onay" açık olmalı.';
-    if (s.running) { startTries = 0; loop(); return; }
+    if (s.running) { startTries = 0; videoLoop(); return; }
     if (s.error) { msg(esc(s.error), true); return; }
     if (i === 8) msg('Kutunun ekranı açılıyor…<br><small>İlk seferde Android "ekranı paylaş" iznini soruyor; Otomatik onay basacak.</small>');
     await sleep(700);
