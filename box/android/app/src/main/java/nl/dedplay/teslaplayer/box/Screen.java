@@ -54,7 +54,7 @@ final class Screen {
     private static volatile String error = "";
 
     private static Image held;
-    private static boolean encodeScheduled = false;
+    private static volatile boolean encodeScheduled = false;
     private static Bitmap scratch;
 
     private Screen() {}
@@ -154,17 +154,24 @@ final class Screen {
         try { if (display != null) display.release(); } catch (Throwable ignored) {}
         display = null;
         try { if (p != null) p.stop(); } catch (Throwable ignored) {}
-        if (handler != null) {
-            final ImageReader r = reader;
-            handler.post(() -> {
-                if (held != null) { try { held.close(); } catch (Throwable ignored) {} held = null; }
-                try { if (r != null) r.close(); } catch (Throwable ignored) {}
-            });
-        }
+        final ImageReader r = reader;
+        final HandlerThread t = thread;
         reader = null;
-        if (thread != null) thread.quitSafely();
         thread = null;
         handler = null;
+        if (t != null) {
+            t.quitSafely();
+            // Sürmekte olan kodlama bitsin ki aşağıdaki temizlik onunla çakışmasın
+            if (Thread.currentThread() != t) {
+                try { t.join(1000); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
+            }
+        }
+        // quitSafely sırada bekleyen kodlamayı siliyor. "Kodlama sırada" işareti açık kalırsa ekran yeniden açılınca hiç
+        // kare kodlanmaz: sayfada eski görüntü donmuş kalır, dokunmalar kutuya gider ama görünmez.
+        encodeScheduled = false;
+        if (held != null) { try { held.close(); } catch (Throwable ignored) {} held = null; }
+        try { if (r != null) r.close(); } catch (Throwable ignored) {}
+        jpeg = null;   // yeni açılışta eski görüntü gösterilmesin
         try { if (wake != null && wake.isHeld()) wake.release(); } catch (Throwable ignored) {}
         wake = null;
         synchronized (lock) { lock.notifyAll(); }
@@ -193,7 +200,8 @@ final class Screen {
 
     /** 2 sn'de bir: kimse bakmıyorsa kapat, ekran döndüyse boyutu güncelle. */
     private static void watch() {
-        if (projection == null || handler == null) return;
+        final Handler h = handler;   // bu arada kapatılırsa null olabilir
+        if (projection == null || h == null) return;
         if (System.currentTimeMillis() - lastClient > IDLE_STOP_MS) {
             Log.i(TAG, "Ekran: 3 dakikadır bakan yok, kapatılıyor");
             stop(app);
@@ -214,7 +222,7 @@ final class Screen {
                 Log.i(TAG, "Ekran döndü: " + frameW + "x" + frameH);
             }
         } catch (Throwable e) { Log.w(TAG, "Ekran boyutu", e); }
-        handler.postDelayed(Screen::watch, 2000);
+        h.postDelayed(Screen::watch, 2000);
     }
 
     // Yeni kare: en yenisini tut, kodlamayı zamanla (biri bakıyorsa ~15 kare/sn, bakmıyorsa 1 kare/sn).
@@ -226,10 +234,11 @@ final class Screen {
         if (r != reader) { img.close(); return; }
         if (held != null) held.close();
         held = img;
-        if (!encodeScheduled && handler != null) {
+        final Handler h = handler;
+        if (!encodeScheduled && h != null) {
             encodeScheduled = true;
             long gap = System.currentTimeMillis() - lastClient < ACTIVE_MS ? 66 : 1000;
-            handler.postDelayed(Screen::encodeHeld, Math.max(0, gap - (System.currentTimeMillis() - lastEncode)));
+            h.postDelayed(Screen::encodeHeld, Math.max(0, gap - (System.currentTimeMillis() - lastEncode)));
         }
     }
 

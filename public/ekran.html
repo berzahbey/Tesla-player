@@ -216,6 +216,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 let startTries = 0;
 async function start(fromLoop) {
+  seq = 0;   // kutu yeniden başladıysa kare sayacı da baştan başlar; eski sayıyı beklersek görüntü donuk kalır
   try {
     await api('/screen/start', {});
   } catch (e) {
@@ -266,51 +267,83 @@ let down = null, tapTimer = null, lastTap = null;
 // ---- Canlı dokunma (kutu destekliyorsa): parmak/fare hareketi anlık olarak kutuya akar, kutu da ekranda
 // parmağı gerçek zamanlı yürütür. Dokunma, kaydırma, basılı tutma, basılı tutup taşıma tablette olduğu gibi.
 // İstekler sırayla gider (araya giren hareketler birleştirilir), böylece yavaş bağlantıda da sıra bozulmaz.
+// Kısa dokunma ve hızlı kaydırma TEK istekle gider: "bas" ve "bırak" ayrı isteklerken internet üzerinden
+// (box.dedplay.nl) "bırak" yarım saniyeyi geçince Android bunu uzun basma sayıyordu, hiçbir şey açılmıyordu.
 let liveTouch = false, liveDown = null, liveMoveAt = 0;
+let inputMs = location.protocol === 'https:' ? 400 : 30;   // bir komutun gidiş-dönüş süresi (ölçüldükçe güncellenir)
+const slowLink = () => inputMs > 120;
 const lq = { busy: false, pending: [] };
-function liveQueue(phase, p) {
-  const m = { phase, x: clamp(p.x), y: clamp(p.y) };
+function liveQueue(m) {
   const last = lq.pending[lq.pending.length - 1];
-  if (phase === 'move' && last && last.phase === 'move') { last.x = m.x; last.y = m.y; }
+  if (m.phase === 'move' && last && last.phase === 'move') { last.x = m.x; last.y = m.y; }
   else lq.pending.push(m);
   livePump();
 }
+const livePart = (phase, p) => liveQueue({ type: 'live', phase, x: clamp(p.x), y: clamp(p.y) });
 async function livePump() {
   if (lq.busy) return;
   const m = lq.pending.shift();
   if (!m) return;
   lq.busy = true;
-  try { await api('/screen/input', { type: 'live', ...m }); }
-  catch (e) { errUntil = Date.now() + 10000; stEl.textContent = '⚠ ' + e.message; stEl.style.color = '#ffb4a8'; }
+  const t0 = Date.now();
+  try {
+    // Cevabı hiç gelmeyen bir istek sonraki bütün dokunmaları kilitlemesin
+    await Promise.race([api('/screen/input', m), sleep(8000).then(() => { throw new Error('Kutu dokunmaya cevap vermedi'); })]);
+    inputMs = inputMs * 0.6 + (Date.now() - t0) * 0.4;
+  } catch (e) { errUntil = Date.now() + 10000; stEl.textContent = '⚠ ' + e.message; stEl.style.color = '#ffb4a8'; }
   lq.busy = false;
   livePump();
 }
+// Parmak hâlâ ekranda: bundan sonrası anlık aksın (basılı tutma, sürükleme)
+function liveBegin() {
+  const d = liveDown;
+  if (!d || d.sent) return;
+  clearTimeout(d.timer);
+  d.sent = true;
+  livePart('down', d.p);
+  if (d.moved) livePart('move', d.last);
+}
 cv.addEventListener('pointerdown', ev => {
   if (!liveTouch || ev.button === 2 || !gotFrame) return;
+  ev.stopImmediatePropagation();
   const p = norm(ev);
-  if (!p.inside) return;
+  if (!p.inside || liveDown) return;
   cv.focus();
   try { cv.setPointerCapture(ev.pointerId); } catch (e) {}
-  liveDown = { id: ev.pointerId, cx: p.cx, cy: p.cy };
+  liveDown = { id: ev.pointerId, p, last: p, t: Date.now(), sent: false, moved: false };
+  liveDown.timer = setTimeout(liveBegin, slowLink() ? 450 : 250);
   dot(p.cx, p.cy);
-  liveQueue('down', p);
   ev.preventDefault();
-  ev.stopImmediatePropagation();
 }, true);
 cv.addEventListener('pointermove', ev => {
-  if (!liveDown || ev.pointerId !== liveDown.id) return;
+  const d = liveDown;
+  if (!d || ev.pointerId !== d.id) return;
   ev.stopImmediatePropagation();
+  const p = d.last = norm(ev);
+  if (!d.sent) {
+    if (!d.moved && Math.hypot(p.cx - d.p.cx, p.cy - d.p.cy) >= 10) {
+      d.moved = true;
+      if (!slowLink()) liveBegin();   // hızlı bağlantı: kaydırma parmağı hemen izlesin
+    }
+    return;
+  }
   const now = Date.now();
   if (now - liveMoveAt < 40) return;   // saniyede ~25 hareket yeter
   liveMoveAt = now;
-  liveQueue('move', norm(ev));
+  livePart('move', p);
 }, true);
 function liveEnd(ev) {
-  if (!liveDown || ev.pointerId !== liveDown.id) return;
+  const d = liveDown;
+  if (!d || ev.pointerId !== d.id) return;
   liveDown = null;
-  liveQueue('up', norm(ev));
+  clearTimeout(d.timer);
   ev.preventDefault();
   ev.stopImmediatePropagation();
+  const p = norm(ev);
+  if (d.sent) livePart('up', ev.type === 'pointercancel' ? d.last : p);
+  else if (ev.type === 'pointercancel') return;
+  else if (d.moved) liveQueue({ type: 'swipe', x1: d.p.x, y1: d.p.y, x2: clamp(p.x), y2: clamp(p.y), ms: Math.max(80, Date.now() - d.t) });
+  else liveQueue({ type: 'tap', x: d.p.x, y: d.p.y });
 }
 cv.addEventListener('pointerup', liveEnd, true);
 cv.addEventListener('pointercancel', liveEnd, true);

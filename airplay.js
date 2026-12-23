@@ -9,6 +9,7 @@
 //  video listesini verir, sayfa videoyu internetten (kutu üzerinden) kendisi oynatır, telefon kumanda olur.
 //
 //  - Listede görünme (mDNS duyurusu) burada yapılır: Android'in kendi duyurusu kutunun hotspot'unu ağ saymıyor.
+//    Hotspot'ta ve kutunun bağlı olduğu Wi-Fi'da birlikte duyurulur.
 //  - iPhone anahtar kareyi yalnızca başta (ve ekran dönünce) yolladığından H.264 doğrudan tarayıcıya verilmez:
 //    sonradan açılan sayfa hiç görüntü alamazdı. ffmpeg sürekli çözer, sayfa JPEG'leri sırayla ister.
 //  - Her kare ve ses parçası iPhone'un zaman damgasıyla gider; sayfa ikisini de o saate göre çalar. Kareler Wi-Fi'da
@@ -67,16 +68,19 @@ function buildAnnounce(adv, ip, bye) {
   ]);
 }
 
-/** Kutunun hotspot adresi (Android'de genelde 192.168.43.1) */
-function hotspotIp() {
-  const ifs = os.networkInterfaces();
-  let other = null;
+/**
+ * Duyurunun yapılacağı adresler: kutunun hotspot'u ve bağlı olduğu Wi-Fi / kablolu ağ (ikisi birlikte açık olabilir).
+ * Mobil veri (rmnet…) ve VPN (tun…) girmez: orada iPhone yok, üstelik onların adresi de 10.x olabiliyor.
+ */
+function localIps(ifs = os.networkInterfaces()) {
+  const out = [];
   for (const name of Object.keys(ifs)) for (const a of ifs[name] || []) {
     if (a.family !== 'IPv4' || a.internal) continue;
-    if (/^192\.168\.43\./.test(a.address)) return a.address;
-    if (/^192\.168\.\d+\.1$/.test(a.address)) other = a.address;
+    const lan = /^(wlan|swlan|ap|softap|wifi|eth|usb|rndis|br)/i.test(name) && /^(192\.168|10|172\.(1[6-9]|2\d|3[01]))\./.test(a.address);
+    const hotspot = /^192\.168\.(43\.\d+|\d+\.1)$/.test(a.address);
+    if ((lan || hotspot) && !out.includes(a.address)) out.push(a.address);
   }
-  return other;
+  return out.sort((a, b) => /^192\.168\.43\./.test(b) - /^192\.168\.43\./.test(a));
 }
 
 /** H.264 parçasındaki SPS (görüntü biçimi) — yoksa null */
@@ -156,43 +160,65 @@ module.exports = function airplay(app, { ffSpawn, FFMPEG_BIN, PUBLIC_DIR, DATA_D
   }
 
   // ---- Duyuru ----
-  let sock = null, sockIp = null, rx = null, announceTimer = null;
-  function closeSockets() {
-    try { sock && sock.close(); } catch {}
-    try { rx && rx.close(); } catch {}
-    sock = rx = null; sockIp = null;
+  // Her ağa kendi adresiyle, ayrı soketten: iPhone hangi ağdaysa kutunun o ağdaki adresini öğrenir
+  const socks = new Map();            // adres → soket
+  let rx = null, sentAt = 0, announceTimer = null;
+  function closeSock(ip) {
+    const s = socks.get(ip);
+    socks.delete(ip);
+    try { s && s.close(); } catch {}
   }
-  function openSockets(ip) {
-    closeSockets();
-    sockIp = ip;
-    const s = sock = dgram.createSocket({ type: 'udp4', reuseAddr: true });
-    s.on('error', e => { lastError = 'Duyuru: ' + e.message; if (sock === s) closeSockets(); });
+  function closeSockets() {
+    for (const ip of [...socks.keys()]) closeSock(ip);
+    try { rx && rx.close(); } catch {}
+    rx = null;
+  }
+  function openSock(ip) {
+    const s = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+    socks.set(ip, s);
+    s.on('error', e => { lastError = 'Duyuru: ' + e.message; if (socks.get(ip) === s) closeSock(ip); });
     s.bind(0, () => {
       try { s.setMulticastTTL(255); s.setMulticastInterface(ip); } catch (e) { lastError = 'Duyuru: ' + e.message; }
-      send(false);
+      sendOn(ip, false);
     });
-    // iPhone'un aramasını duyarsak hemen cevap ver (duyamazsak da düzenli duyuru yetiyor)
+  }
+  // iPhone'un aramasını duyarsak hemen cevap ver (duyamazsak da düzenli duyuru yetiyor)
+  function listen() {
+    try { rx && rx.close(); } catch {}
     const r = rx = dgram.createSocket({ type: 'udp4', reuseAddr: true });
     r.on('error', () => { try { r.close(); } catch {} if (rx === r) rx = null; });
     r.on('message', b => {
       if (b.length < 12 || (b[2] & 0x80)) return;   // yalnızca sorular
       const q = b.toString('latin1');
-      if (q.includes('_airplay') || q.includes('_raop')) { queries++; send(false); }
+      if (!q.includes('_airplay') && !q.includes('_raop')) return;
+      queries++;
+      if (Date.now() - sentAt > 300) send(false);   // evdeki her Apple cihazı sorar: art arda cevap yollama
     });
-    r.bind(MDNS_PORT, () => { try { r.addMembership(MDNS_ADDR, ip); } catch {} });
+    r.bind(MDNS_PORT, () => { for (const ip of socks.keys()) try { r.addMembership(MDNS_ADDR, ip); } catch {} });
   }
-  function send(bye, cb) {
-    if (!sock || !sockIp || !adv || !adv.running) return cb && cb();
+  function sendOn(ip, bye, cb) {
+    const s = socks.get(ip);
+    if (!s || !adv || !adv.running) return cb && cb();
     try {
-      const pkt = buildAnnounce(adv, sockIp, bye);
-      sock.send(pkt, MDNS_PORT, MDNS_ADDR, e => { if (e) lastError = 'Duyuru: ' + e.message; cb && cb(); });
+      s.send(buildAnnounce(adv, ip, bye), MDNS_PORT, MDNS_ADDR, e => { if (e) lastError = 'Duyuru: ' + e.message; cb && cb(); });
       if (!bye) announces++;
     } catch (e) { lastError = 'Duyuru: ' + e.message; cb && cb(); }
   }
+  function send(bye, cb) {
+    sentAt = Date.now();
+    let left = socks.size;
+    if (!left) return cb && cb();
+    for (const ip of [...socks.keys()]) sendOn(ip, bye, () => { if (!--left && cb) cb(); });
+  }
   function announce() {
-    iface = hotspotIp();                            // hotspot kapanıp açılabilir: her seferinde bak
-    if (!iface) return closeSockets();
-    if (iface !== sockIp) openSockets(iface); else send(false);
+    const ips = localIps();                         // hotspot ya da Wi-Fi kapanıp açılabilir: her seferinde bak
+    iface = ips.join(', ') || null;
+    if (!ips.length) return closeSockets();
+    const gone = [...socks.keys()].filter(ip => !ips.includes(ip)), fresh = ips.filter(ip => !socks.has(ip));
+    gone.forEach(closeSock);
+    if (fresh.length < ips.length) send(false);
+    fresh.forEach(openSock);
+    if (gone.length || fresh.length || !rx) listen();
   }
 
   // ---- Görüntü ----
@@ -673,4 +699,5 @@ module.exports = function airplay(app, { ffSpawn, FFMPEG_BIN, PUBLIC_DIR, DATA_D
   return { status, _buildAnnounce: buildAnnounce };
 };
 module.exports.buildAnnounce = buildAnnounce;
+module.exports.localIps = localIps;
 module.exports.findSps = findSps;

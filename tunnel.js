@@ -32,7 +32,8 @@ class WsConn {
     socket.on('data', d => this._data(d));
     const end = () => this._close();
     socket.on('close', end); socket.on('end', end); socket.on('error', end);
-    if (head && head.length) this._data(head);
+    // Çağıran onmessage'ı kurduktan sonra işle, yoksa el sıkışmayla aynı pakette gelen ilk istek kayboluyor
+    if (head && head.length) process.nextTick(() => this._data(head));
   }
   _frame(op, payload) {
     const len = payload.length;
@@ -127,7 +128,15 @@ class Mux {
 // ================= dedplay tarafı (sunucu) =================
 // key: kutunun bağlanırken vereceği şifre (ve box.dedplay.nl giriş şifresi)
 function createHub({ key, log = console.log }) {
-  let mux = null, nextId = 1, connectedAt = 0, boxInfo = {};
+  let mux = null, nextId = 1, connectedAt = 0, boxInfo = {}, lostAt = 0;
+  // Kutu bir an koptu (ağ değiştirdi): gelen istekler hemen "503" almasın, kutu geri bağlanana kadar kısa süre beklesin
+  const WAIT_MS = 8000, waiters = new Set();
+  function waitForBox(req, res) {
+    const w = { go: () => { clearTimeout(w.t); waiters.delete(w); if (!res.destroyed) handle(req, res, true); } };
+    w.t = setTimeout(w.go, Math.max(0, lostAt + WAIT_MS - Date.now()));
+    waiters.add(w);
+    res.on('close', () => { clearTimeout(w.t); waiters.delete(w); });
+  }
   const cookieVal = crypto.createHmac('sha256', key).update('tp-box-login-v1').digest('hex');
   const eq = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
 
@@ -158,9 +167,10 @@ function createHub({ key, log = console.log }) {
       else if (type === T.RESUME) hold(s.req, 'remote', false);
     };
     m.ws.onclose = () => {
-      if (mux === m) { mux = null; log('kutu tüneli: kutu bağlantısı koptu'); }
+      if (mux === m) { mux = null; lostAt = Date.now(); log('kutu tüneli: kutu bağlantısı koptu'); }
       m.closeAll();
     };
+    setTimeout(() => { for (const w of [...waiters]) w.go(); }, 200);
     // Kutu her 20 sn'de bir ping atar; 70 sn ses gelmezse bağlantı ölü sayılır
     const t = setInterval(() => { if (m.ws.closed) return clearInterval(t); if (Date.now() - m.ws.lastSeen > 70000) m.ws.close(); }, 10000);
   }
@@ -182,7 +192,7 @@ ${wrong ? '<div class="e">Şifre yanlış.</div>' : ''}</form></html>`);
   }
 
   // box.dedplay.nl'ye gelen her istek
-  function handle(req, res) {
+  function handle(req, res, waited) {
     if (req.url.startsWith('/__tpbox_login') && req.method === 'POST') {
       let body = '';
       req.on('data', d => { body += d; if (body.length > 4096) req.destroy(); });
@@ -195,6 +205,7 @@ ${wrong ? '<div class="e">Şifre yanlış.</div>' : ''}</form></html>`);
       return;
     }
     if (!loggedIn(req)) return loginPage(res, false);
+    if (!mux && !waited && Date.now() - lostAt < WAIT_MS) return waitForBox(req, res);
     if (!mux) {
       res.writeHead(503, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Retry-After': '10' });
       return res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="10">' +
@@ -283,24 +294,34 @@ function startBoxClient({ url, key, localPort, name = 'kutu', log = console.log 
     req.end();
   }
   // İnternet yolu değişince (Wi-Fi koptu → SIM, ya da tersi) eski bağlantı ölü kalır ama bunu ancak sessizlikten
-  // anlayabiliyorduk (~2 dk). Ağ adreslerine 3 sn'de bir bak: değişince tüneli hemen yeniden kur.
+  // anlayabiliyorduk (~2 dk). Ağ adreslerine 3 sn'de bir bak: bağlantının çıktığı adres kaybolduysa ya da Wi-Fi
+  // değiştiyse tüneli hemen yeniden kur. Wi-Fi'dayken SIM'in arkada adres değiştirmesi (birkaç dakikada bir oluyor)
+  // tüneli etkilemez: o zaman çalışan bağlantıya dokunma.
   // Hotspot arayüzü (kutunun kendi yayını) internet yolu değil: sayılmaz.
-  function netSig() {
-    const out = [];
+  function netNow() {
+    const all = [], fixed = [], ips = new Set();
     for (const [name, list] of Object.entries(os.networkInterfaces())) {
       if (/^(lo|ap|swlan|softap|wlan1|p2p|dummy|tun)/.test(name)) continue;
-      for (const a of list || []) if (a.family === 'IPv4' || a.family === 4) if (!a.internal && !a.address.startsWith('192.168.43.')) out.push(name + '=' + a.address);
+      for (const a of list || []) {
+        ips.add(a.address);
+        if ((a.family !== 'IPv4' && a.family !== 4) || a.internal || a.address.startsWith('192.168.43.')) continue;
+        const x = name + '=' + a.address;
+        all.push(x);
+        if (!/^(rmnet|ccmni|v4-rmnet|clat)/.test(name)) fixed.push(x);
+      }
     }
-    return out.sort().join(',');
+    return { all: all.sort().join(','), fixed: fixed.sort().join(','), ips };
   }
-  let lastSig = netSig();
+  let last = netNow();
   const netWatch = setInterval(() => {
     if (stopped) return clearInterval(netWatch);
-    const sig = netSig();
-    if (sig === lastSig) return;
-    log('kutu tüneli: ağ değişti (' + (lastSig || 'yok') + ' → ' + (sig || 'yok') + '), yeniden bağlanılıyor');
-    lastSig = sig;
-    if (!sig) return;                       // hiç internet yolu yok: gelince tekrar denenecek
+    const now = netNow(), old = last;
+    if (now.all === old.all) return;
+    last = now;
+    const from = current && !current.ws.closed && current.ws.socket.localAddress;
+    if (from && now.fixed === old.fixed && now.ips.has(String(from).replace(/^::ffff:/, ''))) return;
+    log('kutu tüneli: ağ değişti (' + (old.all || 'yok') + ' → ' + (now.all || 'yok') + '), yeniden bağlanılıyor');
+    if (!now.all) return;                   // hiç internet yolu yok: gelince tekrar denenecek
     delay = 2000;
     if (timer) { clearTimeout(timer); timer = null; }
     if (current) { const m = current; current = null; m.ws.onclose = null; try { m.ws.close(); } catch {} m.closeAll(); }

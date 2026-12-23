@@ -42,7 +42,7 @@
   <div id="state">Kontrol ediliyor…</div>
   <button id="btn" disabled>Aç</button>
   <ol>
-    <li>iPhone'u kutunun Wi-Fi'ına (hotspot) bağla.</li>
+    <li>iPhone ve kutu aynı Wi-Fi'da olsun: kutunun hotspot'u, evin Wi-Fi'ı ya da arabadaki modem.</li>
     <li>iPhone'da Denetim Merkezi → <b>Ekran Yansıtma</b> → <b>dedplay</b>.</li>
     <li>Görüntü bu sayfada kendiliğinden açılır.</li>
   </ol>
@@ -66,6 +66,8 @@
 <div id="sound">Ses için ekrana bir kez dokun</div>
 <script>
 const $ = id => document.getElementById(id);
+// Box ekranından gelindiyse geri düğmeleri Box'a döner
+if (/[?&]from=box\b/.test(location.search)) for (const x of document.querySelectorAll('a.back, #home')) { x.href = '/box'; x.textContent = '← Box'; }
 const cv = $('cv'), ctx = cv.getContext('2d', { alpha: false });
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const cid = Math.random().toString(36).slice(2);
@@ -407,7 +409,7 @@ function render(s, err) {
   else if (!st.running) t = 'Alıcı açılıyor…';
   else if (st.mirroring) { t = 'iPhone bağlı, görüntü bekleniyor (' + st.frames + ' kare geldi).'; c = 'ok'; }
   else if (st.connections) { t = 'iPhone bağlanıyor…'; c = 'ok'; }
-  else if (!st.iface) { t = 'Alıcı açık ama kutunun hotspot\'u kapalı görünüyor.'; c = 'bad'; }
+  else if (!st.iface) { t = 'Alıcı açık ama kutu hiçbir Wi-Fi\'da değil, hotspot\'u da kapalı görünüyor.'; c = 'bad'; }
   else { t = 'Hazır. iPhone\'da Ekran Yansıtma → dedplay.'; c = 'ok'; }
   el.textContent = t; el.className = c;
   b.disabled = pending; b.textContent = st && st.on ? 'Kapat' : 'Aç'; b.className = st && st.on ? 'off' : '';
@@ -419,7 +421,7 @@ function render(s, err) {
   $('ends').style.display = last && last.length ? 'block' : 'none';
   if (last) $('ends').textContent = 'Son bitişler: ' + last.map(x => clk(x.at) + ' ' + x.what + ' (' + (x.secs > 90 ? Math.round(x.secs / 60) + ' dk' : x.secs + ' sn') + ' sürdü): ' + x.why).join(' · ');
   if (st) $('diag').textContent = [
-    'hotspot adresi: ' + (st.iface || 'yok') + ' · kapı: ' + (st.port || '-'),
+    'kutunun adresleri: ' + (st.iface || 'yok') + ' · kapı: ' + (st.port || '-'),
     'duyuru: ' + st.announces + ' · iPhone araması: ' + st.queries,
     'bağlantı: ' + st.connections + ' · gelen kare: ' + st.frames + ' · çözülen: ' + st.seq + ' · atılan: ' + st.dropped,
     'boyut: ' + st.width + '×' + st.height + ' · çözücü: ' + (st.decoder ? 'açık' : 'kapalı') + ' (' + st.ffStarts + ')',
