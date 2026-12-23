@@ -27,7 +27,8 @@ import java.util.Map;
  * çünkü Android'in kendi duyurusu (NsdManager) kutunun kendi hotspot'unu ağ saymayabiliyor.
  *
  * /video: süren akış, her parça [uzunluk 4 bayt][işaret 1 bayt][veri]. İşaret 0 = [zaman 8][H.264 kare], 1 = yansıtma
- * bitti (veri yok), 2 = canlı tutma (veri yok), 3 = ses [zaman 8][tür 1][ses düzeyi 0-255 1][paket], 4 = ses bitti.
+ * bitti (veri yok), 2 = canlı tutma (veri yok), 3 = ses [zaman 8][tür 1][ses düzeyi 0-255 1][paket], 4 = ses bitti,
+ * 5 = AirPlay video komutu (JSON: YouTube'daki AirPlay simgesi; videoyu sayfa oynatır, telefon yalnız kumanda olur).
  * Zaman: iPhone'un damgası, bu kutunun saatine çevrilmiş (double, ms). Görüntü ve ses aynı saati kullanır.
  */
 final class AirPlayReceiver {
@@ -49,6 +50,8 @@ final class AirPlayReceiver {
 
     private long handle = 0;
     private int port = 0;
+    private int height0 = 720;      // iPhone'a bildirilen ekran yüksekliği (720 / 1080): yansıtma çözünürlüğünü bu belirler
+    private boolean video = false;  // AirPlay video kabul ediliyor mu (kapalıyken yalnız ekran yansıtma)
     private String error = "";
 
     // Görüntü kuyruğu (tek dinleyici: Node). Her yeni dinleyici öncekinin yerine geçer.
@@ -110,8 +113,10 @@ final class AirPlayReceiver {
         return a;
     }
 
-    synchronized void start() throws Exception {
-        if (handle != 0) return;
+    synchronized void start(boolean withVideo, int h0) throws Exception {
+        if (handle != 0 && video == withVideo && height0 == h0) return;
+        stop();
+        video = withVideo; height0 = h0;
         error = "";
         try {
             NativeBridge.load();
@@ -125,9 +130,9 @@ final class AirPlayReceiver {
             long h = bridge.nativeInit(callbacks, hw, NAME, key, true, false);
             if (h == 0) { error = "AirPlay alıcısı kurulamadı"; throw new Exception(error); }
             bridge.nativeSetH265Enabled(h, false);
-            bridge.nativeSetHlsEnabled(h, false);
+            bridge.nativeSetHlsEnabled(h, video);
             bridge.nativeSetPlist(h, "maxFPS", 30);
-            bridge.nativeSetDisplaySize(h, 1280, 720, 30);
+            bridge.nativeSetDisplaySize(h, height0 * 16 / 9, height0, 30);
             int got = bridge.nativeStart(h, p);
             if (got > 0) {
                 handle = h; port = got;
@@ -152,6 +157,34 @@ final class AirPlayReceiver {
         note("alıcı kapandı");
     }
 
+    /** Sayfadaki oynatıcının durumu: telefon bunu okuyup çubuğunu ilerletir. dur = -1: video bitti */
+    private synchronized void playback(String query) {
+        if (handle == 0) return;
+        float pos = 0, dur = 0, rate = 0;
+        boolean ready = false;
+        for (String kv : query.split("&")) {
+            int i = kv.indexOf('=');
+            if (i < 0) continue;
+            float v = Float.parseFloat(kv.substring(i + 1));
+            switch (kv.substring(0, i)) {
+                case "pos": pos = v; break;
+                case "dur": dur = v; break;
+                case "rate": rate = v; break;
+                case "ready": ready = v > 0; break;
+                default: break;
+            }
+        }
+        bridge.nativeUpdatePlaybackInfo(handle, pos, dur, rate, ready);
+    }
+
+    private void command(String cmd, Object... kv) {
+        try {
+            JSONObject o = new JSONObject().put("cmd", cmd);
+            for (int i = 0; i < kv.length; i += 2) o.put((String) kv[i], kv[i + 1]);
+            push(new Packet(5, o.toString().getBytes(StandardCharsets.UTF_8)));
+        } catch (org.json.JSONException e) { note("video komutu: " + e); }
+    }
+
     private static JSONObject txt(Map<String, String> m) throws Exception {
         JSONObject o = new JSONObject();
         if (m != null) for (Map.Entry<String, String> e : m.entrySet()) o.put(e.getKey(), e.getValue());
@@ -159,7 +192,7 @@ final class AirPlayReceiver {
     }
 
     synchronized JSONObject status() throws Exception {
-        JSONObject o = new JSONObject().put("running", handle != 0).put("name", NAME).put("error", error)
+        JSONObject o = new JSONObject().put("running", handle != 0).put("video", video).put("name", NAME).put("error", error)
                 .put("connections", connections).put("mirroring", mirroring).put("frames", frames).put("bytes", bytes)
                 .put("audioPackets", audioPackets).put("audioType", audioType).put("audioDelayMs", audioDelay())
                 .put("volume", volume).put("width", width).put("height", height)
@@ -254,7 +287,9 @@ final class AirPlayReceiver {
             String[] req = head.toString("UTF-8").split(" ", 3);
             if (req.length < 3) return;
             boolean post = "POST".equals(req[0]);
-            String path = req[1];
+            String path = req[1], query = "";
+            int q = path.indexOf('?');
+            if (q >= 0) { query = path.substring(q + 1); path = path.substring(0, q); }
             OutputStream os = sock.getOutputStream();
             if (path.equals("/video")) {
                 sock.setTcpNoDelay(true);
@@ -264,7 +299,8 @@ final class AirPlayReceiver {
             int code = 200;
             JSONObject res;
             try {
-                if (path.equals("/start") && post) { start(); res = status(); }
+                if (path.equals("/start") && post) { start(query.contains("video=1"), query.contains("h=1080") ? 1080 : 720); res = status(); }
+                else if (path.equals("/playback") && post) { playback(query); res = new JSONObject(); }
                 else if (path.equals("/stop") && post) { stop(); res = status(); }
                 else if (path.equals("/status")) res = status();
                 else { code = 404; res = new JSONObject().put("error", "Bilinmeyen komut"); }
@@ -284,7 +320,7 @@ final class AirPlayReceiver {
 
     /**
      * Yerel kodun çağırdığı yöntemler. Hepsi adıyla ve imzasıyla aranır; biri eksik olursa kütüphane çöker.
-     * Kapak resmiyle ve video bağlantısıyla ilgili olanlar şimdilik boş.
+     * Kapak resmi ve şarkı bilgisiyle ilgili olanlar şimdilik boş.
      */
     @SuppressWarnings("unused")
     final class Callbacks {
@@ -318,17 +354,20 @@ final class AirPlayReceiver {
         }
         void onAudioTeardown() { push(new Packet(4, NONE)); }
         // iPhone'un ses düzeyi: 0 dB = tam, -30 dB = en kısık, -144 = kapalı
-        void onClientVolume(float db) { volume = db <= -100 ? 0 : (int) Math.round(255 * Math.pow(10, Math.min(0f, db) / 20)); }
+        void onClientVolume(float db) {
+            volume = db <= -100 ? 0 : (int) Math.round(255 * Math.pow(10, Math.min(0f, db) / 20));
+            command("volume", "volume", volume);
+        }
         float onClientVolumeQuery() { return volume == 0 ? -144f : (float) Math.max(-30, 20 * Math.log10(volume / 255.0)); }
         void onDisplayPin(String pin) {}
         void onMetadata(byte[] d) {}
         void onCoverArt(byte[] d) {}
         void onProgress(long a, long b, long c) {}
         void onDacpId(String id, String remote) {}
-        void onVideoPlay(String url, float at) {}
-        void onVideoScrub(float at) {}
-        void onVideoRate(float rate) {}
-        void onVideoStop() {}
+        void onVideoPlay(String url, float at) { note("video: oynat, " + (int) at + ". sn"); command("play", "url", url, "pos", at); }
+        void onVideoScrub(float at) { command("scrub", "pos", at); }
+        void onVideoRate(float rate) { command("rate", "rate", rate); }
+        void onVideoStop() { note("video: durdur"); command("stop"); }
         void onVideoSessionPoll() {}
     }
 }

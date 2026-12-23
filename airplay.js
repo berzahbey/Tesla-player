@@ -5,15 +5,20 @@
 //  iPhone → AirPlayReceiver (Java + cpp/airplay, 127.0.0.1:8082) → H.264 → buradaki ffmpeg → JPEG → tarayıcı
 //                                                                  → AAC-ELD → ffmpeg → ham PCM → tarayıcı
 //
+//  Telefonda YouTube'un içindeki AirPlay simgesi (ayrı anahtar, "video"): görüntü telefondan gelmez. Telefon yalnızca
+//  video listesini verir, sayfa videoyu internetten (kutu üzerinden) kendisi oynatır, telefon kumanda olur.
+//
 //  - Listede görünme (mDNS duyurusu) burada yapılır: Android'in kendi duyurusu kutunun hotspot'unu ağ saymıyor.
 //  - iPhone anahtar kareyi yalnızca başta (ve ekran dönünce) yolladığından H.264 doğrudan tarayıcıya verilmez:
 //    sonradan açılan sayfa hiç görüntü alamazdı. ffmpeg sürekli çözer, sayfa JPEG'leri sırayla ister.
 //  - Her kare ve ses parçası iPhone'un zaman damgasıyla gider; sayfa ikisini de o saate göre çalar. Kareler Wi-Fi'da
 //    düzensiz gelir (40 yerine 15-200 ms arayla), geldiği anda çizilirse görüntü takılıyor.
 
+const crypto = require('crypto');
 const dgram = require('dgram');
 const fs = require('fs');
 const http = require('http');
+const https = require('https');
 const os = require('os');
 const path = require('path');
 
@@ -112,7 +117,9 @@ const mkBlock = (ms, d) => mk('1f43b675', mk('e7', mkUint(ms)), mk('a3', Buffer.
 module.exports = function airplay(app, { ffSpawn, FFMPEG_BIN, PUBLIC_DIR, DATA_DIR, DEVICE_PORT, RECEIVER_PORT = 8082 }) {
   const CFG = path.join(DATA_DIR, 'airplay.json');
   let wanted = false;                 // kullanıcı açtı mı (kutu yeniden başlayınca da sürer)
-  try { wanted = !!JSON.parse(fs.readFileSync(CFG, 'utf8')).on; } catch {}
+  let videoOn = false;                // YouTube'un AirPlay simgesi de kabul edilsin mi
+  let hd = true;                      // yansıtma 1080p (kapalı: 720p)
+  try { const c = JSON.parse(fs.readFileSync(CFG, 'utf8')); wanted = !!c.on; videoOn = !!c.video; hd = c.hd !== false; } catch {}
   let adv = null;                     // alıcının son durumu
   let lastError = '';
   let announces = 0, queries = 0, iface = null;
@@ -203,7 +210,7 @@ module.exports = function airplay(app, { ffSpawn, FFMPEG_BIN, PUBLIC_DIR, DATA_D
 
   function stopDecoder() {
     const p = ff;
-    ff = null; sps = null; sent = []; spare = Infinity; outN = 0;
+    ff = null; sps = null; sent = []; decodeMs = 0; spare = Infinity; outN = 0;
     if (p) { try { p.stdin.destroy(); } catch {} try { p.kill('SIGKILL'); } catch {} }
   }
   function startDecoder() {
@@ -306,6 +313,86 @@ module.exports = function airplay(app, { ffSpawn, FFMPEG_BIN, PUBLIC_DIR, DATA_D
     af.stdin.write(mkBlock(at, b.subarray(10)));
   }
 
+  // ---- AirPlay video (YouTube simgesi) ----
+  // player: telefonun istediği durum. Sayfa /player isteğiyle kendi konumunu bildirir, karşılığında bunu alır;
+  // istek bir komut gelene kadar kısa süre açık kalır, böylece duraklat/sar hemen işler.
+  let player = null, playerN = 0, cmdN = 0, playerWait = [], videoNote = '';
+  const mediaKey = crypto.randomBytes(16);
+  const sign = u => crypto.createHmac('sha256', mediaKey).update(u).digest('hex').slice(0, 24);
+  const b64 = s => Buffer.from(s, 'utf8').toString('base64url');
+  const unb64 = s => Buffer.from(String(s || ''), 'base64url').toString('utf8');
+  const isList = u => /\.m3u8(\?|$)/i.test(u);
+  function bump() { cmdN++; for (const w of playerWait.splice(0)) w(); }
+  function setPlayer(p) { if (!p && !player) return; player = p; bump(); }
+  function onCommand(c) {
+    if (c.cmd === 'play') {
+      const u = new URL(c.url);
+      videoNote = '';
+      setPlayer({
+        id: ++playerN, src: mediaUrl(u.href), list: isList(u.pathname), start: c.pos > 0 ? c.pos : 0,
+        seekN: 0, seek: 0, rateN: 0, rate: 1, volume: 255, page: '', at: Date.now(),
+      });
+    } else if (!player) return;
+    else if (c.cmd === 'scrub') { player.seekN++; player.seek = c.pos; bump(); }
+    else if (c.cmd === 'rate') { player.rateN++; player.rate = c.rate; bump(); }
+    else if (c.cmd === 'volume') { player.volume = c.volume; bump(); }
+    else if (c.cmd === 'stop') setPlayer(null);
+  }
+  // Sayfa kapandıysa telefon "oynuyor" sanmasın: son konumda duraklat
+  setInterval(() => {
+    if (player && player.last && Date.now() - player.at > 5000) { report(player.last.pos, player.last.dur, 0, true); player.last = null; }
+  }, 2000).unref();
+  const report = (pos, dur, rate, ready) => call(RECEIVER_PORT, 'POST',
+    `/playback?pos=${pos.toFixed(3)}&dur=${dur.toFixed(3)}&rate=${rate}&ready=${ready ? 1 : 0}`).catch(() => {});
+
+  /** Sayfanın kullanacağı adres: alıcının listeleri (localhost) /hls, internetteki dosyalar imzalı /media üzerinden */
+  function mediaUrl(u) {
+    const p = new URL(u);
+    if ((p.hostname === 'localhost' || p.hostname === '127.0.0.1') && adv && +p.port === adv.port)
+      return '/api/box/airplay/hls?p=' + b64(u.slice(p.origin.length));
+    return '/api/box/airplay/media?u=' + b64(u) + '&s=' + sign(u);
+  }
+  function rewriteList(text, base) {
+    const fix = u => { const a = new URL(u, base).href; return /^https?:/i.test(a) ? mediaUrl(a) : u; };
+    return text.split(/\r?\n/).map(l => {
+      if (!l.trim()) return l;
+      if (l[0] === '#') return l.replace(/URI="([^"]+)"/g, (m, u) => 'URI="' + fix(u) + '"');
+      return fix(l.trim());
+    }).join('\n');
+  }
+  const sendList = (res, text, base) => res.type('application/vnd.apple.mpegurl').send(rewriteList(text, base));
+
+  /** Alıcıdaki liste. Telefon bazılarını ancak istenince yolluyor: o sırada 404 gelir, biraz sonra yeniden bakılır */
+  function receiverList(p) {
+    return new Promise((resolve, reject) => {
+      // Host başlığı şart: alıcı bu isteği telefonunkinden onunla ayırıyor
+      const r = http.get({ host: '127.0.0.1', port: adv.port, path: p, headers: { Host: 'localhost:' + adv.port }, agent: false, timeout: 5000 }, up => {
+        const parts = [];
+        up.on('data', d => parts.push(d));
+        up.on('end', () => (up.statusCode === 200 && parts.length ? resolve(Buffer.concat(parts).toString('utf8')) : resolve(null)));
+        up.on('error', reject);
+      });
+      r.on('timeout', () => r.destroy(new Error('Alıcı liste vermedi')));
+      r.on('error', reject);
+    });
+  }
+  const agents = { 'http:': new http.Agent({ keepAlive: true, maxSockets: 8 }), 'https:': new https.Agent({ keepAlive: true, maxSockets: 8 }) };
+  function remote(u, headers, hops, cb) {
+    const p = new URL(u);
+    const r = (p.protocol === 'https:' ? https : http).get(u, { headers, agent: agents[p.protocol], timeout: 15000 }, up => {
+      if (up.statusCode >= 300 && up.statusCode < 400 && up.headers.location && hops > 0) {
+        up.resume();
+        let next;
+        try { next = new URL(up.headers.location, u).href; } catch (e) { return cb(e); }
+        return remote(next, headers, hops - 1, cb);
+      }
+      cb(null, up, u);
+    });
+    r.on('timeout', () => r.destroy(new Error('zaman aşımı')));
+    r.on('error', e => cb(e));
+    return r;
+  }
+
   function openVideo() {
     if (video) return;
     const r = video = http.get({ host: '127.0.0.1', port: RECEIVER_PORT, path: '/video' }, res => {
@@ -327,6 +414,7 @@ module.exports = function airplay(app, { ffSpawn, FFMPEG_BIN, PUBLIC_DIR, DATA_D
           else if (flag === 1) endMirror();
           else if (flag === 3) onAudio(data);
           else if (flag === 4) stopAudio();
+          else if (flag === 5) { try { onCommand(JSON.parse(data.toString('utf8'))); } catch (e) { lastError = 'video: ' + e.message; } }
         }
         chunks = b.length ? [b] : []; have = b.length;
       });
@@ -335,9 +423,9 @@ module.exports = function airplay(app, { ffSpawn, FFMPEG_BIN, PUBLIC_DIR, DATA_D
     });
     r.setNoDelay(true);
     r.on('error', done);
-    function done() { if (video === r) { video = null; endMirror(); } }
+    function done() { if (video === r) { video = null; endMirror(); setPlayer(null); } }
   }
-  function closeVideo() { const r = video; video = null; if (r) r.destroy(); endMirror(); }
+  function closeVideo() { const r = video; video = null; if (r) r.destroy(); endMirror(); setPlayer(null); }
 
   // ---- Açma / kapama / ayakta tutma ----
   let busy = null;
@@ -348,7 +436,7 @@ module.exports = function airplay(app, { ffSpawn, FFMPEG_BIN, PUBLIC_DIR, DATA_D
       let err;
       for (let i = 0; i < 20 && wanted; i++) {      // hizmet süreci ilk seferde birkaç saniyede açılır
         try {
-          adv = await call(RECEIVER_PORT, 'POST', '/start');
+          adv = await call(RECEIVER_PORT, 'POST', '/start?h=' + (hd ? 1080 : 720) + (videoOn ? '&video=1' : ''));
           if (!wanted) return;
           lastError = '';
           openVideo();
@@ -369,7 +457,19 @@ module.exports = function airplay(app, { ffSpawn, FFMPEG_BIN, PUBLIC_DIR, DATA_D
     adv = null;
     await call(RECEIVER_PORT, 'POST', '/stop').catch(() => {});
   }
-  function save() { try { fs.writeFileSync(CFG, JSON.stringify({ on: wanted })); } catch (e) { lastError = e.message; } }
+  function save() { try { fs.writeFileSync(CFG, JSON.stringify({ on: wanted, video: videoOn, hd })); } catch (e) { lastError = e.message; } }
+
+  // Kutu 1080p'yi çözmeye yetişemiyorsa 720p'ye dön (yansıtma kopar, iPhone'dan yeniden seçilir)
+  let hdNote = '', slow = 0;
+  setInterval(() => {
+    const late = sent.length ? Date.now() - sent[0].at : 0;
+    slow = hd && live && Math.max(late, decodeMs) > 400 ? slow + 1 : 0;
+    if (slow < 4) return;
+    slow = 0; hd = false; hdNote = 'Kutu 1080p\'ye yetişemedi, 720p\'ye döndüm. iPhone\'dan yeniden yansıt.'; save();
+    restart().catch(() => {});
+  }, 2000).unref();
+  // Alıcı ayarlarını yalnız açılırken okuyor; iPhone'un listesi de yenilensin diye kapatıp açılır
+  async function restart() { if (wanted) { await down(); await up(); } }
 
   setInterval(async () => {
     if (!wanted || busy) return;
@@ -386,7 +486,7 @@ module.exports = function airplay(app, { ffSpawn, FFMPEG_BIN, PUBLIC_DIR, DATA_D
     if (wanted) { try { s = await call(RECEIVER_PORT, 'GET', '/status'); } catch {} }
     s = s || {};
     return {
-      on: wanted, running: !!s.running, name: s.name || 'dedplay', port: s.port || 0,
+      on: wanted, hd, hdNote, video: videoOn, playing: !!player, videoNote, running: !!s.running, name: s.name || 'dedplay', port: s.port || 0,
       error: lastError || s.error || '', iface, announces, queries,
       connections: s.connections || 0, mirroring: !!s.mirroring, frames: s.frames || 0,
       width: s.width || 0, height: s.height || 0, lastFrameAgoMs: s.lastFrameAgoMs == null ? -1 : s.lastFrameAgoMs,
@@ -409,6 +509,16 @@ module.exports = function airplay(app, { ffSpawn, FFMPEG_BIN, PUBLIC_DIR, DATA_D
     wanted = false; save(); lastError = '';
     await down();
     res.json(await status());
+  });
+  app.post('/api/box/airplay/video', async (req, res) => {
+    noStore(res);
+    videoOn = req.query.on === '1'; videoNote = ''; save();
+    try { await restart(); res.json(await status()); } catch (e) { res.status(500).json({ error: e.message }); }
+  });
+  app.post('/api/box/airplay/quality', async (req, res) => {
+    noStore(res);
+    hd = req.query.hd === '1'; hdNote = ''; save();
+    try { await restart(); res.json(await status()); } catch (e) { res.status(500).json({ error: e.message }); }
   });
   // Sıradaki kare: bu sayfaya (c) verilecek kare yoksa 2 sn'ye kadar bekler (204 = yeni kare yok)
   app.get('/api/box/airplay/frame', (req, res) => {
@@ -450,6 +560,78 @@ module.exports = function airplay(app, { ffSpawn, FFMPEG_BIN, PUBLIC_DIR, DATA_D
     res.flushHeaders();
     listeners.add(res);
     res.on('close', () => listeners.delete(res));
+  });
+
+  // Oynatıcı sayfası: durumunu bildirir, telefonun istediğini alır
+  app.get('/api/box/airplay/player', (req, res) => {
+    noStore(res);
+    const q = req.query, num = k => { const n = parseFloat(q[k]); return Number.isFinite(n) ? n : 0; };
+    if (player && +q.id === player.id) {
+      // Birden çok sayfa açıksa telefona yalnız biri konum bildirir
+      if (!player.page || player.page === q.c || Date.now() - player.at > 4000) {
+        player.page = String(q.c); player.at = Date.now();
+        if (q.error) videoNote = String(q.error).slice(0, 200);
+        if (q.ended === '1' || q.error) { report(0, -1, 0, false); setPlayer(null); }
+        else {
+          report(num('pos'), num('dur'), num('rate'), q.ready === '1');
+          player.last = q.ready === '1' ? { pos: num('pos'), dur: num('dur') } : null;
+        }
+      }
+    }
+    const reply = () => {
+      clearTimeout(timer);
+      const p = player;
+      res.json({ cmd: cmdN, note: videoNote, video: p && { id: p.id, src: p.src, list: p.list, start: p.start, seekN: p.seekN, seek: p.seek, rateN: p.rateN, rate: p.rate, volume: p.volume } });
+    };
+    let timer = null;
+    if (+q.cmd !== cmdN) return reply();
+    playerWait.push(reply);
+    const drop = () => { clearTimeout(timer); const i = playerWait.indexOf(reply); if (i >= 0) playerWait.splice(i, 1); };
+    timer = setTimeout(() => { drop(); reply(); }, player ? 700 : 8000);
+    res.on('close', drop);
+  });
+  app.get('/api/box/airplay/hls', async (req, res) => {
+    noStore(res);
+    const p = unb64(req.query.p);
+    if (!player || !adv || !adv.port || p[0] !== '/' || /[\r\n ]/.test(p)) return res.status(404).end();
+    try {
+      let text = null;
+      for (let i = 0; i < 15 && !text && !res.destroyed; i++) {
+        if (i) await new Promise(r => setTimeout(r, 400));
+        text = await receiverList(p);
+      }
+      if (!text) { videoNote = 'telefon video listesini vermedi'; return res.status(404).end(); }
+      sendList(res, text, 'http://localhost:' + adv.port + p);
+    } catch (e) { videoNote = 'liste: ' + e.message; if (!res.headersSent) res.status(502).end(); }
+  });
+  app.get('/api/box/airplay/media', (req, res) => {
+    const u = unb64(req.query.u);
+    if (req.query.s !== sign(u) || !/^https?:/i.test(u)) return res.status(403).end();
+    const headers = { 'User-Agent': 'AppleCoreMedia/1.0.0.11B554a (Apple TV; U; CPU OS 7_0_4 like Mac OS X; en_us)', Accept: '*/*' };
+    if (req.headers.range) headers.Range = req.headers.range;
+    let up = null;
+    res.on('close', () => { if (up) up.destroy(); });
+    remote(u, headers, 5, (e, r, at) => {
+      if (res.destroyed) return r && r.destroy();
+      if (e || r.statusCode >= 400) {
+        videoNote = 'video sunucusu: ' + (e ? e.message : 'hata ' + r.statusCode);
+        if (r) r.resume();
+        return res.headersSent ? res.destroy() : res.status(e ? 502 : r.statusCode).end();
+      }
+      up = r;
+      const type = r.headers['content-type'] || '';
+      if (/mpegurl/i.test(type) || isList(new URL(at).pathname)) {
+        const parts = [];
+        r.on('data', d => parts.push(d));
+        r.on('end', () => { noStore(res); try { sendList(res, Buffer.concat(parts).toString('utf8'), at); } catch { res.status(502).end(); } });
+        r.on('error', () => res.destroy());
+        return;
+      }
+      res.status(r.statusCode);
+      for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges']) if (r.headers[h]) res.setHeader(h, r.headers[h]);
+      r.on('error', () => res.destroy());
+      r.pipe(res);
+    });
   });
 
   return { status, _buildAnnounce: buildAnnounce };

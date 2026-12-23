@@ -180,7 +180,8 @@ http_handler_set_property(raop_conn_t *conn,
     */
 
     airplay_video_t *airplay_video = (airplay_video_t *) hls_get_current_video(raop);
-    assert(airplay_video);
+    /* dedplay: video kaldırıldıktan sonra da gelebiliyor; assert süreci çökertirdi */
+    if (!airplay_video) goto post_error;
     if (!strcmp(property, "selectedMediaArray")) {
         /* verify that this request contains a binary plist*/
         char *header_str = NULL;

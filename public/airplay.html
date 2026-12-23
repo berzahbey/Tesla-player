@@ -17,6 +17,7 @@
   ol { padding-left: 22px; } li { margin: 6px 0; }
   details { margin-top: 22px; color: #a5a5aa; font-size: 14px; }
   summary { cursor: pointer; padding: 8px 0; } pre { white-space: pre-wrap; margin: 6px 0; }
+  #tv { position: fixed; inset: 0; width: 100%; height: 100%; background: #000; display: none; }
   #hud { position: fixed; right: 10px; bottom: 10px; display: none; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end; font-size: 14px; color: #ccc; background: rgba(0,0,0,.65); border-radius: 12px; padding: 8px 12px; transition: opacity .3s; }
   #hud.dim { opacity: 0; pointer-events: none; }
   #hud button { min-height: 44px; padding: 6px 16px; background: #3a3a3c; }
@@ -26,7 +27,7 @@
 </head>
 <body>
 <canvas id="cv"></canvas>
-<div id="sound">Ses için ekrana bir kez dokun</div>
+<script src="/vendor/hls.min.js"></script>
 <div id="hud" class="dim">
   <a class="back" href="/">← Player</a>
   <span id="fps"></span>
@@ -43,8 +44,20 @@
     <li>Görüntü bu sayfada kendiliğinden açılır.</li>
   </ol>
   <p style="color:#a5a5aa;font-size:15px">Ses kendiliğinden başlar. Tarayıcı izin vermezse ekrana bir kez dokun. Görüntüdeyken dokununca ses eşleme ayarı ve kare sayıları çıkar.</p>
+  <div style="margin-top:22px;padding:14px 16px;border-radius:12px;background:#1c1c1e">
+    <b>YouTube'u telefonsuz oynat</b>
+    <p style="margin:6px 0 12px;color:#a5a5aa;font-size:15px">Açıkken YouTube uygulamasında videonun üstündeki AirPlay simgesinden <b>dedplay</b>'i seç. Videoyu bu sayfa oynatır, telefonun ekranı kapanabilir. Kutuda internet gerekir.</p>
+    <button id="vbtn" class="off" disabled>Aç</button>
+  </div>
+  <div style="margin-top:14px;padding:14px 16px;border-radius:12px;background:#1c1c1e">
+    <b>Yansıtma çözünürlüğü</b>
+    <p style="margin:6px 0 12px;color:#a5a5aa;font-size:15px">1080p daha nettir. Görüntü takılırsa 720p'yi seç. Değiştirince iPhone'dan yeniden yansıtman gerekir.</p>
+    <button id="q1080" class="off" disabled>1080p</button> <button id="q720" class="off" disabled>720p</button>
+  </div>
   <details id="det"><summary>Ayrıntı</summary><pre id="diag"></pre></details>
 </div></div>
+<video id="tv" controls playsinline></video>
+<div id="sound">Ses için ekrana bir kez dokun</div>
 <script>
 const $ = id => document.getElementById(id);
 const cv = $('cv'), ctx = cv.getContext('2d', { alpha: false });
@@ -190,6 +203,7 @@ async function measure() {
 let ac = null, snd = null, shift = 0;
 try { shift = parseInt(localStorage.getItem('airplay-shift'), 10) || 0; } catch (e) {}
 function soundUi() {
+  if (vid) { $('sound').style.display = vid.blocked ? 'block' : 'none'; return; }
   const on = ac && ac.state === 'running';
   $('sound').style.display = showing && !on ? 'block' : 'none';
   $('shift').textContent = (shift > 0 ? '+' : '') + shift + ' ms';
@@ -198,7 +212,7 @@ function soundUi() {
 let tabs = null;
 try { tabs = new BroadcastChannel('airplay-ses'); tabs.onmessage = () => { if (snd) stopSound(); }; } catch (e) {}
 function startSound() {
-  if (snd) return soundUi();
+  if (snd || vid) return soundUi();
   if (tabs) tabs.postMessage(1);
   if (!ac) {
     const AC = window.AudioContext || window.webkitAudioContext;
@@ -274,11 +288,82 @@ $('earlier').onclick = () => setShift(-50);
 $('later').onclick = () => setShift(50);
 let dimTimer = null;
 for (const ev of ['click', 'touchend', 'keydown']) addEventListener(ev, () => {
+  if (vid && vid.blocked) { vid.blocked = false; tv.muted = false; tv.play().catch(() => {}); return soundUi(); }
   if (showing) startSound();
   if (ac && ac.state !== 'running') ac.resume().then(soundUi, () => {});
   $('hud').classList.remove('dim');
   clearTimeout(dimTimer); dimTimer = setTimeout(() => $('hud').classList.add('dim'), 8000);
 });
+
+// ---- AirPlay video: YouTube'daki AirPlay simgesi. Telefon kumandadır, videoyu bu sayfa oynatır. ----
+const tv = $('tv');
+let vid = null, vcmd = -1;
+function openTv(v) {
+  closeTv();
+  vid = { ...v, blocked: false, error: '', hls: null };
+  stopSound();
+  tv.style.display = 'block'; tv.muted = false; tv.volume = v.volume / 255;
+  const me = vid, fail = m => { if (vid === me && !me.error) me.error = m; };
+  // Safari'nin kendi HLS oynatıcısı var; diğerlerinde (Tesla, Chrome) hls.js
+  const own = /^((?!chrome|android|chromium).)*safari/i.test(navigator.userAgent) && tv.canPlayType('application/vnd.apple.mpegurl');
+  if (v.list && !own && window.Hls && Hls.isSupported()) {
+    const h = me.hls = new Hls({ startPosition: v.start || -1, capLevelToPlayerSize: true, maxBufferLength: 30 });
+    let mediaFix = 0;
+    h.on(Hls.Events.ERROR, (_, d) => {
+      if (!d.fatal) return;
+      if (d.type === Hls.ErrorTypes.MEDIA_ERROR && mediaFix++ < 2) return h.recoverMediaError();
+      fail('oynatılamadı (' + d.details + (d.response ? ' ' + d.response.code : '') + ')');
+    });
+    h.loadSource(v.src); h.attachMedia(tv);
+  } else {
+    tv.src = v.src;
+    if (v.start) tv.addEventListener('loadedmetadata', () => { if (vid === me) tv.currentTime = v.start; }, { once: true });
+  }
+  tv.onerror = () => { if (vid === me && !me.hls) fail('oynatılamadı (' + ((tv.error && (tv.error.message || tv.error.code)) || '?') + ')'); };
+  if (v.rate > 0) playTv();
+  soundUi();
+}
+function playTv() {
+  const me = vid;
+  tv.play().catch(e => {
+    // Sayfaya hiç dokunulmadıysa tarayıcı sesli başlatmaz: sessiz başlat, "Sesi aç" göster
+    if (vid !== me || e.name !== 'NotAllowedError') return;
+    me.blocked = true; tv.muted = true; tv.play().catch(() => {}); soundUi();
+  });
+}
+function closeTv() {
+  if (!vid) return;
+  const h = vid.hls;
+  vid = null;
+  if (h) h.destroy();
+  tv.onerror = null; tv.pause(); tv.removeAttribute('src'); tv.load();
+  tv.style.display = 'none';
+  soundUi(); if (showing) startSound();
+}
+function followTv(v) {
+  if (!v) return closeTv();
+  if (!vid || vid.id !== v.id) return openTv(v);
+  if (v.seekN !== vid.seekN) { vid.seekN = v.seekN; tv.currentTime = v.seek; }
+  if (v.rateN !== vid.rateN) { vid.rateN = v.rateN; if (v.rate > 0) { tv.playbackRate = v.rate; playTv(); } else tv.pause(); }
+  if (v.volume !== vid.volume) { vid.volume = v.volume; tv.volume = v.volume / 255; }
+}
+(async () => {
+  for (;;) {
+    if (document.hidden && !vid) { await sleep(500); continue; }
+    const q = new URLSearchParams({ c: cid, cmd: vcmd });
+    if (vid) {
+      const ready = tv.readyState >= 1 && tv.duration > 0;
+      q.set('id', vid.id); q.set('pos', ready ? tv.currentTime : vid.start); q.set('dur', ready && isFinite(tv.duration) ? tv.duration : 0);
+      q.set('rate', tv.paused || tv.readyState < 3 ? 0 : tv.playbackRate); q.set('ready', ready ? 1 : 0);
+      if (tv.ended) q.set('ended', 1);
+      if (vid.error) q.set('error', vid.error);
+    }
+    try {
+      const s = await api('/player?' + q);
+      vcmd = s.cmd; followTv(s.video);
+    } catch (e) { await sleep(1000); }
+  }
+})();
 
 async function api(p, method) {
   const r = await fetch('/api/box/airplay' + p, { method: method || 'GET', cache: 'no-store' });
@@ -301,6 +386,10 @@ function render(s, err) {
   else { t = 'Hazır. iPhone\'da Ekran Yansıtma → dedplay.'; c = 'ok'; }
   el.textContent = t; el.className = c;
   b.disabled = pending; b.textContent = st && st.on ? 'Kapat' : 'Aç'; b.className = st && st.on ? 'off' : '';
+  $('vbtn').disabled = pending || !st; $('vbtn').textContent = st && st.video ? 'Kapat' : 'Aç'; $('vbtn').className = st && st.video ? 'off' : '';
+  for (const [id, on] of [['q1080', st && st.hd], ['q720', st && !st.hd]]) { $(id).disabled = pending || !st; $(id).className = on ? '' : 'off'; }
+  if (st && st.hdNote && !e && !pending) { el.textContent = st.hdNote; el.className = ''; }
+  if (st && st.videoNote && !e && !pending) { el.textContent = 'YouTube videosu: ' + st.videoNote; el.className = 'bad'; }
   if (st) $('diag').textContent = [
     'hotspot adresi: ' + (st.iface || 'yok') + ' · kapı: ' + (st.port || '-'),
     'duyuru: ' + st.announces + ' · iPhone araması: ' + st.queries,
@@ -309,6 +398,14 @@ function render(s, err) {
     'ses: ' + st.audioPackets + ' paket · tür ' + (st.audioType || '-') + ' · önde ' + st.audioDelayMs + ' ms · kutuda çözme ' + (st.decodeMs || 0) + ' ms · düzey ' + Math.round(st.volume / 2.55) + '%',
     '', ...(st.log || []).slice(-20)].join('\n');
 }
+async function change(p) {
+  pending = true; render();
+  try { const s = await api(p, 'POST'); pending = false; render(s); }
+  catch (e) { pending = false; render(null, e.message); }
+}
+$('vbtn').onclick = () => change('/video?on=' + (st && st.video ? 0 : 1));
+$('q1080').onclick = () => change('/quality?hd=1');
+$('q720').onclick = () => change('/quality?hd=0');
 $('btn').onclick = async () => {
   if (!ac) { try { ac = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive', sampleRate: 48000 }); ac.onstatechange = soundUi; } catch (e) {} }   // dokunuş varken ses iznini al
   const on = !(st && st.on);

@@ -23,6 +23,7 @@ final class NativeBridge {
     native void nativeSetPlist(long handle, String key, int value);
     native void nativeSetH265Enabled(long handle, boolean enabled);
     native void nativeSetHlsEnabled(long handle, boolean enabled);
+    native void nativeUpdatePlaybackInfo(long handle, float position, float duration, float rate, boolean ready);
     native Map<String, String> nativeGetRaopTxtRecords(long handle);
     native Map<String, String> nativeGetAirplayTxtRecords(long handle);
     native String nativeGetRaopServiceName(long handle);

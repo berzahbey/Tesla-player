@@ -384,6 +384,9 @@ static float _video_playlist_remove(void *cls) {
     pthread_mutex_lock(&ctx->playback_info_lock);
     double position = ctx->playback_position;
     pthread_mutex_unlock(&ctx->playback_info_lock);
+    /* Tesla Player: telefon bu videoyu kaldırdı; sıradaki /play gelene kadar eskisi çalmasın */
+    JNIEnv *env = _get_env(ctx);
+    if (env) (*env)->CallVoidMethod(env, ctx->callback_obj, ctx->on_video_rate, (jfloat)0.0f);
     return (float) position;
 }
 
