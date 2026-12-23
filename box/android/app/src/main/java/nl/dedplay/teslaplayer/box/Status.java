@@ -57,6 +57,32 @@ final class Status {
         return false;
     }
 
+    /** Otomatik onayı uygulama kendisi geri açabilir mi (izin box-kurulum.sh ile bir kez verilir) */
+    static boolean canRepairAccessibility(Context c) {
+        return c.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    /**
+     * Otomatik onay kapandıysa (güncelleme, çökme) geri açar. Ayarda açık görünüp çalışmıyorsa önce listeden çıkarılır,
+     * sonraki turda yeniden eklenir: Android çökmüş hizmeti ancak böyle yeniden başlatıyor. Diğer uygulamaların hizmetlerine dokunmaz.
+     */
+    static void repairAccessibility(Context c) {
+        if (AutoConfirmService.instance != null || !canRepairAccessibility(c)) return;
+        ComponentName own = new ComponentName(c, AutoConfirmService.class);
+        String list = Settings.Secure.getString(c.getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+        StringBuilder others = new StringBuilder();
+        boolean listed = false;
+        for (String s : (list == null ? "" : list).split(":")) {
+            if (s.trim().isEmpty()) continue;
+            if (own.equals(ComponentName.unflattenFromString(s.trim()))) { listed = true; continue; }
+            others.append(others.length() > 0 ? ":" : "").append(s.trim());
+        }
+        String next = listed ? others.toString() : others + (others.length() > 0 ? ":" : "") + own.flattenToString();
+        Settings.Secure.putString(c.getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, next);
+        if (!listed) Settings.Secure.putInt(c.getContentResolver(), Settings.Secure.ACCESSIBILITY_ENABLED, 1);
+        android.util.Log.i("TeslaPlayerBox", "Otomatik onay " + (listed ? "çalışmıyordu, yeniden açılacak" : "geri açıldı"));
+    }
+
     static boolean hasBluetoothPerm(Context c) {
         if (Build.VERSION.SDK_INT < 31) return true;
         return c.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED

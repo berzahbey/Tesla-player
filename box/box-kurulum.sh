@@ -87,6 +87,8 @@ if [ "$SDK" -ge 31 ]; then
 fi
 
 echo "== Otomatik onay (erişilebilirlik hizmeti)"
+# Kapanırsa (güncelleme, çökme) uygulama kendisi geri açabilsin
+run "Otomatik onay kendini onarabilsin" pm grant "$PKG" android.permission.WRITE_SECURE_SETTINGS
 SVC="$PKG/$PKG.AutoConfirmService"
 CUR="$("${ADB[@]}" shell settings get secure enabled_accessibility_services | tr -d '\r')"
 if echo "$CUR" | grep -q "AutoConfirmService"; then

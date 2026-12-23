@@ -162,6 +162,8 @@ public class KeeperService extends Service {
                 if (camAuto() && Wifi.isOn(KeeperService.this)) checkWifi();   // hotspot'la birlikte açık: tarat, Android bağlansın
                 seekCamera();
                 CarAddressVpn.ensure(KeeperService.this);
+                // Açılışta Android hizmeti kendisi bağlar: önce 1 dk süre tanı
+                if (System.currentTimeMillis() - bootAt > 60_000) Status.repairAccessibility(KeeperService.this);
                 checkUpdate();
                 BootJob.arm(KeeperService.this);   // yedek başlatıcıyı ileri ertele (kutu açıkken çalışmasın)
                 saveBootInfo();
@@ -348,7 +350,8 @@ public class KeeperService extends Service {
         if (wifiOn) {
             if (lastWifiConnAt > 0 && now - lastWifiConnAt < LOST_WIFI_MS) return;          // kısa kopma: bekle
             if (userWifiOn && now - wifiOnSince < USER_WIFI_GRACE_MS) return;              // kullanıcı ağ seçiyor
-            if (offTries >= ("evet".equals(Prefs.camBoth(this)) ? 6 : 2)) {   // Wi-Fi açıkken olmadı: kapat
+            if (AutoConfirmService.instance != null   // yoksa Wi-Fi kapatılamaz: hotspot'u denemeyi sürdür
+                    && offTries >= ("evet".equals(Prefs.camBoth(this)) ? 6 : 2)) {   // Wi-Fi açıkken olmadı: kapat
                 if (now - lastWifiOff > 30_000) {
                     lastWifiOff = now;
                     userWifiOn = false;

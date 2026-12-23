@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -8,6 +9,9 @@
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
     <!-- Hotspot'u uygulamanın açabilmesi için (kullanıcı kurulum ekranından izin verir) -->
     <uses-permission android:name="android.permission.WRITE_SETTINGS" />
+    <!-- Otomatik onay (erişilebilirlik) kapanırsa uygulamanın kendisi geri açabilmesi için.
+         Android bunu pencereyle vermez; bir kez box-kurulum.sh (adb) verir. Verilmediyse hiçbir şey değişmez. -->
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" tools:ignore="ProtectedPermissions" />
     <!-- Açılışta kendiliğinden başlama, sürekli çalışma -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
