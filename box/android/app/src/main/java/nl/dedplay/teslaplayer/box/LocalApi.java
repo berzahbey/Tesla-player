@@ -223,6 +223,8 @@ final class LocalApi {
             case "/camrelay": return ok(CamRelay.start(c, req.optString("host")));
             case "/screen/input": return screenInput(req);
             case "/hotspot/enable": return ok(Hotspot.enable(c));
+            case "/car/enable": return ok(CarAddressVpn.enable(c));
+            case "/car/disable": return ok(CarAddressVpn.disable(c));
             case "/hotspot/auto": return ok("Hotspot her zaman açık");
             case "/wifi/save": return ok(Wifi.save(c, req.optString("ssid"), req.optString("password"))).put("wifi", Wifi.status(c));
             case "/wifi/off": return ok(Wifi.turnOffViaUi(c) + " – hotspot ~30 sn içinde açılır");

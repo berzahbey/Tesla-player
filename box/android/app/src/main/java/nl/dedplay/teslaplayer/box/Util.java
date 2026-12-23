@@ -83,21 +83,21 @@ final class Util {
         return out;
     }
 
-    /** Bu cihazın IPv4 adresleri: "arayüz  adres" (hotspot genelde ap0 / wlan1 / swlan0 olur) */
+    /** Bu cihazın IPv4 adresleri: "arayüz  adres" (hotspot genelde ap0 / wlan1 / swlan0 olur); Tesla için eklenen adresler hariç */
     static List<String[]> ipv4Addresses() {
         List<String[]> out = new ArrayList<>();
         try {
             for (NetworkInterface ni : Collections.list(NetworkInterface.getNetworkInterfaces())) {
                 if (!ni.isUp() || ni.isLoopback()) continue;
                 for (InetAddress a : Collections.list(ni.getInetAddresses())) {
-                    if (a instanceof Inet4Address) out.add(new String[]{ni.getName(), a.getHostAddress()});
+                    if (a instanceof Inet4Address && !CarAddressVpn.isCarAddress(a.getHostAddress())) out.add(new String[]{ni.getName(), a.getHostAddress()});
                 }
             }
         } catch (Exception ignored) {}
         return out;
     }
 
-    /** Hotspot arayüzünün adresi (yoksa null). Tesla tarayıcısına yazılacak adres budur. */
+    /** Hotspot arayüzünün adresi (yoksa null). Tesla'ya yazılacak adres için: CarAddressVpn.addressForCar() */
     static String hotspotAddress() {
         for (String[] ip : ipv4Addresses()) {
             String n = ip[0];

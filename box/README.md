@@ -104,7 +104,7 @@ bash box/box-kurulum.sh --apk ~/Downloads/TeslaPlayerBox.apk   # APK'yı da kura
 bash box/box-kurulum.sh 192.168.1.128 --tv               # TV'de deneme (ana ekran yapılmaz)
 ```
 Verilenler: dosya erişimi, sistem ayarları (hotspot), pil optimizasyonu, bildirim, diğer uygulamaların üzerinde
-gösterme, Bluetooth izinleri, ekran paylaşma (Kutu ekranı), Otomatik onay, ana ekran.
+gösterme, Bluetooth izinleri, ekran paylaşma (Kutu ekranı), Tesla adresi (yerel VPN), Otomatik onay, ana ekran.
 
 ## İlk kurulum (evde, kutu monitöre bağlı)
 
@@ -126,7 +126,9 @@ gösterme, Bluetooth izinleri, ekran paylaşma (Kutu ekranı), Otomatik onay, an
    - Görünmezse: Android bu kutuda uygulamanın hotspot açmasına izin vermiyor demektir.
      O zaman hotspot'u Android ayarlarından elle aç; açık kaldığı sürece her şey çalışır.
      (Bu durumu bana bildir, başka yol deneriz.)
-6. Ekranda yazan **"Tesla tarayıcısına yazılacak adres"i** not al (ör. `http://192.168.43.1:8080`).
+6. **Tesla adresi** adımına bas (VPN penceresinde Tamam) ve ekranda yazan **"Tesla tarayıcısına yazılacak adres"i**
+   not al: `http://100.99.9.9:8080`. Tesla'nın tarayıcısı 192.168.x.x adreslerini açmaz; telefon ve bilgisayar
+   ise `http://192.168.43.1:8080` ile de girebilir. Bu "VPN" hiçbir yere bağlanmaz, internet gerekmez.
 7. Kutuyu **yeniden başlat** ve hiçbir şeye dokunmadan bekle: Tesla Player Box ana ekranda açılmalı,
    hotspot açılmalı, adres **aynı** kalmalı. (Adres her açılışta değişiyorsa bana bildir.)
 8. Kutudaki gereksiz uygulamaları kaldırabilirsin (**Uygulamalar** düğmesi). Fabrika ayarlarına
@@ -137,7 +139,8 @@ gösterme, Bluetooth izinleri, ekran paylaşma (Kutu ekranı), Otomatik onay, an
 1. Kutuyu Tesla'nın bir USB girişine tak (kutu Tesla'dan yalnızca güç alır; torpidodaki USB‑A
    dashcam SSD'sine kalabilir, orta konsoldaki USB‑C yeterli).
 2. Tesla → Wi‑Fi → kutunun hotspot'u → şifre. "Sürüş sırasında bağlı kal" kutucuğunu işaretle.
-3. Tesla tarayıcısında `http://<kutu-adresi>:8080/arac` adresini aç ve **yer imlerine ekle**.
+3. Tesla tarayıcısında `http://100.99.9.9:8080` adresini aç ve **yer imlerine ekle**. Açılmazsa
+   `http://192.0.0.100:8080`, sonra `http://7.7.7.7:8080` dene.
 4. Jellyfin için: Player'daki **⚙** düğmesi (ya da `…:8080/box`) → Jellyfin adresi → Kaydet.
 
 ## Bilinen sınırlar (ilk sürüm)

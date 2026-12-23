@@ -26,11 +26,12 @@ public class AutoConfirmService extends AccessibilityService {
     static volatile AutoConfirmService instance;
 
     private static final String TAG = "TeslaPlayerBox";
+    private static final String VPN_DIALOG = "com.android.vpndialogs";
     private static final Set<String> PACKAGES = new HashSet<>(Arrays.asList(
             "com.android.settings", "com.android.bluetooth", "com.google.android.bluetooth",
             "com.android.packageinstaller", "com.google.android.packageinstaller",
             "com.android.permissioncontroller", "com.google.android.permissioncontroller",
-            "com.android.systemui"));
+            "com.android.systemui", VPN_DIALOG));
     // Olumlu düğme yazıları (Türkçe / İngilizce); önce Android'in standart "button1"i denenir
     private static final List<String> POSITIVE = Arrays.asList(
             "Kaydet", "Eşle", "Eşleştir", "İzin ver", "Yükle", "Güncelle", "Tamam", "Evet", "Aç", "Şimdi başlat", "Başlat",
@@ -261,6 +262,8 @@ public class AutoConfirmService extends AccessibilityService {
         if (!Expect.active() || event == null) return;
         CharSequence pkg = event.getPackageName();
         if (pkg == null || !PACKAGES.contains(pkg.toString())) return;
+        // VPN izni yalnızca Tesla adresi açılırken onaylanır (başka uygulamanın VPN isteğine basma)
+        if (VPN_DIALOG.contentEquals(pkg) != "vpn".equals(Expect.what())) return;
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null) return;
         try {

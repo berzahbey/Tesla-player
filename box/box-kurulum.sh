@@ -77,6 +77,8 @@ run "Pil optimizasyonu kapalı" dumpsys deviceidle whitelist +"$PKG"
 run "Diğer uygulamaların üzerinde gösterme" appops set "$PKG" SYSTEM_ALERT_WINDOW allow
 # Kutu ekranı (Tesla Player'daki Ekran sayfası): Android "ekranı paylaş" diye sormasın
 run "Ekran paylaşma (Kutu ekranı)" appops set "$PKG" PROJECT_MEDIA allow
+# Tesla adresi (http://100.99.9.9:8080): Android "VPN bağlantısı" diye sormasın
+run "Tesla adresi (yerel VPN)" appops set "$PKG" ACTIVATE_VPN allow
 [ "$SDK" -ge 29 ] && run "Kutunun sesi (Ekran sayfasında)" pm grant "$PKG" android.permission.RECORD_AUDIO
 if [ "$SDK" -ge 31 ]; then
   run "Bluetooth izni (bağlanma)" pm grant "$PKG" android.permission.BLUETOOTH_CONNECT

@@ -200,9 +200,13 @@
     <div class="kv" id="hs-kv"></div>
     <div class="row">
       <button id="hs-enable">Hotspot'u şimdi aç</button>
+      <button id="car-on">Tesla adresini aç</button>
+      <button id="car-off" class="sec">Tesla adresini kapat</button>
     </div>
     <div class="hint">Hotspot <b>her zaman açık</b>: kutu elektriğe takılınca kendiliğinden açılır, kapanırsa birkaç saniyede yeniden açılır.
       Adı ve şifresi kutunun Android ayarlarında bir kere belirlenir (Tesla onu hatırlar).</div>
+    <div class="hint"><b>Tesla adresi:</b> Tesla'nın tarayıcısı 192.168… ile başlayan adresleri açmıyor. Bu düğme kutuya Tesla'nın
+      açabileceği ek bir adres verir (bir kere izin yeter, sonra kendiliğinden açılır). İnternet gerekmez; SIM ve uzaktan erişim etkilenmez.</div>
     <div class="msg" id="hs-msg"></div>
   </section>
 
@@ -314,6 +318,8 @@ async function post(url, body) {
 }
 let st = null;
 // Box'un kendi portu: sayfa box.dedplay.nl'den (https, port yok) açılınca location.port boş kalıyordu
+// Kutunun bu yerel adresleri her zaman http ve sunucunun kendi portundan açılır
+function carUrl(ip) { return 'http://' + ip + ':' + boxPort(); }
 function boxPort() { return (location.port && !/dedplay\.nl$/.test(location.hostname)) ? location.port : '8080'; }
 let showUnnamed = false;
 function kv(el, rows) { el.innerHTML = rows.filter(Boolean).map(([k, v]) => `<span>${esc(k)}</span><b>${v}</b>`).join(''); }
@@ -343,8 +349,13 @@ function render() {
   const on = hs.enabled === true;
   $('hs-pill').textContent = hs.enabled == null ? 'bilinmiyor' : on ? 'açık' : 'kapalı';
   $('hs-pill').className = 'pill ' + (on ? 'on' : hs.enabled === false ? 'off' : '');
+  const car = st.car || {};
+  $('car-on').disabled = !!car.up;
+  $('car-off').disabled = !car.up;
   kv($('hs-kv'), [
-    ['Tesla adresi', hs.address ? esc('http://' + hs.address + ':' + boxPort() + '/arac') : '—'],
+    ['Tesla adresi', car.up ? '<b>' + esc(carUrl(car.addresses[0])) + '</b>' : '<span class="bad">kapalı – "Tesla adresini aç"a basın</span>' + (car.error ? '<br>' + esc(car.error) : '')],
+    ['Açılmazsa dene', car.up ? car.addresses.slice(1).map(a => esc(carUrl(a))).join('<br>') : '—'],
+    ['Diğer cihazlar', hs.address ? esc(carUrl(hs.address)) : '—'],
     ['Son deneme', esc(hs.lastResult || '—')]
   ]);
   // Bluetooth
@@ -438,6 +449,15 @@ $('hs-enable').addEventListener('click', async () => {
   msg('hs-msg', j.error || j.message, !!j.error);
   setTimeout(loadStatus, 2500);
 });
+for (const [id, url] of [['car-on', '/api/device/car/enable'], ['car-off', '/api/device/car/disable']]) {
+  $(id).addEventListener('click', async () => {
+    msg('hs-msg', '…');
+    const j = await post(url);
+    msg('hs-msg', j.error || j.message, !!j.error);
+    setTimeout(loadStatus, 1000);
+    setTimeout(loadStatus, 6000);
+  });
+}
 $('bt-on').addEventListener('click', () => btAct('/api/device/bt/enable', { on: true }));
 $('bt-off').addEventListener('click', () => btAct('/api/device/bt/enable', { on: false }));
 $('bt-scan').addEventListener('click', () => btAct('/api/device/bt/scan'));
@@ -677,7 +697,8 @@ function renderConn() {
   if (st) {
     const hs = st.hotspot || {};
     rows.push(['Hotspot', `<span class="dot ${hs.enabled ? 'ok' : 'bad'}"></span>${hs.enabled == null ? 'bilinmiyor' : hs.enabled ? 'açık' : 'kapalı'}`]);
-    if (hs.address) rows.push(['Tesla adresi', esc('http://' + hs.address + ':' + boxPort() + '/arac')]);
+    const car = st.car || {};
+    rows.push(['Tesla adresi', car.up ? esc(carUrl(car.addresses[0])) : 'kapalı (Hotspot bölümünden aç)']);
   }
   const via = { wifi: 'Wi‑Fi', mobil: 'SIM (mobil veri)', kablo: 'Kablo', 'diğer': 'Diğer', yok: 'Yok' }[j.via];
   if (via) rows.push(['İnternet', `<span class="dot ${j.internet ? 'ok' : 'bad'}"></span>${via}${j.internet === false && j.via !== 'yok' ? ' (internete çıkamıyor)' : ''}`]);

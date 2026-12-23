@@ -34,6 +34,7 @@ final class SysInfo {
             ConnectivityManager cm = (ConnectivityManager) c.getSystemService(Context.CONNECTIVITY_SERVICE);
             Network n = Build.VERSION.SDK_INT >= 23 ? cm.getActiveNetwork() : null;
             NetworkCapabilities nc = n != null ? cm.getNetworkCapabilities(n) : null;
+            if (nc != null && nc.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) nc = underVpn(cm);
             String via = "yok";
             if (nc != null) {
                 if (nc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) via = "wifi";
@@ -56,5 +57,20 @@ final class SysInfo {
             }
         } catch (Throwable ignored) {}
         return o;
+    }
+
+    /** Tesla adresi (yerel VPN) açıkken bu uygulamanın etkin ağı VPN görünür: asıl internet ağını bul */
+    private static NetworkCapabilities underVpn(ConnectivityManager cm) {
+        NetworkCapabilities best = null;
+        int bestScore = -1;
+        for (Network n : cm.getAllNetworks()) {
+            NetworkCapabilities nc = cm.getNetworkCapabilities(n);
+            if (nc == null || nc.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+                    || !nc.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) continue;
+            int score = (nc.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) ? 2 : 0)
+                    + (nc.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ? 0 : 1);
+            if (score > bestScore) { bestScore = score; best = nc; }
+        }
+        return best;
     }
 }

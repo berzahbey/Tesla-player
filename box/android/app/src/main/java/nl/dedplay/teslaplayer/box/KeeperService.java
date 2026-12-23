@@ -23,6 +23,7 @@ import android.util.Log;
  * Kutunun "bekçisi": ön planda sürekli çalışır.
  *  - Sunucuyu (NodeService) ayakta tutar: kapanırsa Android onu yeniden kurar, cevap vermezse yeniden başlatır
  *  - Hotspot kapalıysa açar (30 sn'de bir bakar)
+ *  - Tesla'nın açabildiği ek adresi (CarAddressVpn) açık tutar
  *  - Cihazın uyumasını engeller
  *  - Günde birkaç kez güncelleme olup olmadığına bakar
  */
@@ -158,6 +159,7 @@ public class KeeperService extends Service {
             try {
                 checkServer();
                 checkHotspot();
+                CarAddressVpn.ensure(KeeperService.this);
                 checkUpdate();
                 BootJob.arm(KeeperService.this);   // yedek başlatıcıyı ileri ertele (kutu açıkken çalışmasın)
                 saveBootInfo();
@@ -317,7 +319,7 @@ public class KeeperService extends Service {
         }
         int piFlags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), piFlags);
-        String ip = Util.hotspotAddress();
+        String ip = CarAddressVpn.addressForCar();
         String text = "Tesla tarayıcısında: http://" + (ip != null ? ip : "<kutu-ip>") + ":" + BuildConfig.SERVER_PORT + "/arac";
         Notification.Builder b = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(this, CHANNEL) : new Notification.Builder(this);
         return b.setContentTitle("Tesla Player çalışıyor")

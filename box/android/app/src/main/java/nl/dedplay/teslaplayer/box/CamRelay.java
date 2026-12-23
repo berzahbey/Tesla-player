@@ -61,7 +61,8 @@ final class CamRelay {
             ConnectivityManager cm = (ConnectivityManager) c.getSystemService(Context.CONNECTIVITY_SERVICE);
             for (Network n : cm.getAllNetworks()) {
                 NetworkCapabilities nc = cm.getNetworkCapabilities(n);
-                if (nc != null && nc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return n;
+                // Yerel VPN (Tesla adresi) altındaki Wi-Fi'ı da bildirir: o ağ değil
+                if (nc != null && nc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) && !nc.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return n;
             }
         } catch (Throwable ignored) {}
         return null;

@@ -110,6 +110,27 @@
             android:taskAffinity=""
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
+        <!-- Tesla adresi: Tesla'nın tarayıcısı 192.168.x.x açmadığı için kutuya ek adres (yerel VPN, trafik taşımaz) -->
+        <activity
+            android:name=".CarAddressPermActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <service
+            android:name=".CarAddressVpn"
+            android:exported="false"
+            android:permission="android.permission.BIND_VPN_SERVICE">
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+            <!-- "Her zaman açık VPN" seçeneği çıkmasın: bekçi zaten açık tutuyor -->
+            <meta-data
+                android:name="android.net.VpnService.SUPPORTS_ALWAYS_ON"
+                android:value="false" />
+        </service>
+
         <!-- Kutudaki bir dosyayı başka uygulamaya geçici izinle verme (dedplay yedeği) -->
         <provider
             android:name=".ShareProvider"

@@ -24,6 +24,10 @@ final class Prefs {
     static boolean wifiAutoOff(Context c) { return get(c).getBoolean("wifiAutoOff", false); }
     static void setWifiAutoOff(Context c, boolean v) { get(c).edit().putBoolean("wifiAutoOff", v).apply(); }
 
+    /** Tesla'nın açabildiği ek adres (CarAddressVpn) istensin mi; açılması için ayrıca Android'in VPN izni gerekir */
+    static boolean carAddress(Context c) { return get(c).getBoolean("carAddress", true); }
+    static void setCarAddress(Context c, boolean v) { get(c).edit().putBoolean("carAddress", v).apply(); }
+
     /** Son hotspot denemesinin sonucu (kurulum ekranında gösterilir) */
     static String lastHotspotResult(Context c) {
         return get(c).getString("hotspotResult", "");

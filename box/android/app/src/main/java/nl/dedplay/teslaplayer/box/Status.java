@@ -77,6 +77,7 @@ final class Status {
         boolean accOn = accessibilityOn(c), accRun = AutoConfirmService.instance != null;
         a.put(perm("accessibility", accOn && !accRun ? "Otomatik onay (erişilebilirlik): ayarda açık ama ÇALIŞMIYOR – kapatıp yeniden açın"
                 : "Otomatik onay (erişilebilirlik hizmeti)", accOn && accRun));
+        a.put(perm("carAddress", "Tesla adresi (yerel VPN izni)", CarAddressVpn.isUp()));
         a.put(perm("bluetooth", "Bluetooth izni", hasBluetoothPerm(c)));
         return a;
     }
@@ -102,6 +103,7 @@ final class Status {
         hs.put("auto", Prefs.autoHotspot(c));
         hs.put("lastResult", Prefs.lastHotspotResult(c));
         o.put("hotspot", hs);
+        o.put("car", CarAddressVpn.status());
 
         JSONArray ips = new JSONArray();
         for (String[] x : Util.ipv4Addresses()) ips.put(new JSONObject().put("iface", x[0]).put("ip", x[1]));

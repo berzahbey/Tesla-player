@@ -185,7 +185,7 @@ public class MainActivity extends Activity {
     private void render() {
         StringBuilder s = new StringBuilder();
         s.append("Sunucu: ").append(serverOk ? "çalışıyor ✓" : "başlıyor… (ilk açılışta 10–60 sn)").append('\n');
-        String hs = Util.hotspotAddress();
+        String hs = CarAddressVpn.addressForCar();
         Boolean on = Hotspot.isEnabled(this);
         s.append("Hotspot: ").append(Boolean.TRUE.equals(on) ? "açık ✓" : on == null ? "bilinmiyor" : "kapalı");
         String last = Prefs.lastHotspotResult(this);
@@ -206,7 +206,7 @@ public class MainActivity extends Activity {
         boolean notif = Build.VERSION.SDK_INT < 33
                 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;
         String sig = "" + hasStorage() + Hotspot.canWriteSettings(this) + ignoresBattery() + notif + isHome()
-                + Status.canOverlay(this) + Status.accessibilityOn(this) + Status.hasBluetoothPerm(this);
+                + Status.canOverlay(this) + Status.accessibilityOn(this) + Status.hasBluetoothPerm(this) + CarAddressVpn.isUp();
         if (sig.equals(stepsSig)) return;
         stepsSig = sig;
         int focused = -1;
@@ -229,6 +229,7 @@ public class MainActivity extends Activity {
                     new String[]{Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_SCAN,
                             Manifest.permission.BLUETOOTH_ADVERTISE}, 4));
         }
+        step(CarAddressVpn.isUp(), "9. Tesla adresi (Tesla 192.168… adreslerini açmıyor; VPN penceresinde Tamam)", () -> CarAddressVpn.enable(this));
         if (focused >= 0 && focused < steps.getChildCount()) steps.getChildAt(focused).requestFocus();
     }
 
