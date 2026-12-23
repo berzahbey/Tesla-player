@@ -65,6 +65,11 @@ Android'in ayarlar, Bluetooth ve kurulum pencerelerinde.
   Hotspot açık kalır (kutu Wi‑Fi istemcisi ve hotspot'u birlikte çalıştırabiliyor), Tesla/telefon kutuya aynı
   adresle bağlanmaya devam eder. Otel giriş sayfası: Ekran → Bildirimler → "Ağda oturum açın".
 
+- **Kameraya kendiliğinden bağlan (Dashcam bölümü):** kutu açılınca önce kameranın Wi-Fi'ını (75 sn) bekler, bağlanınca
+  hotspot'u da açar. Kamera yoksa hotspot açılır ve kullanan yokken arada bir kamera aranır. Bir kez elle bağlanıp
+  Android'in "internet yok" sorusunda bağlı kalmayı ve "bir daha sorma"yı seçmek gerekir; yoksa Android bu ağa
+  kendiliğinden dönmez.
+
 ## Dosyalar (`/dosya`)
 
 Dahili hafıza, SD kart ve eklenen kaynaklar (SMB ağ paylaşımı, dedplay/ZimaOS, başka Tesla Player, Jellyfin)

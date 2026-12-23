@@ -110,6 +110,22 @@ final class Util {
         return null;
     }
 
+    /** Hotspot'tan Player'ı kullanan biri kaç sn önce vardı (0 = şu an var; -1 = öğrenilemedi) */
+    static long hotspotIdleSec() {
+        HttpURLConnection c = null;
+        try {
+            c = (HttpURLConnection) new URL("http://127.0.0.1:" + BuildConfig.SERVER_PORT + "/api/box/lan-idle").openConnection();
+            c.setConnectTimeout(2000);
+            c.setReadTimeout(3000);
+            if (c.getResponseCode() != 200) return -1;
+            return new org.json.JSONObject(readAll(c.getInputStream())).getLong("idleSec");
+        } catch (Exception e) {
+            return -1;
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
     /** Sunucu cevap veriyor mu (yerel) */
     static boolean serverAlive() {
         HttpURLConnection c = null;

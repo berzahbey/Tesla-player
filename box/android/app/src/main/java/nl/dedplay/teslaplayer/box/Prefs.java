@@ -24,6 +24,18 @@ final class Prefs {
     static boolean wifiAutoOff(Context c) { return get(c).getBoolean("wifiAutoOff", false); }
     static void setWifiAutoOff(Context c, boolean v) { get(c).edit().putBoolean("wifiAutoOff", v).apply(); }
 
+    /** Kutu kameranın Wi-Fi'ına en az bir kez bağlandı mı (bağlanınca KeeperService işaretler) */
+    static boolean camSeen(Context c) { return get(c).getBoolean("camSeen", false); }
+    static void setCamSeen(Context c, boolean v) { get(c).edit().putBoolean("camSeen", v).apply(); }
+
+    /** Kamera daha önce görüldüyse Wi-Fi'ına kendiliğinden bağlanılsın mı (Box > Dashcam'den kapatılır) */
+    static boolean camAuto(Context c) { return get(c).getBoolean("camAuto", true); }
+    static void setCamAuto(Context c, boolean v) { get(c).edit().putBoolean("camAuto", v).apply(); }
+
+    /** Kamera Wi-Fi'ı ile hotspot birlikte açık kalabildi mi: "" (henüz denenmedi), "evet", "hayır" (son denemenin sonucu) */
+    static String camBoth(Context c) { return get(c).getString("camBoth", ""); }
+    static void setCamBoth(Context c, String v) { if (!v.equals(camBoth(c))) get(c).edit().putString("camBoth", v).apply(); }
+
     /** Tesla'nın açabildiği ek adres (CarAddressVpn) istensin mi; açılması için ayrıca Android'in VPN izni gerekir */
     static boolean carAddress(Context c) { return get(c).getBoolean("carAddress", true); }
     static void setCarAddress(Context c, boolean v) { get(c).edit().putBoolean("carAddress", v).apply(); }

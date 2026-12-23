@@ -159,6 +159,8 @@ public class KeeperService extends Service {
             try {
                 checkServer();
                 checkHotspot();
+                if (camAuto() && Wifi.isOn(KeeperService.this)) checkWifi();   // hotspot'la birlikte açık: tarat, Android bağlansın
+                seekCamera();
                 CarAddressVpn.ensure(KeeperService.this);
                 checkUpdate();
                 BootJob.arm(KeeperService.this);   // yedek başlatıcıyı ileri ertele (kutu açıkken çalışmasın)
@@ -206,6 +208,10 @@ public class KeeperService extends Service {
      *  - Wi-Fi 2 dk'dan uzun koparsa (otelden ayrıldın) hotspot'a geçilir.
      *  - Box Wi-Fi'ı kendisi kapattıysa bir sonraki açılışta yeniden açar ve önce Wi-Fi'ı dener.
      *  - Kullanıcı Wi-Fi'ı elle açtıysa ağ seçip şifre yazması için 5 dk beklenir.
+     *  - Kamera daha önce görüldüyse (camSeen) açılışta biraz daha uzun beklenir ve hotspot'a geçildikten sonra da
+     *    arada bir aranır (seekCamera): hotspot açıkken Wi-Fi kapalı olduğundan Android kamerayı kendisi göremez.
+     *  - Hedef: kameraya bağlanınca hotspot da hemen açılır ve ikisi birlikte açık kalır. Kutu bunu yapamıyor da hotspot
+     *    açılınca kamera kopuyorsa (camConflict) hotspot kalır, kamera bu açılışta bir daha aranmaz.
      */
     private static final long BOOT_WIFI_WAIT_MS = 40_000, LOST_WIFI_MS = 120_000, USER_WIFI_GRACE_MS = 300_000;
     // Wi-Fi'a bağlanırken bekçi hotspot'u açıp bağlantıyı bozmasın:
@@ -215,6 +221,52 @@ public class KeeperService extends Service {
     private long lastWifiAttemptAt = 0;
     private static final long WIFI_ATTEMPT_GRACE_MS = 90_000;
 
+    // Kamerayı arama: hotspot kısa süre kapatılır, Wi-Fi açılır; kamera yoksa hotspot hemen geri açılır.
+    // Aralar bulunamadıkça uzar. Hotspot'tan Player'ı kullanan varsa ya da az önce kullandıysa aranmaz.
+    private static final long CAM_BOOT_WAIT_MS = 75_000, SEEK_MS = 60_000, SEEK_IDLE_SEC = 600;
+    private static final long[] SEEK_GAPS_MS = { 180_000, 300_000, 600_000, 1_200_000, 1_800_000 };
+    private long seekUntil = 0, lastSeekEnd = 0;
+    private int seekTries = 0;
+    private boolean seekWifiWasOff = false;
+    private int connTries = 0;               // Wi-Fi bağlıyken yapılan hotspot denemeleri
+    private long connTryAt = 0;              // sonuncusu (hotspot açılınca kamera koptu mu anlamak için)
+    private boolean connTryCam = false;      // o sırada bağlı ağ kamera mıydı
+    private boolean camConflict = false;
+
+    private boolean camAuto() { return Prefs.camSeen(this) && Prefs.camAuto(this); }
+
+    private long bootWaitMs() { return camAuto() ? CAM_BOOT_WAIT_MS : BOOT_WIFI_WAIT_MS; }
+
+    private void seekCamera() {
+        long now = System.currentTimeMillis();
+        if (!camAuto() || camConflict || seekUntil != 0 || !Boolean.TRUE.equals(Hotspot.isEnabled(this)) || Wifi.connected(this)) return;
+        long since = Math.max(lastSeekEnd, hotspotOnAt);
+        if (since == 0 || now - since < SEEK_GAPS_MS[Math.min(seekTries, SEEK_GAPS_MS.length - 1)]) return;
+        boolean wifiOn = Wifi.isOn(this);
+        // İkisi birlikte çalışabiliyor ve Wi-Fi açık: kamera gelince Android kendisi bağlanır, hotspot'u hiç kapatma
+        if (wifiOn && "evet".equals(Prefs.camBoth(this))) return;
+        // Wi-Fi anahtarını Otomatik onay çeviriyor: çalışmıyorsa ya da başka bir iş onay bekliyorsa hotspot'a dokunma
+        if (!wifiOn && (AutoConfirmService.instance == null || Expect.active())) return;
+        long idle = Util.hotspotIdleSec();
+        if (idle >= 0 && idle < SEEK_IDLE_SEC && now - hotspotOnAt > idle * 1000) return;
+        if (idle < 0) return;
+        seekTries++;
+        seekWifiWasOff = !wifiOn;
+        seekUntil = now + SEEK_MS;
+        Log.i(TAG, "Kamera aranıyor (" + seekTries + "): " + Hotspot.disable(this) + (wifiOn ? "" : " · " + Wifi.turnOnViaUi(this)));
+        handler.postDelayed(seekLoop, FAST_MS);
+    }
+
+    /** Arama sırasında ve hotspot geri açılana kadar sık bak (hotspot gereksiz yere kapalı kalmasın) */
+    private final Runnable seekLoop = new Runnable() {
+        @Override public void run() {
+            try { checkHotspot(); } catch (Throwable t) { Log.w(TAG, "Kamera arama", t); }
+            boolean done = seekUntil == 0 && (hotspotOnAt != 0 || Wifi.connected(KeeperService.this)
+                    || System.currentTimeMillis() - lastSeekEnd > FAST_FOR_MS);
+            if (!done) handler.postDelayed(this, FAST_MS);
+        }
+    };
+
     private void checkHotspot() {
         Boolean on = Hotspot.isEnabled(this);
         long now = System.currentTimeMillis();
@@ -222,10 +274,37 @@ public class KeeperService extends Service {
         if (wifiOn && !lastWifiOnState) {
             // Wi-Fi yeni açıldı: açılış penceresinden sonraysa bunu kullanıcı yaptı (ağ seçmesi için süre tanı)
             wifiOnSince = now;
-            userWifiOn = now - bootAt >= BOOT_WIFI_WAIT_MS;
+            userWifiOn = now - bootAt >= bootWaitMs() && seekUntil == 0;
         }
         lastWifiOnState = wifiOn;
         if (wifiConn) { lastWifiConnAt = now; offTries = 0; hotspotPauseUntil = 0; if (Prefs.wifiAutoOff(this)) Prefs.setWifiAutoOff(this, false); }
+        if (wifiConn && !Prefs.camSeen(this) && CamRelay.onCameraNet()) Prefs.setCamSeen(this, true);
+        if (seekUntil != 0) {
+            boolean trying = wifiOn && !wifiConn && Wifi.connecting(this);
+            if (!wifiConn && (now < seekUntil || (trying && now < seekUntil + SEEK_MS / 2))) {
+                hotspotOnAt = 0;
+                Prefs.setLastHotspotResult(this, "Kamera aranıyor: hotspot kısa süre kapalı");
+                return;
+            }
+            // Bitti: bağlandı ya da kamera yok. Yoksa Wi-Fi'ı eski haline getir (hotspot Wi-Fi açıkken açılmayabiliyor)
+            Log.i(TAG, "Kamera arama bitti: " + (wifiConn ? "bağlandı" : "bulunamadı"));
+            seekUntil = 0;
+            lastSeekEnd = now;
+            lastWifiAttemptAt = 0;
+            lastHotspotTry = 0;
+            userWifiOn = false;
+            if (!wifiConn) offTries = seekWifiWasOff && !"evet".equals(Prefs.camBoth(this)) ? 2 : 0;
+        }
+        if (wifiConn) seekTries = 0;
+        else {
+            if (connTryCam && Boolean.TRUE.equals(on) && now - connTryAt < 60_000) {
+                camConflict = true;
+                Prefs.setCamBoth(this, "hayır");
+                Log.w(TAG, "Hotspot açılınca kamera koptu: kutu ikisini birlikte yapamıyor, hotspot kalıyor");
+            }
+            connTries = 0;
+            connTryCam = false;
+        }
         if (wifiOn && !wifiConn && Wifi.connecting(this)) lastWifiAttemptAt = now;
         if (!wifiConn && (now < hotspotPauseUntil || now - lastWifiAttemptAt < WIFI_ATTEMPT_GRACE_MS)) {
             Prefs.setLastHotspotResult(this, "Wi-Fi'a bağlanılıyor: hotspot bekletiliyor");
@@ -233,13 +312,15 @@ public class KeeperService extends Service {
         }
 
         if (Boolean.TRUE.equals(on)) {
+            // İkisi birlikte açık (hotspot açıldıktan 60 sn sonra kamera hâlâ bağlı)
+            if (wifiConn && now - connTryAt > 60_000 && CamRelay.onCameraNet()) Prefs.setCamBoth(this, "evet");
             if (hotspotOnAt == 0) { hotspotOnAt = now; Log.i(TAG, "Hotspot açık"); saveBootInfo(); }
             return;
         }
         hotspotOnAt = 0;
 
         // 1) Açılış: önce kayıtlı Wi-Fi'ı dene
-        if (now - bootAt < BOOT_WIFI_WAIT_MS) {
+        if (now - bootAt < bootWaitMs()) {
             if (!wifiOn && Prefs.wifiAutoOff(this) && !wifiOnByUs) {
                 // Erişilebilirlik hizmeti açılışta birkaç saniye geç bağlanabilir: hazır değilse sonraki turda tekrar dene
                 String r = Wifi.turnOnViaUi(this);
@@ -252,8 +333,13 @@ public class KeeperService extends Service {
         // 2) Wi-Fi bağlı: Wi-Fi kazanır. Arada bir hotspot'u dene (2.4 GHz ağda birlikte açılabilir)
         if (wifiConn) {
             Prefs.setLastHotspotResult(this, "Wi-Fi'a bağlı (hotspot bu ağla birlikte açılmıyorsa kapalı kalır)");
-            if (now - lastHotspotTry < 120_000) return;
-            lastHotspotTry = now;
+            // Bağlanınca hemen, ilk denemeler sık; sonra 2 dk'da bir
+            if (connTries > 0 && now - lastHotspotTry < (connTries < 4 ? 20_000 : 120_000)) return;
+            boolean cam = CamRelay.onCameraNet();
+            if (connTries == 4 && cam) Prefs.setCamBoth(this, "hayır");
+            connTries++;
+            connTryAt = lastHotspotTry = now;
+            connTryCam = cam;
             Hotspot.enable(this);
             return;
         }
@@ -262,7 +348,7 @@ public class KeeperService extends Service {
         if (wifiOn) {
             if (lastWifiConnAt > 0 && now - lastWifiConnAt < LOST_WIFI_MS) return;          // kısa kopma: bekle
             if (userWifiOn && now - wifiOnSince < USER_WIFI_GRACE_MS) return;              // kullanıcı ağ seçiyor
-            if (offTries >= 2) {                                                           // Wi-Fi açıkken olmadı: kapat
+            if (offTries >= ("evet".equals(Prefs.camBoth(this)) ? 6 : 2)) {   // Wi-Fi açıkken olmadı: kapat
                 if (now - lastWifiOff > 30_000) {
                     lastWifiOff = now;
                     userWifiOn = false;

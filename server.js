@@ -658,6 +658,12 @@ if (BOX) {
     up.on('error', e => { if (!res.headersSent) res.status(502).json({ error: 'Kutu uygulamasına ulaşılamadı (' + e.message + ')' }); });
     req.on('close', () => up.destroy());
   });
+  // Hotspot'tan (tünel ve kutunun kendisi hariç) en son ne zaman kullanıldı: bekçi, izleyen varken hotspot'u
+  // kapatıp kamera aramasın. Açık bağlantı varken 0; sunucu açıldığından beri hiç yoksa açılıştan beri geçen süre.
+  app.get('/api/box/lan-idle', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ idleSec: lanOpen > 0 ? 0 : Math.floor((Date.now() - lanLastAt) / 1000) });
+  });
   app.all('/api/device/*', (req, res) => {
     const body = req.method === 'POST' ? Buffer.from(JSON.stringify(req.body || {})) : null;
     const up = require('http').request({
@@ -3336,6 +3342,7 @@ app.use((req, res, next) => {
   req.pipe(up);
 });
 
+let lanOpen = 0, lanLastAt = Date.now();
 const server = app.listen(PORT, () => {
   console.log(`Tesla Player ${PORT} portunda çalışıyor, medya kökü: ${BOX && !process.env.MEDIA_ROOT ? boxMediaRoots().map(r => r.dir).join(', ') || '(depolama izni yok)' : MEDIA_ROOT}`);
   if (JF_PROXY) console.log(`Jellyfin bu adres üzerinden açılıyor (kaynak: ${JF_UPSTREAM})`);
@@ -3345,6 +3352,11 @@ const server = app.listen(PORT, () => {
       boxTunnel = tunnel.startBoxClient({ url: c.TUNNEL_URL, key: c.TUNNEL_KEY, localPort: PORT, name: 'Tesla Player Box' });
     }
   }
+});
+if (BOX) server.on('connection', s => {
+  if (/^(::ffff:)?127\.|^::1$/.test(s.remoteAddress || '')) return;
+  lanOpen++;
+  s.on('close', () => { lanOpen--; lanLastAt = Date.now(); });
 });
 // Jellyfin ve PlayStation canlı bağlantısı (websocket) aktarımı
 server.on('upgrade', (req, socket, head) => {

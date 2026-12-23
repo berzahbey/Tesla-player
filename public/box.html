@@ -270,6 +270,9 @@
     <div class="row"><button id="dc-wifi" class="sec">📶 Kameranın Wi-Fi'ına bağlan</button></div>
     <div class="hint">Hotspot 10 dakika kapatılır ve kutunun Wi-Fi ayarları Ekran sayfasında açılır: kameranın ağını seçip şifreyi girin.
       Bağlanınca kutu Wi-Fi'da kalır; bağlanamazsa 10 dk sonra hotspot kendiliğinden geri açılır.</div>
+    <label class="l"><input type="checkbox" id="dc-auto" style="width:24px;height:24px;vertical-align:middle"> Kameraya kendiliğinden bağlan</label>
+    <div class="hint" id="dc-auto-hint">Kutu kameraya bir kez bağlandıktan sonra çalışır; bağlanınca hotspot'u da açar. Açılışta 75 sn kamerayı bekler; yoksa hotspot'u açar ve
+      hotspot'tan 10 dakikadır kimse kullanmıyorsa arada bir (3–30 dk) hotspot'u yaklaşık 1 dk kapatıp yeniden arar.</div>
     <div class="row"><button id="dc-save">Kaydet</button><button id="dc-test" class="sec">Kamerayı dene</button><button id="dc-open" class="sec">Canlı görüntüyü aç</button></div>
     <div class="msg" id="dc-msg"></div>
   </section>
@@ -572,6 +575,17 @@ $('dc-wifi').addEventListener('click', async () => {
   location.href = '/ekran';
 });
 $('dc-open').addEventListener('click', () => { location.href = '/dashcam'; });
+$('dc-auto').addEventListener('change', async () => {
+  const j = await post('/api/device/wifi/camauto', { on: $('dc-auto').checked });
+  if (j.error) { $('dc-auto').checked = !$('dc-auto').checked; return msg('dc-msg', j.error, true); }
+  msg('dc-msg', j.message);
+});
+fetch('/api/device/wifi/status', { cache: 'no-store' }).then(r => r.json()).then(j => {
+  if (!j.wifi) return;
+  $('dc-auto').checked = !!j.wifi.camAuto;
+  if (j.wifi.camBoth) $('dc-auto-hint').insertAdjacentHTML('beforeend', ' Kamera ve hotspot birlikte: <b>' + (j.wifi.camBoth === 'evet' ? 'çalışıyor ✓' : 'olmadı (hotspot bandını 2.4 GHz yapıp kutuyu yeniden başlatın)') + '</b>.');
+  if (!j.wifi.camSeen) $('dc-auto-hint').insertAdjacentHTML('beforeend', ' <b>Kutu kamerayı henüz hiç görmedi: bir kez elle bağlayın.</b>');
+}).catch(() => {});
 
 // ---- Uzaktan erişim (box.dedplay.nl) ----
 let rmKeySet = false;

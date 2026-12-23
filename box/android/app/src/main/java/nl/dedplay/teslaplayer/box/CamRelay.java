@@ -55,6 +55,14 @@ final class CamRelay {
         return "Aktarıcı açıldı (" + host + ")";
     }
 
+    /** Kutu şu an kameranın ağında mı: adreslerinden biri kamerayla aynı ağda (konum izni gerektirmez) */
+    static boolean onCameraNet() {
+        String net = host.substring(0, host.lastIndexOf('.') + 1);
+        if (net.isEmpty()) return false;
+        for (String[] ip : Util.ipv4Addresses()) if (ip[1].startsWith(net) && !ip[1].equals(host)) return true;
+        return false;
+    }
+
     /** Kutunun bağlı olduğu Wi-Fi ağı (hotspot değil, istemci) */
     static Network wifiNetwork(Context c) {
         try {

@@ -175,6 +175,7 @@ final class Wifi {
         WifiManager wm = wm(c);
         return new JSONObject().put("enabled", wm.isWifiEnabled()).put("connected", connected(c)).put("internet", hasInternet(c))
                 .put("networks", list(c))
+                .put("camSeen", Prefs.camSeen(c)).put("camAuto", Prefs.camAuto(c)).put("camBoth", Prefs.camBoth(c)).put("onCamera", connected(c) && CamRelay.onCameraNet())
                 .put("android", Build.VERSION.SDK_INT);
     }
 }
