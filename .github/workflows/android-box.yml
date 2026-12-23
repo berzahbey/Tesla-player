@@ -15,6 +15,7 @@ on:
       - 'radio.js'
       - 'tunnel.js'
       - 'dashcam.js'
+      - 'airplay-probe.js'
       - 'public/**'
       - 'package.json'
       - 'package-lock.json'

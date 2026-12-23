@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AirPlay keşif testi</title>
+<style>
+  body { font-family: -apple-system, system-ui, sans-serif; background: #111; color: #eee; margin: 0; padding: 16px; line-height: 1.5; }
+  h1 { font-size: 20px; margin: 0 0 12px; }
+  .card { background: #1c1c1e; border-radius: 12px; padding: 14px 16px; margin: 12px 0; }
+  button { font-size: 16px; padding: 10px 18px; border-radius: 10px; border: 0; margin-right: 8px; }
+  .go { background: #0a84ff; color: #fff; } .stop { background: #3a3a3c; color: #fff; }
+  .ok { color: #30d158; } .bad { color: #ff453a; } .warn { color: #ffd60a; }
+  .big { font-size: 18px; font-weight: 600; }
+  code { background: #000; padding: 1px 5px; border-radius: 4px; }
+  ol { padding-left: 20px; } li { margin: 4px 0; }
+  .row { display: flex; justify-content: space-between; border-bottom: 1px solid #2c2c2e; padding: 5px 0; }
+  .row span:last-child { color: #aebfff; font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<h1>AirPlay keşif testi</h1>
+<p>Bu, kutunun <b>kendi hotspot'unda</b> kendini AirPlay alıcısı olarak duyurup duyuramadığını ölçer.
+AirScreen bunu yapamıyordu. Gerçek alıcı değil — yalnız "listede görünüyor mu" testi.</p>
+
+<div class="card">
+  <div class="big" id="verdict">—</div>
+  <div id="detail" style="color:#aaa;font-size:14px;margin-top:6px;">Başlat'a bas.</div>
+</div>
+
+<div class="card">
+  <button class="go" onclick="go()">Başlat</button>
+  <button class="stop" onclick="halt()">Durdur</button>
+</div>
+
+<div class="card">
+  <b>Ne yapmalısın:</b>
+  <ol>
+    <li>iPhone'u kutunun hotspot'una bağla (Wi-Fi).</li>
+    <li>Yukarıdan <b>Başlat</b>'a bas.</li>
+    <li>iPhone'da Kontrol Merkezi → <b>Ekran Yansıtma</b>'yı aç.</li>
+    <li>Listede <b>"<span id="devname">Tesla Player</span>"</b> çıkıyor mu? Bana yaz.</li>
+  </ol>
+  <div style="font-size:13px;color:#888;">Çıkarsa: hotspot keşfi çalışıyor, tam alıcıyı kurarız. Çıkmazsa: aşağıdaki "iPhone'dan gelen paket" sayısına bak.</div>
+</div>
+
+<div class="card">
+  <div class="row"><span>Durum</span><span id="s-run">—</span></div>
+  <div class="row"><span>Hotspot arayüzü</span><span id="s-iface">—</span></div>
+  <div class="row"><span>Gönderilen duyuru</span><span id="s-ann">—</span></div>
+  <div class="row"><span>5353 dinleme</span><span id="s-bound">—</span></div>
+  <div class="row"><span>Gelen mDNS paketi (toplam)</span><span id="s-rx">—</span></div>
+  <div class="row"><span>AirPlay sorgusu (iPhone arıyor)</span><span id="s-aq">—</span></div>
+  <div class="row"><span>Son gelen kaynak(lar)</span><span id="s-src">—</span></div>
+  <div class="row"><span>Son sorgu</span><span id="s-q">—</span></div>
+  <div class="row"><span>Hata</span><span id="s-err">—</span></div>
+</div>
+
+<script>
+async function api(path, method) {
+  const r = await fetch('/api/box/airplay-probe' + path, { method: method || 'GET' });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  return r.json();
+}
+async function go() { try { render(await api('/start', 'POST')); } catch (e) { document.getElementById('s-err').textContent = e.message; } }
+async function halt() { try { render(await api('/stop', 'POST')); } catch (e) {} }
+
+function render(s) {
+  const $ = id => document.getElementById(id);
+  $('s-run').textContent = s.running ? 'çalışıyor (' + (s.uptimeSec||0) + ' sn)' : 'durdu';
+  $('s-iface').textContent = s.iface || '—';
+  $('s-ann').textContent = s.announces != null ? s.announces : '—';
+  $('s-bound').textContent = s.recvBound ? 'açık' : (s.running ? 'kapalı (yalnız gönderme)' : '—');
+  $('s-rx').textContent = s.rx != null ? s.rx : '—';
+  $('s-aq').textContent = s.rxAirplayQ != null ? s.rxAirplayQ : '—';
+  $('s-src').textContent = s.sources ? (Object.keys(s.sources).join(', ') || 'yok') : '—';
+  $('s-q').textContent = s.lastQuery || '—';
+  $('s-err').textContent = s.error || '—';
+  if (s.name) $('devname').textContent = s.name;
+
+  const v = $('verdict'), d = $('detail');
+  if (!s.running) { v.textContent = '—'; v.className = 'big'; return; }
+  if (!s.iface) { v.textContent = '✗ Hotspot yok'; v.className = 'big bad'; d.textContent = 'Kutunun hotspot\'u açık değil gibi.'; return; }
+  if (s.rxAirplayQ > 0) { v.textContent = '✓ iPhone bizi arıyor'; v.className = 'big ok'; d.textContent = 'iPhone AirPlay cihazı arıyor ve bize ulaşıyor — multicast çalışıyor. Listede görünüyor mu, yaz.'; }
+  else if (s.rx > 0) { v.textContent = '~ Paket geliyor'; v.className = 'big warn'; d.textContent = 'Hotspot\'tan paket alıyoruz ama henüz AirPlay sorgusu yok. iPhone\'da Ekran Yansıtma\'yı aç.'; }
+  else { v.textContent = 'Duyuruluyor…'; v.className = 'big'; d.textContent = 'Duyuru gönderiliyor. iPhone hotspot\'a bağlı mı? Ekran Yansıtma\'yı aç ve listeye bak.'; }
+}
+
+setInterval(async () => { try { render(await api('')); } catch (e) {} }, 1000);
+api('').then(render).catch(() => {});
+</script>
+</body>
+</html>
