@@ -229,7 +229,7 @@ async function start(fromLoop) {
     liveTouch = !!s.live;
     warnEl.style.display = s.touch ? 'none' : 'block';
     warnEl.textContent = s.touch ? '' : 'Görüntü var ama dokunma kapalı: kutuda Android ayarları → Erişilebilirlik → "Tesla Player Box – Otomatik onay" açık olmalı.';
-    if (s.running) { startTries = 0; videoLoop(); return; }
+    if (s.running) { startTries = 0; frameLoop(); return; }
     if (s.error) { msg(esc(s.error), true); return; }
     if (i === 8) msg('Kutunun ekranı açılıyor…<br><small>İlk seferde Android "ekranı paylaş" iznini soruyor; Otomatik onay basacak.</small>');
     await sleep(700);

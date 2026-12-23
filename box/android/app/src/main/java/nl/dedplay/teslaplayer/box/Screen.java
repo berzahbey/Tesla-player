@@ -228,7 +228,7 @@ final class Screen {
         held = img;
         if (!encodeScheduled && handler != null) {
             encodeScheduled = true;
-            long gap = System.currentTimeMillis() - lastClient < ACTIVE_MS ? 45 : 1000;
+            long gap = System.currentTimeMillis() - lastClient < ACTIVE_MS ? 66 : 1000;
             handler.postDelayed(Screen::encodeHeld, Math.max(0, gap - (System.currentTimeMillis() - lastEncode)));
         }
     }
