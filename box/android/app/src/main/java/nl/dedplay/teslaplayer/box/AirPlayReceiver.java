@@ -15,6 +15,7 @@ import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.util.ArrayDeque;
@@ -25,8 +26,9 @@ import java.util.Map;
  * Yalnızca 127.0.0.1:8082'de konuşur: /status, /start, /stop, /video. Listede görünme duyurusunu Node yapar,
  * çünkü Android'in kendi duyurusu (NsdManager) kutunun kendi hotspot'unu ağ saymayabiliyor.
  *
- * /video: süren akış, her parça [uzunluk 4 bayt][işaret 1 bayt][veri]. İşaret 0 = H.264 kare, 1 = yansıtma bitti
- * (veri yok), 2 = canlı tutma (veri yok), 3 = ses [tür 1][gecikme ms 2][ses düzeyi 0-255 1][paket], 4 = ses bitti.
+ * /video: süren akış, her parça [uzunluk 4 bayt][işaret 1 bayt][veri]. İşaret 0 = [zaman 8][H.264 kare], 1 = yansıtma
+ * bitti (veri yok), 2 = canlı tutma (veri yok), 3 = ses [zaman 8][tür 1][ses düzeyi 0-255 1][paket], 4 = ses bitti.
+ * Zaman: iPhone'un damgası, bu kutunun saatine çevrilmiş (double, ms). Görüntü ve ses aynı saati kullanır.
  */
 final class AirPlayReceiver {
     static final int PORT = 8082;
@@ -75,6 +77,14 @@ final class AirPlayReceiver {
     private int audioDelay() {
         double d = audioLead - videoLead;
         return Double.isNaN(d) ? 0 : (int) Math.max(-1000, Math.min(1000, d));
+    }
+
+    /** Paket başı: iPhone'un zaman damgası (yoksa şimdi), sonra extra baytlar, sonra veri */
+    private static byte[] stamped(long ntpNs, byte[] data, int... extra) {
+        ByteBuffer b = ByteBuffer.allocate(8 + extra.length + data.length);
+        b.putDouble(ntpNs != 0 ? ntpNs / 1e6 : System.currentTimeMillis());
+        for (int x : extra) b.put((byte) x);
+        return b.put(data).array();
     }
 
     AirPlayReceiver(File dir) { this.dir = dir; }
@@ -281,7 +291,7 @@ final class AirPlayReceiver {
         void onVideoData(byte[] data, long ntpTimeNs, boolean isH265) {
             frames++; bytes += data.length; lastFrameAt = System.currentTimeMillis();
             if (ntpTimeNs != 0) videoLead = smooth(videoLead, ntpTimeNs);
-            if (!isH265) push(new Packet(0, data));
+            if (!isH265) push(new Packet(0, stamped(ntpTimeNs, data)));
         }
         void onVideoSize(float srcW, float srcH, float w, float h) {
             if (w > 0 && h > 0) { width = (int) w; height = (int) h; }
@@ -300,11 +310,7 @@ final class AirPlayReceiver {
         void onAudioData(int type, byte[] data, long ntpTimeNs) {
             audioPackets++; audioType = type;
             if (ntpTimeNs != 0) audioLead = smooth(audioLead, ntpTimeNs);
-            int d = audioDelay();
-            byte[] b = new byte[data.length + 4];
-            b[0] = (byte) type; b[1] = (byte) (d >> 8); b[2] = (byte) d; b[3] = (byte) volume;
-            System.arraycopy(data, 0, b, 4, data.length);
-            push(new Packet(3, b));
+            push(new Packet(3, stamped(ntpTimeNs, data, type, volume)));
         }
         void onAudioFormat(int ct, int spf, boolean usingScreen) {
             audioLead = Double.NaN;

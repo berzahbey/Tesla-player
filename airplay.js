@@ -7,7 +7,9 @@
 //
 //  - Listede görünme (mDNS duyurusu) burada yapılır: Android'in kendi duyurusu kutunun hotspot'unu ağ saymıyor.
 //  - iPhone anahtar kareyi yalnızca başta (ve ekran dönünce) yolladığından H.264 doğrudan tarayıcıya verilmez:
-//    sonradan açılan sayfa hiç görüntü alamazdı. ffmpeg sürekli çözer, sayfa hep EN YENİ JPEG'i ister.
+//    sonradan açılan sayfa hiç görüntü alamazdı. ffmpeg sürekli çözer, sayfa JPEG'leri sırayla ister.
+//  - Her kare ve ses parçası iPhone'un zaman damgasıyla gider; sayfa ikisini de o saate göre çalar. Kareler Wi-Fi'da
+//    düzensiz gelir (40 yerine 15-200 ms arayla), geldiği anda çizilirse görüntü takılıyor.
 
 const dgram = require('dgram');
 const fs = require('fs');
@@ -19,6 +21,8 @@ const MDNS_ADDR = '224.0.0.251', MDNS_PORT = 5353;
 const T = { A: 1, PTR: 12, TXT: 16, SRV: 33 };
 const IN = 1, FLUSH = 0x8001;                       // FLUSH: "eski kaydı unut" işaretli IN
 const AUD = Buffer.from([0, 0, 0, 1, 9, 0xf0]);     // kare sonu işareti: ffmpeg kareyi sonrakini beklemeden çözer
+const MAX_FRAMES = 40;                              // sayfaların alması için tutulan son kareler (~1,5 sn)
+const MAX_BEHIND = 8;                               // sayfa bundan çok gerideyse kareler seyreltilerek verilir
 const MAX_PENDING = 24 * 1024 * 1024;
 
 // ---- mDNS paketi ----
@@ -175,21 +179,31 @@ module.exports = function airplay(app, { ffSpawn, FFMPEG_BIN, PUBLIC_DIR, DATA_D
   // ---- Görüntü ----
   let video = null;                   // alıcıya açık /video bağlantısı
   let ff = null, sps = null;
-  let jpeg = null, seq = 0, live = false, ffStarts = 0, dropped = 0;
-  let decodeMs = 0, sentAt = [];      // karenin kutuda çözülme süresi (ses bu kadar bekletilir)
-  // İzleyen her sayfa birkaç isteği art arda açık tutar; her isteğe ondan önce verilmemiş EN YENİ kare gider.
-  // Böylece yol/çözme süresi kare hızını düşürmez, yine de istek sayısından fazla kare birikemez.
+  let recent = [], seq = 0, live = false, ffStarts = 0, dropped = 0;
+  let decodeMs = 0, sent = [], spare = 0, outN = 0;   // çözücüdeki kareler [{ at, pts }], çözülme süresi
+  // İzleyen her sayfa birkaç isteği art arda açık tutar; her isteğe SIRADAKİ kare gider (kareler zamanında
+  // çizilsin diye sayfada kısa bir tampon var, araları atlamak takılma demek). Çok geride kalan sayfa öne alınır.
   const viewers = new Map();          // sayfa kimliği → { given, waiting: [], at }
   function wake() {
     for (const v of viewers.values()) {
       if (!live) for (const w of v.waiting.splice(0)) w();
-      else if (jpeg && v.given !== seq && v.waiting.length) v.waiting.shift()();
+      else while (v.waiting.length && nextFor(v)) v.waiting.shift()();
     }
+  }
+  /** Bu sayfaya verilecek kare (yoksa null) */
+  function nextFor(v) {
+    if (!recent.length || v.given >= seq) return null;
+    const first = recent[0].seq;
+    if (v.given < 0) return recent[recent.length - 1];
+    let n = v.given + 1;
+    // Bağlantı yavaşsa tek seferde değil, birer ikişer atla: toplu atlama donma gibi görünüyor
+    if (seq - n > MAX_BEHIND) n += Math.ceil((seq - n - MAX_BEHIND) / 2);
+    return recent[Math.max(n, first) - first];
   }
 
   function stopDecoder() {
     const p = ff;
-    ff = null; sps = null; sentAt = [];
+    ff = null; sps = null; sent = []; spare = Infinity; outN = 0;
     if (p) { try { p.stdin.destroy(); } catch {} try { p.kill('SIGKILL'); } catch {} }
   }
   function startDecoder() {
@@ -209,10 +223,14 @@ module.exports = function airplay(app, { ffSpawn, FFMPEG_BIN, PUBLIC_DIR, DATA_D
       for (;;) {
         const e = buf.indexOf(Buffer.from([0xff, 0xd9]), from);
         if (e < 0) { from = Math.max(0, buf.length - 1); break; }
-        jpeg = Buffer.from(buf.subarray(0, e + 2)); seq++;
+        const from1 = sent.shift() || { at: 0, pts: Date.now() };
+        recent.push({ seq: ++seq, pts: from1.pts, data: Buffer.from(buf.subarray(0, e + 2)) });
+        if (recent.length > MAX_FRAMES) recent.shift();
         buf = buf.subarray(e + 2); from = 0;
-        const at = sentAt.shift();
-        if (at) decodeMs += (Date.now() - at - decodeMs) * 0.1;
+        if (from1.at) decodeMs += (Date.now() - from1.at - decodeMs) * 0.1;
+        // ffmpeg bozuk bir kareyi yutarsa damgalar bir kare kayar. Kuyruk uzun süre hiç boşalmıyorsa fazlası odur.
+        spare = Math.min(spare, sent.length);
+        if (++outN >= 90) { if (spare > 0 && decodeMs < 300) sent.splice(0, spare); spare = Infinity; outN = 0; }
       }
       wake();
     });
@@ -221,7 +239,9 @@ module.exports = function airplay(app, { ffSpawn, FFMPEG_BIN, PUBLIC_DIR, DATA_D
     p.on('error', e => { lastError = 'ffmpeg: ' + e.message; if (ff === p) stopDecoder(); });
     p.on('exit', code => { if (ff === p) { lastError = 'ffmpeg durdu (kod ' + code + ')'; stopDecoder(); } });
   }
-  function onFrame(b) {
+  function onFrame(packet) {
+    if (packet.length < 9) return;
+    const pts = packet.readDoubleBE(0), b = packet.subarray(8);
     const s = findSps(b);
     if (s && (!ff || !sps || !s.equals(sps))) {     // başlangıç ya da ekran döndü: yeni boyut, yeni çözücü
       const keep = Buffer.from(s);
@@ -232,13 +252,14 @@ module.exports = function airplay(app, { ffSpawn, FFMPEG_BIN, PUBLIC_DIR, DATA_D
     if (!ff) { dropped++; return; }                 // anahtar kare gelmeden çözülemez
     if (ff.stdin.writableLength > MAX_PENDING) { lastError = 'Kutu görüntüyü yetiştiremedi'; dropped++; return stopDecoder(); }
     live = true;
-    sentAt.push(Date.now());
+    sent.push({ at: Date.now(), pts });
     ff.stdin.write(Buffer.concat([b, AUD]));        // tek yazma: ayrı yazılınca ffmpeg bir kare geride kalıyor
   }
-  function endMirror() { live = false; jpeg = null; stopDecoder(); stopAudio(); wake(); }
+  function endMirror() { live = false; recent = []; stopDecoder(); stopAudio(); wake(); }
 
   // ---- Ses ----
-  let af = null, afType = 0, afN = 0, afDelay = 0, afGain = 1, afStarts = 0;
+  let af = null, afType = 0, afN = 0, afGain = 1, afStarts = 0;
+  let afBase = null;                  // ses akışının 0. anına düşen iPhone zamanı (paket damgalarından, yumuşatılmış)
   const listeners = new Set();
   function stopAudio() {
     const p = af; af = null; afType = 0;
@@ -248,21 +269,23 @@ module.exports = function airplay(app, { ffSpawn, FFMPEG_BIN, PUBLIC_DIR, DATA_D
     const p = af = ffSpawn(FFMPEG_BIN, ['-hide_banner', '-loglevel', 'error',
       '-flags', 'low_delay', '-probesize', '32', '-analyzeduration', '0', '-f', 'matroska', '-i', 'pipe:0', '-vn',
       '-c:a', 'pcm_s16le', '-ar', '48000', '-ac', '2', '-f', 's16le', '-flush_packets', '1', 'pipe:1']);
-    afType = type; afN = 0; afStarts++;
-    let rest = Buffer.alloc(0);
+    afType = type; afN = 0; afBase = null; afStarts++;
+    let rest = Buffer.alloc(0), samples = 0;
     p.stdout.on('data', d => {
       if (af !== p) return;
       const b = rest.length ? Buffer.concat([rest, d]) : d;
       const use = b.length - (b.length % 4);
       rest = Buffer.from(b.subarray(use));
+      const pts = (afBase || 0) + samples / 48;
+      samples += use / 4;
       if (!use || !listeners.size) return;
-      // Sayfaya: [uzunluk 4][gecikme ms 2][0 2][PCM]
-      const out = Buffer.alloc(8 + use);
-      out.writeUInt32BE(use); out.writeInt16BE(Math.round(afDelay + Math.min(500, decodeMs)), 4);
-      if (afGain >= 1) b.copy(out, 8, 0, use);
-      else for (let i = 0; i < use; i += 2) out.writeInt16LE(Math.round(b.readInt16LE(i) * afGain), 8 + i);
-      // Yavaş bağlantıda ses birikmesin: ~0,3 sn'den fazlası bekliyorsa bu parça atlanır
-      for (const r of listeners) if (r.writableLength < 60000) r.write(out);
+      // Sayfaya: [uzunluk 4][zaman ms, double 8][PCM]
+      const out = Buffer.alloc(12 + use);
+      out.writeUInt32BE(use); out.writeDoubleBE(pts, 4);
+      if (afGain >= 1) b.copy(out, 12, 0, use);
+      else for (let i = 0; i < use; i += 2) out.writeInt16LE(Math.round(b.readInt16LE(i) * afGain), 12 + i);
+      // Yavaş bağlantıda ses birikmesin: ~1 sn'den fazlası bekliyorsa bu parça atlanır
+      for (const r of listeners) if (r.writableLength < 200000) r.write(out);
     });
     p.stderr.on('data', d => { const s = String(d).trim(); if (s) console.log('airplay ses: ' + s.slice(0, 300)); });
     p.stdin.on('error', () => {});
@@ -271,13 +294,16 @@ module.exports = function airplay(app, { ffSpawn, FFMPEG_BIN, PUBLIC_DIR, DATA_D
     p.stdin.write(mkHeader(t));
   }
   function onAudio(b) {
-    const type = b[0], t = AUDIO_TYPES[type];
-    if (!t || b.length < 5) return;
-    afDelay = b.readInt16BE(1); afGain = b[3] / 255;
+    if (b.length < 11) return;
+    const pts = b.readDoubleBE(0), type = b[8], t = AUDIO_TYPES[type];
+    if (!t) return;
+    afGain = b[9] / 255;
     if (af && afType !== type) stopAudio();
     if (!af) startAudio(type, t);
     if (af.stdin.writableLength > 1024 * 1024) return stopAudio();
-    af.stdin.write(mkBlock(afN++ * t.samples / 44.1, b.subarray(4)));
+    const at = afN++ * t.samples / 44.1, base = pts - at;
+    afBase = afBase == null || Math.abs(base - afBase) > 150 ? base : afBase + (base - afBase) * 0.05;
+    af.stdin.write(mkBlock(at, b.subarray(10)));
   }
 
   function openVideo() {
@@ -384,7 +410,7 @@ module.exports = function airplay(app, { ffSpawn, FFMPEG_BIN, PUBLIC_DIR, DATA_D
     await down();
     res.json(await status());
   });
-  // En yeni kare: bu sayfaya (c) verilmemiş kare yoksa 2 sn'ye kadar bekler (204 = yeni kare yok)
+  // Sıradaki kare: bu sayfaya (c) verilecek kare yoksa 2 sn'ye kadar bekler (204 = yeni kare yok)
   app.get('/api/box/airplay/frame', (req, res) => {
     noStore(res);
     const id = String(req.query.c || '').slice(0, 32);
@@ -397,16 +423,18 @@ module.exports = function airplay(app, { ffSpawn, FFMPEG_BIN, PUBLIC_DIR, DATA_D
     let timer = null;
     const reply = () => {
       clearTimeout(timer);
-      if (live && jpeg && v.given !== seq) {
-        v.given = seq;
-        res.setHeader('X-Seq', String(seq));
-        res.type('image/jpeg').end(jpeg);
+      const f = live && nextFor(v);
+      if (f) {
+        v.given = f.seq;
+        res.setHeader('X-Seq', String(f.seq));
+        res.setHeader('X-Pts', f.pts.toFixed(1));
+        res.type('image/jpeg').end(f.data);
       } else {
         res.setHeader('X-Live', live ? '1' : '0');
         res.status(204).end();
       }
     };
-    if (!live || (jpeg && v.given !== seq && !v.waiting.length)) return reply();
+    if (!live || (!v.waiting.length && nextFor(v))) return reply();
     if (v.waiting.length >= 6) return res.status(429).end();
     const drop = () => { clearTimeout(timer); const i = v.waiting.indexOf(reply); if (i >= 0) v.waiting.splice(i, 1); };
     v.waiting.push(reply);

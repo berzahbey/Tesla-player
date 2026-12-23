@@ -34,6 +34,9 @@
 #include "byteutils.h"
 
 #define RAOP_BUFFER_LENGTH 256
+/* dedplay: bir ses paketi kaybolursa yeniden gönderilmesi en çok bu kadar paket (~11 ms'lik) beklenir.
+ * Özgün hali tampon dolana dek (256 paket, 2,8 sn) bekliyordu: tek kayıp paket sesi o kadar kesiyordu. */
+#define RAOP_MAX_WAIT 20
 
 typedef struct {
     /* Data available */
@@ -243,11 +246,15 @@ raop_buffer_dequeue(raop_buffer_t *raop_buffer, unsigned int *length, uint32_t *
         /* If we do no resends, always return the first entry */
     } else if (!entry->filled) {
         /* Check how much we have space left in the buffer */
-        if (entry_count < RAOP_BUFFER_LENGTH) {
+        if (entry_count < RAOP_MAX_WAIT) {
             /* Return nothing and hope resend gets on time */
             return NULL;
         }
-        /* Risk of buffer overrun, return empty buffer */
+        /* Gelmeyecek: kayıp paketleri atla, ilk dolu pakete geç (last_seqnum her zaman doludur) */
+        while (!entry->filled && seqnum_cmp(raop_buffer->first_seqnum, raop_buffer->last_seqnum) < 0) {
+            raop_buffer->first_seqnum += 1;
+            entry = &raop_buffer->entries[raop_buffer->first_seqnum % RAOP_BUFFER_LENGTH];
+        }
     }
 
     /* Update buffer and validate entry */

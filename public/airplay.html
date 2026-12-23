@@ -48,8 +48,8 @@ const $ = id => document.getElementById(id);
 const cv = $('cv'), ctx = cv.getContext('2d', { alpha: false });
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const cid = Math.random().toString(36).slice(2);
-let img = null, seq = 0, showing = false, st = null, pending = false;
-let shown = 0, lastShownAt = 0, worstGap = 0;      // ölçüm: çizilen kare, en uzun duraklama
+let img = null, showing = false, st = null, pending = false;
+let shown = 0, lastShownAt = 0, worstGap = 0, gotBytes = 0;   // ölçüm: çizilen kare, en uzun duraklama, gelen veri
 
 function draw() {
   const dpr = window.devicePixelRatio || 1, W = Math.round(innerWidth * dpr), H = Math.round(innerHeight * dpr);
@@ -68,7 +68,7 @@ function show(on) {
   $('hud').style.display = on ? 'flex' : 'none';
   prev = null; soundUi();
   $('panel').style.display = on ? 'none' : 'block';
-  if (on) startSound(); else { img = null; seq = 0; lastShownAt = 0; stopSound(); }
+  if (on) startSound(); else { img = null; lastShownAt = 0; clearFrames(); clock.reset(); stopSound(); }
 }
 function decode(blob) {
   if (window.createImageBitmap) return createImageBitmap(blob);
@@ -80,8 +80,47 @@ function decode(blob) {
   });
 }
 
-// Üç istek art arda açık durur: biri yoldayken ya da çözülürken sıradaki kare beklemez. Kutu her isteğe en yeni
-// kareyi verir, yani tarayıcı yavaşsa ara kareler atlanır ve gecikme birikmez.
+// ---- Ortak saat ----
+// Görüntü ve ses iPhone'un zaman damgasıyla gelir. Wi-Fi paketleri düzensiz ulaştığından geldiği anda gösterilen
+// görüntü takılır, ses kopar. Bunun yerine her şey "damga + offset" anında oynatılır; offset, son saniyelerdeki en
+// yavaş parçaların da yetişeceği kadar büyük tutulur (bağlantı iyiyse küçülür).
+const clock = {
+  MIN: 120, MAX: 700,                                 // tampon sınırları (ms)
+  offset: null, floor: 0, samples: [],
+  reset() { this.offset = null; this.samples = []; },
+  /** Parça tam şimdi kullanıma hazır oldu; lead: hazır olduktan sonra gereken pay (ms) */
+  arrived(pts, lead, sound) {
+    const now = performance.now(), d = now - pts + lead;
+    if (this.offset != null && Math.abs(d - this.offset) > 3000) this.reset();   // saat değişti (yeni bağlantı)
+    this.samples.push([now, d, sound]);
+    if (this.offset == null) { this.floor = d; this.offset = d + 220; }
+  },
+  update() {
+    const old = performance.now() - 15000, s = this.samples;
+    let i = 0;
+    while (i < s.length && s[i][0] < old) i++;
+    if (i) s.splice(0, i);
+    if (s.length < 20) return;
+    const sorted = x => x.map(y => y[1]).sort((a, b) => a - b), at = (v, q) => v[Math.floor(v.length * q)];
+    const pic = sorted(s.filter(x => !x[2])), snd = sorted(s.filter(x => x[2]));
+    if (pic.length >= 10) this.floor = at(pic, 0.05);   // ekran durgunken kare gelmez: son bilinen değer kalır
+    const need = Math.max(pic.length ? at(pic, 0.99) : -Infinity, snd.length ? at(snd, 0.99) : -Infinity) + 20;
+    const want = Math.min(this.floor + this.MAX, Math.max(this.floor + this.MIN, need));
+    // Küçük adımlar: ses hızındaki değişim duyulmaz, görüntü sıçramaz
+    if (want > this.offset + 300) this.offset = want;
+    else if (want > this.offset) this.offset += Math.min(3, want - this.offset);
+    else if (want < this.offset - 30) this.offset -= 1;
+  },
+  buffer() { return this.offset == null ? 0 : this.offset - this.floor; },
+};
+setInterval(() => clock.update(), 250);
+
+// ---- Görüntü ----
+let frames = [], lastSeq = 0;                         // çözülmüş, zamanını bekleyen kareler (damga sırasıyla)
+function drop(f) { if (f.img.close) f.img.close(); }
+function clearFrames() { frames.forEach(drop); frames = []; lastSeq = 0; }
+
+// Üç istek art arda açık durur: biri yoldayken ya da çözülürken sıradaki kare beklemez
 async function frameLane(n) {
   await sleep(n * 30);
   for (;;) {
@@ -89,17 +128,17 @@ async function frameLane(n) {
     try {
       const r = await fetch('/api/box/airplay/frame?c=' + cid, { cache: 'no-store' });
       if (r.status === 200) {
-        const s = parseInt(r.headers.get('x-seq'), 10), t0 = performance.now();
-        const next = await decode(await r.blob());
-        if (s <= seq) { if (next.close) next.close(); continue; }   // daha yenisi çizildi
-        if (img && img.close) img.close();
-        img = next; seq = s;
-        const now = performance.now();
-        // Durgun ekranda kare gelmez; 1 sn'den uzun boşluk takılma sayılmaz
-        if (lastShownAt && now - lastShownAt < 1000) worstGap = Math.max(worstGap, now - lastShownAt);
-        lastShownAt = now; shown++;
-        show(true); draw();
-        videoMs += (Math.min(300, performance.now() - t0) - videoMs) * 0.05;
+        const s = parseInt(r.headers.get('x-seq'), 10), pts = parseFloat(r.headers.get('x-pts'));
+        const blob = await r.blob();
+        gotBytes += blob.size;
+        const f = { seq: s, pts, img: await decode(blob) };
+        clock.arrived(pts, 0);
+        if (s <= lastSeq && lastSeq - s < 1000) { drop(f); continue; }           // sırası geçti
+        let i = frames.length;
+        while (i && frames[i - 1].seq > s) i--;
+        frames.splice(i, 0, f);
+        if (frames.length > 30) drop(frames.shift());
+        show(true);
       } else if (r.status === 204 && r.headers.get('x-live') === '1') {
         /* ekran durgun: yeni kare yok, son görüntü kalır */
       } else if (r.status === 204) { show(false); await sleep(700); }
@@ -107,6 +146,21 @@ async function frameLane(n) {
     } catch (e) { await sleep(1000); }
   }
 }
+function tick() {
+  requestAnimationFrame(tick);
+  if (!frames.length || clock.offset == null) return;
+  const now = performance.now(), due = now - clock.offset + 8;                   // 8 ms: en yakın ekran tazelemesi
+  let f = null;
+  while (frames.length && frames[0].pts <= due) { if (f) drop(f); f = frames.shift(); }
+  if (!f) return;
+  if (img && img.close) img.close();
+  img = f.img; lastSeq = f.seq;
+  // Durgun ekranda kare gelmez; 1 sn'den uzun boşluk takılma sayılmaz
+  if (lastShownAt && now - lastShownAt < 1000) worstGap = Math.max(worstGap, now - lastShownAt);
+  lastShownAt = now; shown++;
+  draw();
+}
+requestAnimationFrame(tick);
 
 // ---- Kare sayıları: iPhone'un yolladığı / kutunun çözdüğü / burada çizilen ----
 let prev = null, history = [];
@@ -117,10 +171,11 @@ async function measure() {
     try {
       const s = await api('');
       st = s;
-      const cur = { t: s.now, f: s.frames, q: s.seq, d: shown };
+      const cur = { t: s.now, f: s.frames, q: s.seq, d: shown, b: gotBytes / 125000 };
       if (prev) {
         const k = 1000 / Math.max(1, cur.t - prev.t), n = x => Math.max(0, Math.round((cur[x] - prev[x]) * k));
         $('fps').textContent = 'iPhone ' + n('f') + ' · kutu ' + n('q') + ' · ekran ' + n('d') + ' kare/sn · en uzun duraklama ' + Math.round(worstGap) + ' ms'
+          + ' · tampon ' + Math.round(clock.buffer()) + ' ms · ' + n('b') + ' Mbit'
           + (img ? ' · ' + img.width + '×' + img.height : '');
       }
       prev = cur; worstGap = 0;
@@ -129,19 +184,21 @@ async function measure() {
 }
 
 // ---- Ses ----
-// Kutu, sesin görüntüye göre ne kadar bekletileceğini (gecikme) her parçayla yollar; kullanıcı ±50 ms ayarlayabilir.
+// Her parça iPhone'un zaman damgasıyla gelir ve görüntüyle aynı saate (clock) göre çalınır; kullanıcı ±50 ms ayarlayabilir.
 let ac = null, snd = null, muted = false, shift = 0;
 try { shift = parseInt(localStorage.getItem('airplay-shift'), 10) || 0; muted = localStorage.getItem('airplay-muted') === '1'; } catch (e) {}
-let videoMs = 20;                                     // karenin tarayıcıda alınıp çizilme süresi (ölçülür)
-const CHUNK_MS = 25;                                  // sesin kendi payı: parça biriktirme + çözücü gecikmesi
 function soundUi() {
   const on = ac && ac.state === 'running' && !muted;
   $('sound').style.display = showing && !muted && !on ? 'block' : 'none';
   $('mute').textContent = muted ? 'Sesi aç' : 'Sesi kapat';
   $('shift').textContent = (shift > 0 ? '+' : '') + shift + ' ms';
 }
+// Aynı tarayıcıda ikinci bir sekme açıksa ses yalnız son açılanda çalsın
+let tabs = null;
+try { tabs = new BroadcastChannel('airplay-ses'); tabs.onmessage = () => { if (snd) stopSound(); }; } catch (e) {}
 function startSound() {
   if (muted || snd) return soundUi();
+  if (tabs) tabs.postMessage(1);
   if (!ac) {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
@@ -168,36 +225,50 @@ function startSound() {
     }
   })();
 }
-function stopSound() { const s = snd; snd = null; if (s) s.ctrl.abort(); soundUi(); }
+function stopSound() { const s = snd; snd = null; if (s) { s.ctrl.abort(); if (s.last) try { s.last.stop(); } catch (e) {} } soundUi(); }
 function join(x, y) { const z = new Uint8Array(x.length + y.length); z.set(x); z.set(y, x.length); return z; }
 function feed(a, bytes) {
   let b = a.buf.length ? join(a.buf, bytes) : bytes;
-  while (b.length >= 8) {
-    const dv = new DataView(b.buffer, b.byteOffset, 8), len = dv.getUint32(0), delay = dv.getInt16(4);
-    if (b.length < 8 + len) break;
-    a.pend.push(b.slice(8, 8 + len)); a.pendN += len; a.delay = delay;
-    b = b.subarray(8 + len);
-    if (a.pendN >= 3840) { play(a, a.pend.length > 1 ? a.pend.reduce(join) : a.pend[0]); a.pend = []; a.pendN = 0; }
+  while (b.length >= 12) {
+    const dv = new DataView(b.buffer, b.byteOffset, 12), len = dv.getUint32(0), pts = dv.getFloat64(4);
+    if (b.length < 12 + len) break;
+    if (!a.pendN) a.pts = pts;
+    a.pend.push(b.slice(12, 12 + len)); a.pendN += len;
+    b = b.subarray(12 + len);
+    if (a.pendN >= 3840) { play(a, a.pend.length > 1 ? a.pend.reduce(join) : a.pend[0], a.pts); a.pend = []; a.pendN = 0; }
   }
   a.buf = b.slice();
 }
-function play(a, pcm) {
+function play(a, pcm, pts) {
   if (!ac || ac.state !== 'running') { a.next = 0; return; }
   const n = pcm.length >> 2, dv = new DataView(pcm.buffer, pcm.byteOffset, pcm.length);
-  const ab = ac.createBuffer(2, n, 48000), L = ab.getChannelData(0), R = ab.getChannelData(1);
-  for (let i = 0; i < n; i++) { L[i] = dv.getInt16(i * 4, true) / 32768; R[i] = dv.getInt16(i * 4 + 2, true) / 32768; }
-  const now = ac.currentTime, out = ac.outputLatency || ac.baseLatency || 0;
-  const want = Math.min(0.8, Math.max(0.06, (a.delay + videoMs - CHUNK_MS + shift) / 1000 - out));
-  a.want = want;
-  // Beklenen ile gerçek bekleme farkı kalıcıysa (ağ duraklaması, ayar değişikliği) bir kez düzelt
-  a.err += ((a.next - now - want) - a.err) * 0.05;
-  if (a.next < now + 0.01 || a.next > now + want + 0.4 || Math.abs(a.err) > 0.07) { a.next = now + want; a.err = 0; a.jumps = (a.jumps || 0) + 1; }
+  const out = (ac.outputLatency || ac.baseLatency || 0) * 1000;
+  clock.arrived(pts, Math.min(300, out) + Math.max(0, -shift) + 15, true);
+  const now = ac.currentTime, at = now + (pts + clock.offset + shift - out - performance.now()) / 1000;
+  // Küçük sapma duyulmayacak kadar az uzatıp kısaltarak (en çok %1,5), büyük sapma tek seferde düzeltilir
+  const err = a.next ? at - a.next : 0;
+  a.err = (a.err || 0) + (err - (a.err || 0)) * 0.1;
+  let m = n;
+  // Planlanmış sesin üstüne asla yenisi konmaz (çift ses olur): ses çok ilerideyse yetişene dek parça atlanır
+  if (a.err < -0.15 || a.skip) { a.skip = at < a.next; a.err = 0; if (a.skip) return; }
+  if (!a.next || a.next < now + 0.005 || a.err > 0.15) {
+    if (at < now + 0.005) return;                     // geç kaldı: çalma, sıradaki yetişir
+    if (a.next) a.jumps = (a.jumps || 0) + 1;
+    a.next = Math.max(at, a.next); a.err = 0;
+  } else if (Math.abs(a.err) > 0.004) m = n + Math.round(n * Math.max(-0.015, Math.min(0.015, a.err * 0.5)));
+  const ab = ac.createBuffer(2, m, 48000), L = ab.getChannelData(0), R = ab.getChannelData(1);
+  const s = (i, c) => dv.getInt16(i * 4 + c, true) / 32768;
+  for (let i = 0; i < m; i++) {
+    const p = m === n ? i : i * (n - 1) / (m - 1), k = Math.min(n - 1, Math.floor(p)), q = p - k, k1 = Math.min(n - 1, k + 1);
+    L[i] = s(k, 0) * (1 - q) + s(k1, 0) * q; R[i] = s(k, 2) * (1 - q) + s(k1, 2) * q;
+  }
   const src = ac.createBufferSource();
   src.buffer = ab; src.connect(ac.destination); src.start(a.next);
-  a.next += ab.duration; a.played = (a.played || 0) + 1;
+  a.last = src;
+  a.next += ab.duration; a.played = (a.played || 0) + 1; a.want = Math.round(a.err * 1000);
 }
 function save(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
-function setShift(d) { shift = Math.max(-500, Math.min(500, shift + d)); save('airplay-shift', shift); if (snd) snd.next = 0; soundUi(); }
+function setShift(d) { shift = Math.max(-500, Math.min(500, shift + d)); save('airplay-shift', shift); soundUi(); }
 $('earlier').onclick = () => setShift(-50);
 $('later').onclick = () => setShift(50);
 $('mute').onclick = () => { muted = !muted; save('airplay-muted', muted ? '1' : '0'); if (muted) stopSound(); else startSound(); };
@@ -235,7 +306,7 @@ function render(s, err) {
     'duyuru: ' + st.announces + ' · iPhone araması: ' + st.queries,
     'bağlantı: ' + st.connections + ' · gelen kare: ' + st.frames + ' · çözülen: ' + st.seq + ' · atılan: ' + st.dropped,
     'boyut: ' + st.width + '×' + st.height + ' · çözücü: ' + (st.decoder ? 'açık' : 'kapalı') + ' (' + st.ffStarts + ')',
-    'ses: ' + st.audioPackets + ' paket · tür ' + (st.audioType || '-') + ' · gecikme ' + st.audioDelayMs + ' + ' + (st.decodeMs || 0) + ' ms · düzey ' + Math.round(st.volume / 2.55) + '%',
+    'ses: ' + st.audioPackets + ' paket · tür ' + (st.audioType || '-') + ' · önde ' + st.audioDelayMs + ' ms · kutuda çözme ' + (st.decodeMs || 0) + ' ms · düzey ' + Math.round(st.volume / 2.55) + '%',
     '', ...(st.log || []).slice(-20)].join('\n');
 }
 $('btn').onclick = async () => {
