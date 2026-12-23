@@ -3874,7 +3874,7 @@ function setupDashcamButton() {
   d.title = 'Dashcam canlı görüntü';
   d.textContent = '📷 Dashcam';
   d.addEventListener('click', () => { location.href = '/dashcam'; });
-  const before = document.getElementById('box-screen-btn') || document.getElementById('box-settings-btn');
+  const before = document.getElementById('box-iphone-btn') || document.getElementById('box-settings-btn');
   if (before) bar.insertBefore(d, before); else bar.appendChild(d);
 }
 
@@ -3905,6 +3905,15 @@ function setupBoxMode(cfg) {
     e.textContent = 'Ekran';
     e.addEventListener('click', () => { location.href = '/ekran'; });
     bar.insertBefore(e, b);
+    // iPhone'un ekranı (Ekran Yansıtma → dedplay): görüntü ve ses /airplay sayfasında
+    const p = document.createElement('button');
+    p.id = 'box-iphone-btn';
+    p.className = 'tab-btn';
+    p.style.flex = '0 0 auto';
+    p.title = 'iPhone ekranını burada göster';
+    p.textContent = '📱 iPhone';
+    p.addEventListener('click', () => { location.href = '/airplay'; });
+    bar.insertBefore(p, e);
   }
   if (!cfg.jellyfinProxy && !cfg.jellyfinUrl) {
     const jf = document.getElementById('jellyfin');

@@ -20,18 +20,20 @@
   #hud { position: fixed; right: 10px; bottom: 10px; display: none; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end; font-size: 14px; color: #ccc; background: rgba(0,0,0,.65); border-radius: 12px; padding: 8px 12px; transition: opacity .3s; }
   #hud.dim { opacity: 0; pointer-events: none; }
   #hud button { min-height: 44px; padding: 6px 16px; background: #3a3a3c; }
-  #sound { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); display: none; min-height: 60px; padding: 14px 32px; font-size: 20px; box-shadow: 0 4px 24px rgba(0,0,0,.6); }
+  #sound { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); display: none; padding: 12px 26px; border-radius: 14px; font-size: 20px; background: rgba(0,0,0,.75); pointer-events: none; }
+  a.back { color: #eee; text-decoration: none; display: inline-flex; align-items: center; min-height: 44px; padding: 0 12px 0 0; }
 </style>
 </head>
 <body>
 <canvas id="cv"></canvas>
-<button id="sound">Sesi aç</button>
+<div id="sound">Ses için ekrana bir kez dokun</div>
 <div id="hud" class="dim">
+  <a class="back" href="/">← Player</a>
   <span id="fps"></span>
   <button id="earlier" title="Ses görüntüden geç geliyorsa">Ses erken</button><span id="shift">0 ms</span><button id="later" title="Ses görüntüden önce geliyorsa">Ses geç</button>
-  <button id="mute">Sesi kapat</button>
 </div>
 <div id="panel"><div class="in">
+  <a class="back" href="/">← Player</a>
   <h1>iPhone ekranı</h1>
   <div id="state">Kontrol ediliyor…</div>
   <button id="btn" disabled>Aç</button>
@@ -40,7 +42,7 @@
     <li>iPhone'da Denetim Merkezi → <b>Ekran Yansıtma</b> → <b>dedplay</b>.</li>
     <li>Görüntü bu sayfada kendiliğinden açılır.</li>
   </ol>
-  <p style="color:#a5a5aa;font-size:15px">Ses için sayfaya bir kez dokunman gerekir (tarayıcı kuralı). Görüntüdeyken ekrana dokununca ses ayarı ve kare sayıları çıkar.</p>
+  <p style="color:#a5a5aa;font-size:15px">Ses kendiliğinden başlar. Tarayıcı izin vermezse ekrana bir kez dokun. Görüntüdeyken dokununca ses eşleme ayarı ve kare sayıları çıkar.</p>
   <details id="det"><summary>Ayrıntı</summary><pre id="diag"></pre></details>
 </div></div>
 <script>
@@ -185,19 +187,18 @@ async function measure() {
 
 // ---- Ses ----
 // Her parça iPhone'un zaman damgasıyla gelir ve görüntüyle aynı saate (clock) göre çalınır; kullanıcı ±50 ms ayarlayabilir.
-let ac = null, snd = null, muted = false, shift = 0;
-try { shift = parseInt(localStorage.getItem('airplay-shift'), 10) || 0; muted = localStorage.getItem('airplay-muted') === '1'; } catch (e) {}
+let ac = null, snd = null, shift = 0;
+try { shift = parseInt(localStorage.getItem('airplay-shift'), 10) || 0; } catch (e) {}
 function soundUi() {
-  const on = ac && ac.state === 'running' && !muted;
-  $('sound').style.display = showing && !muted && !on ? 'block' : 'none';
-  $('mute').textContent = muted ? 'Sesi aç' : 'Sesi kapat';
+  const on = ac && ac.state === 'running';
+  $('sound').style.display = showing && !on ? 'block' : 'none';
   $('shift').textContent = (shift > 0 ? '+' : '') + shift + ' ms';
 }
 // Aynı tarayıcıda ikinci bir sekme açıksa ses yalnız son açılanda çalsın
 let tabs = null;
 try { tabs = new BroadcastChannel('airplay-ses'); tabs.onmessage = () => { if (snd) stopSound(); }; } catch (e) {}
 function startSound() {
-  if (muted || snd) return soundUi();
+  if (snd) return soundUi();
   if (tabs) tabs.postMessage(1);
   if (!ac) {
     const AC = window.AudioContext || window.webkitAudioContext;
@@ -271,7 +272,6 @@ function save(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
 function setShift(d) { shift = Math.max(-500, Math.min(500, shift + d)); save('airplay-shift', shift); soundUi(); }
 $('earlier').onclick = () => setShift(-50);
 $('later').onclick = () => setShift(50);
-$('mute').onclick = () => { muted = !muted; save('airplay-muted', muted ? '1' : '0'); if (muted) stopSound(); else startSound(); };
 let dimTimer = null;
 for (const ev of ['click', 'touchend', 'keydown']) addEventListener(ev, () => {
   if (showing) startSound();
