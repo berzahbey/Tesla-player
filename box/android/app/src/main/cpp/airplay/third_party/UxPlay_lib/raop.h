@@ -112,6 +112,7 @@ struct raop_callbacks_s {
     void  (*on_video_stop) (void *cls);
     void  (*on_video_acquire_playback_info) (void *cls, playback_info_t *playback_video);
     float  (*on_video_playlist_remove) (void *cls);
+    void  (*on_note) (void *cls, const char *what, const char *detail);  /* Tesla Player: sayfadaki günlük */
 };
 
 typedef struct raop_callbacks_s raop_callbacks_t;
@@ -123,6 +124,7 @@ airplay_video_t *airplay_video_init(raop_t *raop, unsigned short port, const cha
 char *raop_get_lang(raop_t *raop);
 uint64_t get_local_time();
 void raop_handle_eos(raop_t *raop);
+void raop_video_ended(raop_t *raop);   /* any thread: the player has played the current item to its end */
 
 RAOP_API raop_t *raop_init(raop_callbacks_t *callbacks);
 RAOP_API int raop_init2(raop_t *raop, int nohold, const char *device_id, const char *keyfile);

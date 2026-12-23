@@ -356,6 +356,13 @@ Java_nl_dedplay_teslaplayer_box_NativeBridge_nativeUpdatePlaybackInfo(
 
 extern "C"
 JNIEXPORT void JNICALL
+Java_nl_dedplay_teslaplayer_box_NativeBridge_nativeVideoEnded(JNIEnv *env, jobject thiz, jlong handle, jfloat duration) {
+    server_ctx_t *ctx = (server_ctx_t *)(intptr_t)handle;
+    if (ctx) android_callbacks_video_ended(&ctx->cb_ctx, duration);
+}
+
+extern "C"
+JNIEXPORT void JNICALL
 Java_nl_dedplay_teslaplayer_box_NativeBridge_nativeSetDefaultStreamValues(
         JNIEnv *env, jobject thiz, jint sampleRate, jint framesPerBurst) {
     audio_engine_set_default_stream_values(sampleRate, framesPerBurst);

@@ -3,6 +3,7 @@
  * All callbacks fire from RAOP's internal pthreads, so we AttachCurrentThread.
  */
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -59,6 +60,7 @@ void android_callbacks_init(android_callback_ctx_t *ctx, JNIEnv *env, jobject ca
     ctx->on_conn_init = (*env)->GetMethodID(env, cls, "onConnectionInit", "()V");
     ctx->on_conn_destroy = (*env)->GetMethodID(env, cls, "onConnectionDestroy", "()V");
     ctx->on_conn_reset = (*env)->GetMethodID(env, cls, "onConnectionReset", "(I)V");
+    ctx->on_log = (*env)->GetMethodID(env, cls, "onLog", "(Ljava/lang/String;)V");
     ctx->on_display_pin = (*env)->GetMethodID(env, cls, "onDisplayPin", "(Ljava/lang/String;)V");
     ctx->on_metadata = (*env)->GetMethodID(env, cls, "onMetadata", "([B)V");
     ctx->on_coverart = (*env)->GetMethodID(env, cls, "onCoverArt", "([B)V");
@@ -94,11 +96,21 @@ void android_callbacks_update_playback_info(android_callback_ctx_t *ctx, double 
     ctx->playback_duration = duration;
     ctx->playback_rate = rate;
     ctx->playback_ready = ready;
+    ctx->playback_ended = 0;
     if (ready && !ctx->play_ready) {
         ctx->play_ready = 1;
         pthread_cond_signal(&ctx->play_ready_cond);
     }
     pthread_mutex_unlock(&ctx->playback_info_lock);
+}
+
+/* the item has ended: until the client starts the next one, /playback-info says position = duration (as an Apple TV does) */
+void android_callbacks_video_ended(android_callback_ctx_t *ctx, double duration) {
+    android_callbacks_update_playback_info(ctx, duration, duration, 1.0f, 1);
+    pthread_mutex_lock(&ctx->playback_info_lock);
+    ctx->playback_ended = 1;
+    pthread_mutex_unlock(&ctx->playback_info_lock);
+    if (ctx->raop) raop_video_ended(ctx->raop);
 }
 
 /* --- RAOP callback implementations --- */
@@ -206,10 +218,27 @@ static void _video_pause(void *cls) { LOGI("video_pause"); }
 static void _video_resume(void *cls) { LOGI("video_resume"); }
 static void _conn_feedback(void *cls) { (void)cls; }
 static void _video_stop(void *cls);
+/* Tesla Player: sayfadaki günlüğe satır */
+static void _note(void *cls, const char *what, const char *detail) {
+    android_callback_ctx_t *ctx = (android_callback_ctx_t *)cls;
+    JNIEnv *env = _get_env(ctx);
+    if (!env) return;
+    char line[160];
+    int n = snprintf(line, sizeof(line), "%s", what);
+    for (; *detail && *detail != '?' && n < 120; detail++) if (*detail >= ' ' && *detail < 127) line[n++] = *detail;
+    line[n] = 0;
+    jstring s = (*env)->NewStringUTF(env, line);
+    (*env)->CallVoidMethod(env, ctx->callback_obj, ctx->on_log, s);
+    (*env)->DeleteLocalRef(env, s);
+}
 static void _video_reset(void *cls, reset_type_t t) {
     android_callback_ctx_t *ctx = (android_callback_ctx_t *)cls;
     LOGI("video_reset %d", t);
-    if (t == RESET_TYPE_HLS_SHUTDOWN || t == RESET_TYPE_HLS_EOS) {
+    static const char *why[] = { "yeni bağlantı oturumu devraldı", "yansıtma kapandı", "video kapandı",
+                                 "video sona erdi, iPhone'a bildirildi", "", "yansıtmadan videoya geçiş",
+                                 "telefon video bağlantısını kapattı" };
+    if ((unsigned)t < sizeof(why) / sizeof(why[0]) && why[t][0]) _note(cls, why[t], "");
+    if (t == RESET_TYPE_HLS_SHUTDOWN) {
         _video_stop(cls);
     }
     if (t == RESET_TYPE_HLS_CONN_CLOSED) {
@@ -352,7 +381,9 @@ static void _video_rate(void *cls, const float rate) {
 
 static void _video_stop(void *cls) {
     android_callback_ctx_t *ctx = (android_callback_ctx_t *)cls;
-    android_callbacks_update_playback_info(ctx, 0.0, -1.0, 0.0f, 0);
+    /* not -1: that makes the next /playback-info close the connection, but the YouTube app also stops an item
+       when it is about to send the next one */
+    android_callbacks_update_playback_info(ctx, 0.0, 0.0, 0.0f, 0);
     JNIEnv *env = _get_env(ctx);
     if (!env) return;
     (*env)->CallVoidMethod(env, ctx->callback_obj, ctx->on_video_stop);
@@ -366,8 +397,8 @@ static void _video_acquire_playback_info(void *cls, playback_info_t *info) {
     info->duration = ctx->playback_duration;
     info->rate = ctx->playback_rate;
     info->ready_to_play = ctx->playback_ready;
-    info->playback_buffer_empty = false;
-    info->playback_buffer_full = true;
+    info->playback_buffer_empty = ctx->playback_ended;
+    info->playback_buffer_full = !ctx->playback_ended;
     info->playback_likely_to_keep_up = true;
     info->seek_start = 0.0;
     info->seek_duration = ctx->playback_duration > 0.0 ? ctx->playback_duration : 0.0;
@@ -431,6 +462,7 @@ void android_callbacks_fill(raop_callbacks_t *cbs, android_callback_ctx_t *ctx) 
     cbs->on_video_stop = _video_stop;
     cbs->on_video_acquire_playback_info = _video_acquire_playback_info;
     cbs->on_video_playlist_remove = _video_playlist_remove;
+    cbs->on_note = _note;
     if (ctx->require_pin) {
         cbs->check_register = _check_register;
         cbs->register_client = _register_client;

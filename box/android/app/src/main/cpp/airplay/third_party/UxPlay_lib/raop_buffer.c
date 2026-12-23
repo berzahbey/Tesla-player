@@ -191,7 +191,12 @@ raop_buffer_enqueue(raop_buffer_t *raop_buffer, unsigned char *data, unsigned sh
 
     /* If this packet is too late, just skip it */
     if (!raop_buffer->is_empty && seqnum_cmp(seqnum, raop_buffer->first_seqnum) < 0) {
-        return 0;
+        if (!use_seqnum || seqnum_cmp(raop_buffer->first_seqnum, seqnum) < 2 * RAOP_BUFFER_LENGTH) {
+            return 0;
+        }
+        /* dedplay: bu kadar geri numara gecikme değil, yeni başlayan akış. Özgün hali numara eskisine
+         * yetişene dek her paketi atıyordu: ses dakikalarca kesiliyordu. */
+        raop_buffer_flush(raop_buffer, seqnum);
     }
 
     /* Check that there is always space in the buffer, otherwise flush */

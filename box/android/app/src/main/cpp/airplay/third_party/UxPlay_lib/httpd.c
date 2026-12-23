@@ -380,6 +380,10 @@ httpd_thread(void *arg)
         }
         MUTEX_UNLOCK(httpd->run_mutex);
 
+        if (httpd->callbacks.idle) {
+            httpd->callbacks.idle(httpd->callbacks.opaque);
+        }
+
         /* Set timeout value to 5ms */
         tv.tv_sec = 1;
         tv.tv_usec = 5000;
@@ -551,6 +555,8 @@ httpd_thread(void *arg)
                 }
                 if (recv_datalen == 0) {
                     httpd_remove_connection(httpd, connection, 0);
+                } else if (httpd->callbacks.conn_reverse_response) {
+                    httpd->callbacks.conn_reverse_response(connection->user_data);
                 }
                 continue;
             }

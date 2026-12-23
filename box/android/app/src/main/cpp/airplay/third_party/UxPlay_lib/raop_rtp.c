@@ -827,6 +827,8 @@ raop_rtp_stop(raop_rtp_t *raop_rtp)
 
     /* Flush buffer into initial state */
     raop_buffer_flush(raop_rtp->buffer, -1);
+    /* dedplay: yeni akışın zaman damgaları eski eşlemeyle hesaplanmasın */
+    raop_rtp->initial_sync = false;
 
     /* Mark thread as joined */
     MUTEX_LOCK(raop_rtp->run_mutex);

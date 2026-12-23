@@ -95,7 +95,7 @@ final class AirPlayReceiver {
     void note(String s) {
         synchronized (log) {
             log.addLast(new java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.ROOT).format(new java.util.Date()) + " " + s);
-            while (log.size() > 40) log.removeFirst();
+            while (log.size() > 80) log.removeFirst();
         }
     }
 
@@ -157,11 +157,15 @@ final class AirPlayReceiver {
         note("alıcı kapandı");
     }
 
+    /** Telefonun oynattığı kaçıncı video: YouTube reklamı da ayrı bir videodur */
+    private volatile int videoItem;
+
     /** Sayfadaki oynatıcının durumu: telefon bunu okuyup çubuğunu ilerletir. dur = -1: video bitti */
     private synchronized void playback(String query) {
         if (handle == 0) return;
         float pos = 0, dur = 0, rate = 0;
-        boolean ready = false;
+        boolean ready = false, ended = false;
+        int item = 0;
         for (String kv : query.split("&")) {
             int i = kv.indexOf('=');
             if (i < 0) continue;
@@ -171,10 +175,14 @@ final class AirPlayReceiver {
                 case "dur": dur = v; break;
                 case "rate": rate = v; break;
                 case "ready": ready = v > 0; break;
+                case "ended": ended = v > 0; break;
+                case "item": item = (int) v; break;
                 default: break;
             }
         }
-        bridge.nativeUpdatePlaybackInfo(handle, pos, dur, rate, ready);
+        if (item != videoItem) return;   // telefon bu arada sıradaki videoya (ya da reklama) geçti
+        if (ended) bridge.nativeVideoEnded(handle, dur);
+        else bridge.nativeUpdatePlaybackInfo(handle, pos, dur, rate, ready);
     }
 
     private void command(String cmd, Object... kv) {
@@ -364,7 +372,7 @@ final class AirPlayReceiver {
         void onCoverArt(byte[] d) {}
         void onProgress(long a, long b, long c) {}
         void onDacpId(String id, String remote) {}
-        void onVideoPlay(String url, float at) { note("video: oynat, " + (int) at + ". sn"); command("play", "url", url, "pos", at); }
+        void onVideoPlay(String url, float at) { note("video: oynat, " + (int) at + ". sn"); command("play", "url", url, "pos", at, "item", ++videoItem); }
         void onVideoScrub(float at) { command("scrub", "pos", at); }
         void onVideoRate(float rate) { command("rate", "rate", rate); }
         void onVideoStop() { note("video: durdur"); command("stop"); }

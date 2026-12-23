@@ -54,6 +54,7 @@
     <p style="margin:6px 0 12px;color:#a5a5aa;font-size:15px">1080p daha nettir. Görüntü takılırsa 720p'yi seç. Değiştirince iPhone'dan yeniden yansıtman gerekir.</p>
     <button id="q1080" class="off" disabled>1080p</button> <button id="q720" class="off" disabled>720p</button>
   </div>
+  <div id="ends" style="display:none;margin-top:14px;padding:14px 16px;border-radius:12px;background:#1c1c1e;font-size:15px"></div>
   <details id="det"><summary>Ayrıntı</summary><pre id="diag"></pre></details>
 </div></div>
 <video id="tv" controls playsinline></video>
@@ -299,7 +300,7 @@ for (const ev of ['click', 'touchend', 'keydown']) addEventListener(ev, () => {
 const tv = $('tv');
 let vid = null, vcmd = -1;
 function openTv(v) {
-  closeTv();
+  closeTv(true);
   vid = { ...v, blocked: false, error: '', hls: null };
   stopSound();
   tv.style.display = 'block'; tv.muted = false; tv.volume = v.volume / 255;
@@ -331,12 +332,13 @@ function playTv() {
     me.blocked = true; tv.muted = true; tv.play().catch(() => {}); soundUi();
   });
 }
-function closeTv() {
+function closeTv(next) {   // next: hemen ardından başka video (reklam) açılıyor, tam ekran bozulmasın
   if (!vid) return;
   const h = vid.hls;
   vid = null;
   if (h) h.destroy();
   tv.onerror = null; tv.pause(); tv.removeAttribute('src'); tv.load();
+  if (next) return;
   tv.style.display = 'none';
   soundUi(); if (showing) startSound();
 }
@@ -390,13 +392,17 @@ function render(s, err) {
   for (const [id, on] of [['q1080', st && st.hd], ['q720', st && !st.hd]]) { $(id).disabled = pending || !st; $(id).className = on ? '' : 'off'; }
   if (st && st.hdNote && !e && !pending) { el.textContent = st.hdNote; el.className = ''; }
   if (st && st.videoNote && !e && !pending) { el.textContent = 'YouTube videosu: ' + st.videoNote; el.className = 'bad'; }
+  const last = st && (st.ends || []).slice(-3).reverse(), clk = t => new Date(t).toLocaleTimeString('tr', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  $('ends').style.display = last && last.length ? 'block' : 'none';
+  if (last) $('ends').textContent = 'Son bitişler: ' + last.map(x => clk(x.at) + ' ' + x.what + ' (' + (x.secs > 90 ? Math.round(x.secs / 60) + ' dk' : x.secs + ' sn') + ' sürdü): ' + x.why).join(' · ');
   if (st) $('diag').textContent = [
     'hotspot adresi: ' + (st.iface || 'yok') + ' · kapı: ' + (st.port || '-'),
     'duyuru: ' + st.announces + ' · iPhone araması: ' + st.queries,
     'bağlantı: ' + st.connections + ' · gelen kare: ' + st.frames + ' · çözülen: ' + st.seq + ' · atılan: ' + st.dropped,
     'boyut: ' + st.width + '×' + st.height + ' · çözücü: ' + (st.decoder ? 'açık' : 'kapalı') + ' (' + st.ffStarts + ')',
     'ses: ' + st.audioPackets + ' paket · tür ' + (st.audioType || '-') + ' · önde ' + st.audioDelayMs + ' ms · kutuda çözme ' + (st.decodeMs || 0) + ' ms · düzey ' + Math.round(st.volume / 2.55) + '%',
-    '', ...(st.log || []).slice(-20)].join('\n');
+    '', ...(st.log || []).slice(-20),
+    ...(st.ends || []).slice(-3).flatMap(x => ['', '— ' + clk(x.at) + ' ' + x.what + ' bitti: ' + x.why, ...x.log])].join('\n');
 }
 async function change(p) {
   pending = true; render();

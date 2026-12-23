@@ -143,6 +143,18 @@ module.exports = function airplay(app, { ffSpawn, FFMPEG_BIN, PUBLIC_DIR, DATA_D
     });
   }
 
+  // ---- Kopma günlüğü: her yansıtma/video neden ve ne zaman bitti (kutu yeniden başlasa da kalır) ----
+  const ENDS = path.join(DATA_DIR, 'airplay-ends.json');
+  let ends = [];
+  try { ends = JSON.parse(fs.readFileSync(ENDS, 'utf8')); } catch {}
+  async function noteEnd(what, why, since) {
+    const e = { at: Date.now(), what, why, secs: Math.round((Date.now() - since) / 1000), log: [] };
+    ends.push(e); ends = ends.slice(-10);
+    await new Promise(r => setTimeout(r, 1500));    // alıcının günlüğü biraz sonra tamamlanıyor
+    try { e.log = ((await call(RECEIVER_PORT, 'GET', '/status')).log || []).slice(-10); } catch (x) { e.log = ['alıcıya ulaşılamadı: ' + x.message]; }
+    fs.writeFile(ENDS, JSON.stringify(ends), () => {});
+  }
+
   // ---- Duyuru ----
   let sock = null, sockIp = null, rx = null, announceTimer = null;
   function closeSockets() {
@@ -186,7 +198,7 @@ module.exports = function airplay(app, { ffSpawn, FFMPEG_BIN, PUBLIC_DIR, DATA_D
   // ---- Görüntü ----
   let video = null;                   // alıcıya açık /video bağlantısı
   let ff = null, sps = null;
-  let recent = [], seq = 0, live = false, ffStarts = 0, dropped = 0;
+  let recent = [], seq = 0, live = false, liveAt = 0, ffStarts = 0, dropped = 0;
   let decodeMs = 0, sent = [], spare = 0, outN = 0;   // çözücüdeki kareler [{ at, pts }], çözülme süresi
   // İzleyen her sayfa birkaç isteği art arda açık tutar; her isteğe SIRADAKİ kare gider (kareler zamanında
   // çizilsin diye sayfada kısa bir tampon var, araları atlamak takılma demek). Çok geride kalan sayfa öne alınır.
@@ -258,11 +270,14 @@ module.exports = function airplay(app, { ffSpawn, FFMPEG_BIN, PUBLIC_DIR, DATA_D
     }
     if (!ff) { dropped++; return; }                 // anahtar kare gelmeden çözülemez
     if (ff.stdin.writableLength > MAX_PENDING) { lastError = 'Kutu görüntüyü yetiştiremedi'; dropped++; return stopDecoder(); }
-    live = true;
+    if (!live) { live = true; liveAt = Date.now(); }
     sent.push({ at: Date.now(), pts });
     ff.stdin.write(Buffer.concat([b, AUD]));        // tek yazma: ayrı yazılınca ffmpeg bir kare geride kalıyor
   }
-  function endMirror() { live = false; recent = []; stopDecoder(); stopAudio(); wake(); }
+  function endMirror(why) {
+    if (live) noteEnd('yansıtma', why || 'iPhone tarafı bitirdi', liveAt);
+    live = false; recent = []; stopDecoder(); stopAudio(); wake();
+  }
 
   // ---- Ses ----
   let af = null, afType = 0, afN = 0, afGain = 1, afStarts = 0;
@@ -323,33 +338,40 @@ module.exports = function airplay(app, { ffSpawn, FFMPEG_BIN, PUBLIC_DIR, DATA_D
   const unb64 = s => Buffer.from(String(s || ''), 'base64url').toString('utf8');
   const isList = u => /\.m3u8(\?|$)/i.test(u);
   function bump() { cmdN++; for (const w of playerWait.splice(0)) w(); }
-  function setPlayer(p) { if (!p && !player) return; player = p; bump(); }
+  function setPlayer(p, why) {
+    if (!p && !player) return;
+    if (p && player) p.began = player.began;    // araya giren reklam aynı izlemenin parçası
+    if (!p) noteEnd('video', why || 'alıcı kapandı', player.began);
+    player = p; bump();
+  }
   function onCommand(c) {
     if (c.cmd === 'play') {
       const u = new URL(c.url);
       videoNote = '';
       setPlayer({
-        id: ++playerN, src: mediaUrl(u.href), list: isList(u.pathname), start: c.pos > 0 ? c.pos : 0,
-        seekN: 0, seek: 0, rateN: 0, rate: 1, volume: 255, page: '', at: Date.now(),
+        id: ++playerN, item: c.item || 0, ended: 0, src: mediaUrl(u.href), list: isList(u.pathname), start: c.pos > 0 ? c.pos : 0,
+        seekN: 0, seek: 0, rateN: 0, rate: 1, volume: 255, page: '', at: Date.now(), began: Date.now(),
       });
     } else if (!player) return;
     else if (c.cmd === 'scrub') { player.seekN++; player.seek = c.pos; bump(); }
     else if (c.cmd === 'rate') { player.rateN++; player.rate = c.rate; bump(); }
     else if (c.cmd === 'volume') { player.volume = c.volume; bump(); }
-    else if (c.cmd === 'stop') setPlayer(null);
+    else if (c.cmd === 'stop') setPlayer(null, 'iPhone tarafı durdurdu');
   }
   // Sayfa kapandıysa telefon "oynuyor" sanmasın: son konumda duraklat
   setInterval(() => {
-    if (player && player.last && Date.now() - player.at > 5000) { report(player.last.pos, player.last.dur, 0, true); player.last = null; }
+    // Video bitti, telefon sıradakini yollamadı
+    if (player && player.ended && Date.now() - player.ended > 60000) return setPlayer(null, 'video bitti, iPhone sıradakini yollamadı');
+    if (player && !player.ended && player.last && Date.now() - player.at > 5000) { report(player.item, player.last.pos, player.last.dur, 0, true); player.last = null; }
   }, 2000).unref();
-  const report = (pos, dur, rate, ready) => call(RECEIVER_PORT, 'POST',
-    `/playback?pos=${pos.toFixed(3)}&dur=${dur.toFixed(3)}&rate=${rate}&ready=${ready ? 1 : 0}`).catch(() => {});
+  const report = (item, pos, dur, rate, ready) => call(RECEIVER_PORT, 'POST',
+    `/playback?item=${item}&pos=${pos.toFixed(3)}&dur=${dur.toFixed(3)}&rate=${rate}&ready=${ready ? 1 : 0}`).catch(() => {});
 
   /** Sayfanın kullanacağı adres: alıcının listeleri (localhost) /hls, internetteki dosyalar imzalı /media üzerinden */
   function mediaUrl(u) {
     const p = new URL(u);
     if ((p.hostname === 'localhost' || p.hostname === '127.0.0.1') && adv && +p.port === adv.port)
-      return '/api/box/airplay/hls?p=' + b64(u.slice(p.origin.length));
+      return '/api/box/airplay/hls?n=' + playerN + '&p=' + b64(u.slice(p.origin.length));
     return '/api/box/airplay/media?u=' + b64(u) + '&s=' + sign(u);
   }
   function rewriteList(text, base) {
@@ -423,9 +445,9 @@ module.exports = function airplay(app, { ffSpawn, FFMPEG_BIN, PUBLIC_DIR, DATA_D
     });
     r.setNoDelay(true);
     r.on('error', done);
-    function done() { if (video === r) { video = null; endMirror(); setPlayer(null); } }
+    function done() { if (video === r) { video = null; const w = 'alıcı süreci ile bağlantı koptu'; endMirror(w); setPlayer(null, w); } }
   }
-  function closeVideo() { const r = video; video = null; if (r) r.destroy(); endMirror(); setPlayer(null); }
+  function closeVideo() { const r = video; video = null; if (r) r.destroy(); endMirror('alıcı kapatıldı'); setPlayer(null, 'alıcı kapatıldı'); }
 
   // ---- Açma / kapama / ayakta tutma ----
   let busy = null;
@@ -492,7 +514,7 @@ module.exports = function airplay(app, { ffSpawn, FFMPEG_BIN, PUBLIC_DIR, DATA_D
       width: s.width || 0, height: s.height || 0, lastFrameAgoMs: s.lastFrameAgoMs == null ? -1 : s.lastFrameAgoMs,
       audioPackets: s.audioPackets || 0, audioType: s.audioType || 0, audioDelayMs: s.audioDelayMs || 0,
       volume: s.volume == null ? 255 : s.volume, audioStarts: afStarts, decodeMs: Math.round(decodeMs), now: Date.now(),
-      live, seq, decoder: !!ff, ffStarts, dropped, log: s.log || [],
+      ends, live, seq, decoder: !!ff, ffStarts, dropped, log: s.log || [],
     };
   }
 
@@ -566,14 +588,19 @@ module.exports = function airplay(app, { ffSpawn, FFMPEG_BIN, PUBLIC_DIR, DATA_D
   app.get('/api/box/airplay/player', (req, res) => {
     noStore(res);
     const q = req.query, num = k => { const n = parseFloat(q[k]); return Number.isFinite(n) ? n : 0; };
-    if (player && +q.id === player.id) {
+    if (player && +q.id === player.id && !player.ended) {
       // Birden çok sayfa açıksa telefona yalnız biri konum bildirir
       if (!player.page || player.page === q.c || Date.now() - player.at > 4000) {
         player.page = String(q.c); player.at = Date.now();
         if (q.error) videoNote = String(q.error).slice(0, 200);
-        if (q.ended === '1' || q.error) { report(0, -1, 0, false); setPlayer(null); }
+        if (q.error) { report(player.item, 0, -1, 0, false); setPlayer(null, 'sayfa: ' + videoNote); }
+        else if (q.ended === '1') {
+          // Reklam ya da video sonuna geldi: telefona bildir, bağlantı açık kalsın; sıradakini telefon yollar
+          player.ended = Date.now();
+          call(RECEIVER_PORT, 'POST', `/playback?item=${player.item}&ended=1&dur=${num('dur').toFixed(3)}`).catch(() => {});
+        }
         else {
-          report(num('pos'), num('dur'), num('rate'), q.ready === '1');
+          report(player.item, num('pos'), num('dur'), num('rate'), q.ready === '1');
           player.last = q.ready === '1' ? { pos: num('pos'), dur: num('dur') } : null;
         }
       }
@@ -581,7 +608,7 @@ module.exports = function airplay(app, { ffSpawn, FFMPEG_BIN, PUBLIC_DIR, DATA_D
     const reply = () => {
       clearTimeout(timer);
       const p = player;
-      res.json({ cmd: cmdN, note: videoNote, video: p && { id: p.id, src: p.src, list: p.list, start: p.start, seekN: p.seekN, seek: p.seek, rateN: p.rateN, rate: p.rate, volume: p.volume } });
+      res.json({ cmd: cmdN, note: videoNote, video: p && { id: p.id, src: p.src, list: p.list, start: p.start, ended: !!p.ended, seekN: p.seekN, seek: p.seek, rateN: p.rateN, rate: p.rate, volume: p.volume } });
     };
     let timer = null;
     if (+q.cmd !== cmdN) return reply();
@@ -592,8 +619,9 @@ module.exports = function airplay(app, { ffSpawn, FFMPEG_BIN, PUBLIC_DIR, DATA_D
   });
   app.get('/api/box/airplay/hls', async (req, res) => {
     noStore(res);
-    const p = unb64(req.query.p);
-    if (!player || !adv || !adv.port || p[0] !== '/' || /[\r\n ]/.test(p)) return res.status(404).end();
+    // Reklamın ve videonun listeleri aynı adreste: n, eski sayfanın yenisinin listesini almasını önler
+    const p = unb64(req.query.p), id = +req.query.n;
+    if (!player || player.id !== id || !adv || !adv.port || p[0] !== '/' || /[\r\n ]/.test(p)) return res.status(404).end();
     try {
       let text = null;
       for (let i = 0; i < 15 && !text && !res.destroyed; i++) {

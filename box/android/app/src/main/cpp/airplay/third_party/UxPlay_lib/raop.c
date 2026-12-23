@@ -89,6 +89,7 @@ struct raop_s {
     bool hls_support;
     bool hls_pending;
     void *video_play_conn;
+    volatile bool eos_pending;
   
     /* used in digest authentication */
     char *nonce;
@@ -125,6 +126,23 @@ typedef struct raop_conn_s raop_conn_t;
 
 #include "raop_handlers.h"
 #include "http_handlers.h"
+
+static void
+conn_reverse_response(void *ptr) {
+    raop_reverse_response(((raop_conn_t *) ptr)->raop);
+}
+
+static void
+httpd_idle(void *opaque) {
+    raop_t *raop = opaque;
+    if (raop->eos_pending) {
+        raop->eos_pending = false;
+        if (!hls_fcup_in_progress) {
+            raop_handle_eos(raop);
+        }
+    }
+    reverse_queue_flush(raop);
+}
 
 static void *
 conn_init(void *opaque, unsigned char *local, int locallen, unsigned char *remote, int remotelen, unsigned int zone_id) {
@@ -268,7 +286,11 @@ conn_request(void *ptr, http_request_t *request, http_response_t **response) {
     const char *host = http_request_get_header(request, "Host");
     hls_request =  (host && !cseq && !client_session_id);
 
-    if (conn->connection_type == CONNECTION_TYPE_UNKNOWN) {
+    /* dedplay: özgün halinde her yeni RTSP bağlantısı süren oturumu kapatıyordu. Aynı ağdaki Mac/iPhone alıcının
+     * kim olduğuna bakmak için (GET /info) kendiliğinden bağlanabiliyor: yansıtma ve video ortada kopuyordu.
+     * Bağlantı ancak oturum kurarken (SETUP) öncekinin yerini alır; o ana kadar türü belirsiz kalır. */
+    bool only_asking = (cseq || ble) && strcmp(method, "SETUP");
+    if (conn->connection_type == CONNECTION_TYPE_UNKNOWN && !only_asking) {
         if (cseq || ble) {
             if (httpd_count_connection_type(raop->httpd, CONNECTION_TYPE_RAOP)) {
                 char ipaddr[40] = { '\0' };
@@ -401,6 +423,10 @@ conn_request(void *ptr, http_request_t *request, http_response_t **response) {
     }
 
     logger_log(raop->logger, LOGGER_DEBUG, "Handling request %s with URL %s", method, url);
+    if (conn->connection_type == CONNECTION_TYPE_AIRPLAY && raop->callbacks.on_note &&
+        strcmp(url, "/playback-info") && strcmp(url, "/action")) {
+        raop->callbacks.on_note(raop->callbacks.cls, "iPhone: ", url);
+    }
     raop_handler_t handler = NULL;
     if (!hls_request && !strcmp(protocol, "RTSP/1.0")) {
         if (!strcmp(method, "POST")) {
@@ -688,6 +714,8 @@ raop_init2(raop_t *raop, int nohold, const char *device_id, const char *keyfile)
     httpd_cbs.conn_init = &conn_init;
     httpd_cbs.conn_request = &conn_request;
     httpd_cbs.conn_destroy = &conn_destroy;
+    httpd_cbs.conn_reverse_response = &conn_reverse_response;
+    httpd_cbs.idle = &httpd_idle;
 
     /* Initialize the http daemon, (this will take a copy of httpd_cbs) */
     httpd = httpd_init(raop->logger, &httpd_cbs, nohold);
@@ -887,12 +915,20 @@ void raop_destroy_airplay_video(raop_t *raop, int id) {
 
 void raop_handle_eos(raop_t *raop) {
     int id = raop->current_video;
-    assert (id >= 0);
+    if (id < 0 || !raop->airplay_video[id]) {
+        return;
+    }
+    /* tell the client, so that it sends the next item (UxPlay PR 659); its connections stay open */
+    reverse_video_item_ended(raop, event_session_id > 0 ? event_session_id : 1,
+                             get_playback_uuid(raop->airplay_video[id]), get_apple_session_id(raop->airplay_video[id]));
     raop_destroy_airplay_video(raop, id);
     raop->current_video = -1;
-    raop->video_play_conn = NULL;
     /* reset video without deleting raop->airplay_video */
     raop->callbacks.video_reset(raop->callbacks.cls, RESET_TYPE_HLS_EOS);
+}
+
+void raop_video_ended(raop_t *raop) {
+    raop->eos_pending = true;
 }
 
 uint64_t get_local_time() {
