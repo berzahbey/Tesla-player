@@ -1,0 +1,296 @@
+package nl.dedplay.teslaplayer.box;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
+import java.util.ArrayDeque;
+import java.util.Map;
+
+/**
+ * AirPlay ekran yansıtma alıcısı: iPhone'un H.264 görüntüsünü alır, Node'a (airplay.js) olduğu gibi verir.
+ * Yalnızca 127.0.0.1:8082'de konuşur: /status, /start, /stop, /video. Listede görünme duyurusunu Node yapar,
+ * çünkü Android'in kendi duyurusu (NsdManager) kutunun kendi hotspot'unu ağ saymayabiliyor.
+ *
+ * /video: süren akış, her parça [uzunluk 4 bayt][işaret 1 bayt][veri]. İşaret 0 = H.264 kare, 1 = yansıtma bitti
+ * (veri yok), 2 = canlı tutma (veri yok).
+ */
+final class AirPlayReceiver {
+    static final int PORT = 8082;
+    static final String NAME = "dedplay";
+    private static final int[] AIRPLAY_PORTS = {7000, 7100, 7200};   // 7000 doluysa (ör. AirScreen açık) sıradaki
+    private static final int MAX_QUEUE = 16 * 1024 * 1024;
+    private static final byte[] NONE = new byte[0];
+
+    private static final class Packet {
+        final int flag; final byte[] data;
+        Packet(int flag, byte[] data) { this.flag = flag; this.data = data; }
+    }
+
+    private final File dir;
+    private final NativeBridge bridge = new NativeBridge();
+    private final Callbacks callbacks = new Callbacks();
+    private final ArrayDeque<String> log = new ArrayDeque<>();
+
+    private long handle = 0;
+    private int port = 0;
+    private String error = "";
+
+    // Görüntü kuyruğu (tek dinleyici: Node). Her yeni dinleyici öncekinin yerine geçer.
+    private final Object qLock = new Object();
+    private ArrayDeque<Packet> queue = new ArrayDeque<>();
+    private int queued = 0;
+    private int listener = 0;       // 0 = dinleyen yok
+    private int listenerSeq = 0;
+
+    private volatile int connections = 0;
+    private volatile boolean mirroring = false;
+    private volatile long frames = 0, bytes = 0, lastFrameAt = 0;
+    private volatile int width = 0, height = 0;
+
+    AirPlayReceiver(File dir) { this.dir = dir; }
+
+    void note(String s) {
+        synchronized (log) {
+            log.addLast(new java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.ROOT).format(new java.util.Date()) + " " + s);
+            while (log.size() > 40) log.removeFirst();
+        }
+    }
+
+    // ---- Alıcı ----
+
+    private byte[] hwAddr() throws Exception {
+        File f = new File(dir, "airplay.id");
+        byte[] a = new byte[6];
+        if (f.length() == 6) {
+            try (FileInputStream in = new FileInputStream(f)) { if (in.read(a) == 6) return a; }
+        }
+        new SecureRandom().nextBytes(a);
+        a[0] = (byte) ((a[0] & 0xFC) | 0x02);   // yerel, tekil adres
+        try (FileOutputStream o = new FileOutputStream(f)) { o.write(a); }
+        return a;
+    }
+
+    synchronized void start() throws Exception {
+        if (handle != 0) return;
+        error = "";
+        try {
+            NativeBridge.load();
+        } catch (Throwable e) {
+            error = "AirPlay kütüphanesi yüklenemedi: " + e.getMessage();
+            throw new Exception(error);
+        }
+        byte[] hw = hwAddr();
+        String key = new File(dir, "airplay.pem").getAbsolutePath();
+        for (int p : AIRPLAY_PORTS) {
+            long h = bridge.nativeInit(callbacks, hw, NAME, key, true, false);
+            if (h == 0) { error = "AirPlay alıcısı kurulamadı"; throw new Exception(error); }
+            bridge.nativeSetH265Enabled(h, false);
+            bridge.nativeSetHlsEnabled(h, false);
+            bridge.nativeSetPlist(h, "maxFPS", 30);
+            bridge.nativeSetDisplaySize(h, 1280, 720, 30);
+            int got = bridge.nativeStart(h, p);
+            if (got > 0) {
+                handle = h; port = got;
+                note("alıcı açıldı, kapı " + got);
+                return;
+            }
+            bridge.nativeDestroy(h);
+            note("kapı " + p + " dolu");
+        }
+        error = "AirPlay kapısı açılamadı (başka bir AirPlay uygulaması mı açık?)";
+        throw new Exception(error);
+    }
+
+    synchronized void stop() {
+        if (handle == 0) return;
+        long h = handle;
+        handle = 0; port = 0;
+        bridge.nativeStop(h);
+        bridge.nativeDestroy(h);
+        connections = 0;
+        if (mirroring) { mirroring = false; push(new Packet(1, NONE)); }
+        note("alıcı kapandı");
+    }
+
+    private static JSONObject txt(Map<String, String> m) throws Exception {
+        JSONObject o = new JSONObject();
+        if (m != null) for (Map.Entry<String, String> e : m.entrySet()) o.put(e.getKey(), e.getValue());
+        return o;
+    }
+
+    synchronized JSONObject status() throws Exception {
+        JSONObject o = new JSONObject().put("running", handle != 0).put("name", NAME).put("error", error)
+                .put("connections", connections).put("mirroring", mirroring).put("frames", frames).put("bytes", bytes)
+                .put("width", width).put("height", height)
+                .put("lastFrameAgoMs", lastFrameAt == 0 ? -1 : System.currentTimeMillis() - lastFrameAt);
+        if (handle != 0) {
+            o.put("port", port).put("raopName", bridge.nativeGetRaopServiceName(handle))
+                    .put("airplayTxt", txt(bridge.nativeGetAirplayTxtRecords(handle)))
+                    .put("raopTxt", txt(bridge.nativeGetRaopTxtRecords(handle)));
+        }
+        JSONArray l = new JSONArray();
+        synchronized (log) { for (String s : log) l.put(s); }
+        return o.put("log", l);
+    }
+
+    // ---- Görüntü kuyruğu ----
+
+    private void push(Packet p) {
+        synchronized (qLock) {
+            if (listener == 0) return;
+            if (queued + p.data.length > MAX_QUEUE) {
+                // Node yetişemiyor: ara kare atılırsa görüntü bozulur, bağlantıyı kapatıp baştan başlat
+                note("görüntü kuyruğu doldu, akış kesildi");
+                queue = new ArrayDeque<>(); queued = 0; listener = 0;
+            } else {
+                queue.addLast(p); queued += p.data.length;
+            }
+            qLock.notifyAll();
+        }
+    }
+
+    private void streamVideo(OutputStream raw) throws Exception {
+        DataOutputStream os = new DataOutputStream(new BufferedOutputStream(raw, 65536));
+        os.write("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nConnection: close\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
+        os.flush();
+        int me;
+        synchronized (qLock) {
+            me = listener = ++listenerSeq;
+            queue = new ArrayDeque<>(); queued = 0;
+            qLock.notifyAll();
+        }
+        try {
+            while (true) {
+                Packet p;
+                boolean more;
+                synchronized (qLock) {
+                    if (listener == me && queue.isEmpty()) qLock.wait(2000);
+                    if (listener != me) return;
+                    p = queue.pollFirst();
+                    if (p != null) queued -= p.data.length;
+                    more = !queue.isEmpty();
+                }
+                if (p == null) p = new Packet(2, NONE);
+                os.writeInt(p.data.length);
+                os.writeByte(p.flag);
+                os.write(p.data);
+                if (!more) os.flush();
+            }
+        } finally {
+            synchronized (qLock) { if (listener == me) { listener = 0; queue = new ArrayDeque<>(); queued = 0; } }
+        }
+    }
+
+    // ---- Yerel kapı ----
+
+    void serve() {
+        while (true) {
+            try (ServerSocket ss = new ServerSocket(PORT, 16, InetAddress.getByName("127.0.0.1"))) {
+                //noinspection InfiniteLoopStatement
+                while (true) {
+                    final Socket s = ss.accept();
+                    Thread t = new Thread(() -> handle(s), "airplay-gate");
+                    t.setDaemon(true);
+                    t.start();
+                }
+            } catch (Throwable e) {
+                note("yerel kapı: " + e);
+                try { Thread.sleep(3000); } catch (InterruptedException ignored) { return; }
+            }
+        }
+    }
+
+    private void handle(Socket s) {
+        try (Socket sock = s) {
+            sock.setSoTimeout(15000);
+            InputStream in = new BufferedInputStream(sock.getInputStream());
+            ByteArrayOutputStream head = new ByteArrayOutputStream();
+            int ch, nl = 0;
+            while (nl < 2 && (ch = in.read()) != -1 && head.size() < 8192) {
+                if (ch == '\n') nl++; else if (ch != '\r') nl = 0;
+                head.write(ch);
+            }
+            String[] req = head.toString("UTF-8").split(" ", 3);
+            if (req.length < 3) return;
+            boolean post = "POST".equals(req[0]);
+            String path = req[1];
+            OutputStream os = sock.getOutputStream();
+            if (path.equals("/video")) {
+                sock.setTcpNoDelay(true);
+                try { streamVideo(os); } catch (java.io.IOException ignored) { /* Node ayrıldı */ }
+                return;
+            }
+            int code = 200;
+            JSONObject res;
+            try {
+                if (path.equals("/start") && post) { start(); res = status(); }
+                else if (path.equals("/stop") && post) { stop(); res = status(); }
+                else if (path.equals("/status")) res = status();
+                else { code = 404; res = new JSONObject().put("error", "Bilinmeyen komut"); }
+            } catch (Throwable e) {
+                code = 500;
+                res = new JSONObject().put("error", e.getMessage() != null ? e.getMessage() : e.toString());
+            }
+            byte[] out = res.toString().getBytes(StandardCharsets.UTF_8);
+            os.write(("HTTP/1.1 " + code + " OK\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: "
+                    + out.length + "\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+            os.write(out);
+            os.flush();
+        } catch (Throwable e) {
+            note("istek: " + e);
+        }
+    }
+
+    /**
+     * Yerel kodun çağırdığı yöntemler. Hepsi adıyla ve imzasıyla aranır; biri eksik olursa kütüphane çöker.
+     * Sesle, kapak resmiyle ve video bağlantısıyla ilgili olanlar şimdilik boş.
+     */
+    @SuppressWarnings("unused")
+    final class Callbacks {
+        void onVideoData(byte[] data, long ntpTimeNs, boolean isH265) {
+            frames++; bytes += data.length; lastFrameAt = System.currentTimeMillis();
+            if (!isH265) push(new Packet(0, data));
+        }
+        void onVideoSize(float srcW, float srcH, float w, float h) {
+            if (w > 0 && h > 0) { width = (int) w; height = (int) h; }
+            note("görüntü boyutu " + (int) srcW + "x" + (int) srcH + " -> " + (int) w + "x" + (int) h);
+        }
+        void onMirrorRunning(boolean running) {
+            mirroring = running;
+            note(running ? "yansıtma başladı" : "yansıtma bitti");
+            if (!running) push(new Packet(1, NONE));
+        }
+        synchronized void onConnectionInit() { connections++; note("iPhone bağlantısı açıldı (" + connections + ")"); }
+        synchronized void onConnectionDestroy() { if (connections > 0) connections--; note("iPhone bağlantısı kapandı (" + connections + ")"); }
+        void onConnectionReset(int reason) { note("bağlantı sıfırlandı: " + reason); }
+        void onLog(String msg) { note(msg); }
+        void onAudioFormat(int ct, int spf, boolean usingScreen) { note("ses biçimi ct=" + ct + " spf=" + spf); }
+        void onAudioTeardown() {}
+        void onClientVolume(float db) {}
+        float onClientVolumeQuery() { return 0f; }
+        void onDisplayPin(String pin) {}
+        void onMetadata(byte[] d) {}
+        void onCoverArt(byte[] d) {}
+        void onProgress(long a, long b, long c) {}
+        void onDacpId(String id, String remote) {}
+        void onVideoPlay(String url, float at) {}
+        void onVideoScrub(float at) {}
+        void onVideoRate(float rate) {}
+        void onVideoStop() {}
+        void onVideoSessionPoll() {}
+    }
+}

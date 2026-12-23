@@ -234,6 +234,8 @@ final class LocalApi {
             }
             case "/camrelay": return ok(CamRelay.start(c, req.optString("host")));
             case "/screen/input": return screenInput(req);
+            // Node (airplay.js) AirPlay alıcısını açmadan önce hizmetini kurdurur
+            case "/airplay/ensure": return ok(AirPlayService.ensure(c));
             case "/hotspot/enable": return ok(Hotspot.enable(c));
             case "/car/enable": return ok(CarAddressVpn.enable(c));
             case "/car/disable": return ok(CarAddressVpn.disable(c));

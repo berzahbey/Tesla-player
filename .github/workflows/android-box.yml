@@ -15,7 +15,7 @@ on:
       - 'radio.js'
       - 'tunnel.js'
       - 'dashcam.js'
-      - 'airplay-probe.js'
+      - 'airplay.js'
       - 'public/**'
       - 'package.json'
       - 'package-lock.json'
@@ -80,6 +80,18 @@ jobs:
           done
           ls -la box/android/app/libnode/bin/*
 
+      # OpenSSL (AirPlay alıcısı için, yalnızca arm64): box/build-openssl.sh değişmedikçe önbellekten gelir
+      - name: OpenSSL önbelleği
+        id: sslcache
+        uses: actions/cache@v4
+        with:
+          path: box/android/app/openssl
+          key: openssl-android-${{ hashFiles('box/build-openssl.sh') }}
+
+      - name: OpenSSL derle (Android)
+        if: steps.sslcache.outputs.cache-hit != 'true'
+        run: bash box/build-openssl.sh box/android/app/openssl
+
       - name: NDK sürümü
         run: |
           NDK="$(basename "${ANDROID_NDK_LATEST_HOME:-}")"
@@ -94,19 +106,46 @@ jobs:
           TP_KEYSTORE_PASSWORD: ${{ secrets.TV_KEYSTORE_PASSWORD }}
           TP_KEY_ALIAS: ${{ secrets.TV_KEY_ALIAS }}
           TP_KEY_PASSWORD: ${{ secrets.TV_KEY_PASSWORD }}
-        run: gradle --no-daemon assembleRelease
+        run: |
+          gradle --no-daemon assembleRelease
+          # AirPlay alıcısı APK'ya girdi mi (girmediyse sessizce eksik sürüm yayınlanmasın)
+          unzip -l app/build/outputs/apk/release/app-release.apk | grep libairplay_native.so
 
       - name: Yayınla (Releases)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -uo pipefail
           V=${{ github.run_number }}
           APK="TeslaPlayerBox-1.0.$V.apk"
           cp box/android/app/build/outputs/apk/release/app-release.apk "$APK"
           # Sabit adlı kopya: ilk kurulum için hep aynı bağlantı
-          # https://github.com/berzahbey/Tesla-player/releases/download/box-vNN/TeslaPlayerBox.apk
           cp "$APK" TeslaPlayerBox.apk
-          # --latest=false: TV uygulamasının "latest" bağlantısı bozulmasın
-          gh release create "box-v$V" "$APK" TeslaPlayerBox.apk --latest=false \
-            --title "Tesla Player Box 1.0.$V" \
-            --notes "Android AI box / telefon uygulaması (Tesla Player sunucusu içinde). İlk kurulum: TeslaPlayerBox.apk'yı kutuya kurun. Sonraki sürümleri kutu kendisi alır (kurulum ekranı → Güncellemeleri denetle)."
+          TAG="box-v$V"
+          NOTES="Android AI box / telefon uygulamasi (Tesla Player sunucusu icinde). Ilk kurulum: TeslaPlayerBox.apk kutuya kurulur. Sonraki surumleri kutu kendisi alir (kurulum ekrani > Guncellemeleri denetle)."
+          # Once TASLAK surum (kutu gormez); varliklar tam yuklenince yayimlanir.
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --draft=true >/dev/null 2>&1 || true
+          else
+            gh release create "$TAG" --draft --latest=false --title "Tesla Player Box 1.0.$V" --notes "$NOTES"
+          fi
+          # Yuklemeyi 5 kez dene, yarim yuklemeyi uzerine yaz (--clobber): HTTP 408 zaman asimina karsi.
+          ok=
+          for i in 1 2 3 4 5; do
+            if gh release upload "$TAG" "$APK" TeslaPlayerBox.apk --clobber; then ok=1; break; fi
+            echo "::warning::APK yukleme denemesi $i basarisiz, tekrar denenecek..."
+            sleep $((i * 15))
+          done
+          if [ -z "$ok" ]; then
+            echo "::error::APK yuklenemedi; surum TASLAK kaliyor, kutu gormez."
+            exit 1
+          fi
+          # Iki varlik da surumde mi?
+          names="$(gh release view "$TAG" --json assets --jq '.assets[].name' | tr '\n' ' ')"
+          case " $names " in
+            *" TeslaPlayerBox.apk "*) : ;;
+            *) echo "::error::TeslaPlayerBox.apk surumde yok."; exit 1 ;;
+          esac
+          # Tamam: yayimla (kutuya gorunur olur).
+          gh release edit "$TAG" --draft=false --latest=false
+          echo "Yayimlandi: $TAG — $names"

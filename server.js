@@ -678,12 +678,8 @@ if (BOX) {
     res.setHeader('Cache-Control', 'no-store');
     res.json({ idleSec: lanOpen > 0 ? 0 : Math.floor((Date.now() - lanLastAt) / 1000) });
   });
-  // AirPlay kesif probu (deneme): kutu kendi hotspot'unda AirPlay alicisi olarak gorunuyor mu
-  const airplayProbe = require('./airplay-probe');
-  app.get('/airplay', (req, res) => { res.setHeader('Cache-Control','no-store'); res.sendFile(path.join(PUBLIC_DIR, 'airplay-test.html')); });
-  app.post('/api/box/airplay-probe/start', (req, res) => { res.setHeader('Cache-Control','no-store'); res.json(airplayProbe.start(req.query.ip, req.query.name)); });
-  app.post('/api/box/airplay-probe/stop', (req, res) => { res.setHeader('Cache-Control','no-store'); res.json(airplayProbe.stop()); });
-  app.get('/api/box/airplay-probe', (req, res) => { res.setHeader('Cache-Control','no-store'); res.json(airplayProbe.status()); });
+  // iPhone ekranı (/airplay): kutu, Ekran Yansıtma listesinde "dedplay" olarak görünür (airplay.js)
+  require('./airplay')(app, { ffSpawn, FFMPEG_BIN, PUBLIC_DIR, DATA_DIR, DEVICE_PORT });
   app.all('/api/device/*', (req, res) => {
     const body = req.method === 'POST' ? Buffer.from(JSON.stringify(req.body || {})) : null;
     const up = require('http').request({

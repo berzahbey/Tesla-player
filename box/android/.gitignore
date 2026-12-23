@@ -5,4 +5,5 @@ app/.cxx/
 local.properties
 # İş akışında hazırlanır
 app/libnode/
+app/openssl/
 app/src/main/assets/

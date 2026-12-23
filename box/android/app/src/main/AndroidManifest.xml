@@ -7,6 +7,8 @@
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+    <!-- iPhone'un AirPlay aramasını (multicast) duyabilmek için -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <!-- Hotspot'u uygulamanın açabilmesi için (kullanıcı kurulum ekranından izin verir) -->
     <uses-permission android:name="android.permission.WRITE_SETTINGS" />
     <!-- Otomatik onay (erişilebilirlik) kapanırsa uygulamanın kendisi geri açabilmesi için.
@@ -162,6 +164,12 @@
             android:name=".NodeService"
             android:exported="false"
             android:process=":node" />
+
+        <!-- AirPlay alıcısı ("dedplay"): ayrı süreçte, çökerse kutunun geri kalanı etkilenmesin -->
+        <service
+            android:name=".AirPlayService"
+            android:exported="false"
+            android:process=":airplay" />
 
         <!-- Yedek başlatıcı: açılış olayı gelmezse Android bu kalıcı işi açılıştan sonra kendisi çalıştırır -->
         <service

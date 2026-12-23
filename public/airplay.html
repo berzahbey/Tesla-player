@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>iPhone ekranı</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; color: #eee; font: 17px/1.5 -apple-system, system-ui, sans-serif; overflow: hidden; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: none; }
+  #panel { position: fixed; inset: 0; overflow: auto; background: #111; }
+  .in { max-width: 560px; margin: 0 auto; padding: 24px 18px 40px; }
+  h1 { font-size: 24px; margin: 0 0 4px; }
+  #state { font-size: 18px; margin: 14px 0; padding: 14px 16px; border-radius: 12px; background: #1c1c1e; }
+  #state.ok { background: #12361f; } #state.bad { background: #431a18; }
+  button { font: inherit; font-weight: 600; padding: 14px 24px; border-radius: 12px; border: 0; color: #fff; background: #0a84ff; min-height: 52px; cursor: pointer; }
+  button.off { background: #3a3a3c; } button:disabled { opacity: .5; }
+  ol { padding-left: 22px; } li { margin: 6px 0; }
+  details { margin-top: 22px; color: #a5a5aa; font-size: 14px; }
+  summary { cursor: pointer; padding: 8px 0; } pre { white-space: pre-wrap; margin: 6px 0; }
+  #hud { position: fixed; right: 10px; bottom: 10px; display: none; gap: 8px; align-items: center; font-size: 13px; color: #aaa; background: rgba(0,0,0,.55); border-radius: 10px; padding: 6px 10px; }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div id="hud"><span id="fps"></span></div>
+<div id="panel"><div class="in">
+  <h1>iPhone ekranı</h1>
+  <div id="state">Kontrol ediliyor…</div>
+  <button id="btn" disabled>Aç</button>
+  <ol>
+    <li>iPhone'u kutunun Wi-Fi'ına (hotspot) bağla.</li>
+    <li>iPhone'da Denetim Merkezi → <b>Ekran Yansıtma</b> → <b>dedplay</b>.</li>
+    <li>Görüntü bu sayfada kendiliğinden açılır.</li>
+  </ol>
+  <p style="color:#a5a5aa;font-size:15px">Şimdilik yalnızca görüntü var. Yansıtma sırasında iPhone'un sesi buraya gelmez.</p>
+  <details id="det"><summary>Ayrıntı</summary><pre id="diag"></pre></details>
+</div></div>
+<script>
+const $ = id => document.getElementById(id);
+const cv = $('cv'), ctx = cv.getContext('2d', { alpha: false });
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+let img = null, seq = 0, frames = 0, fpsAt = Date.now(), showing = false, st = null, pending = false;
+
+function draw() {
+  const dpr = window.devicePixelRatio || 1, W = Math.round(innerWidth * dpr), H = Math.round(innerHeight * dpr);
+  if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+  if (!img) return;
+  const k = Math.min(W / img.width, H / img.height), w = img.width * k, h = img.height * k;
+  ctx.drawImage(img, (W - w) / 2, (H - h) / 2, w, h);
+}
+addEventListener('resize', draw);
+
+function show(on) {
+  if (showing === on) return;
+  showing = on;
+  cv.style.display = on ? 'block' : 'none';
+  $('hud').style.display = on ? 'flex' : 'none';
+  $('panel').style.display = on ? 'none' : 'block';
+  if (!on) { img = null; seq = 0; }
+}
+function decode(blob) {
+  if (window.createImageBitmap) return createImageBitmap(blob);
+  return new Promise((ok, no) => {
+    const u = URL.createObjectURL(blob), im = new Image();
+    im.onload = () => { URL.revokeObjectURL(u); ok(im); };
+    im.onerror = () => { URL.revokeObjectURL(u); no(new Error('kare çözülemedi')); };
+    im.src = u;
+  });
+}
+
+// Hep en yeni kare istenir: tarayıcı yavaşsa ara kareler atlanır, gecikme birikmez
+async function frameLoop() {
+  for (;;) {
+    if (document.hidden) { await sleep(500); continue; }
+    try {
+      const r = await fetch('/api/box/airplay/frame?since=' + seq, { cache: 'no-store' });
+      if (r.status === 200) {
+        const s = parseInt(r.headers.get('x-seq'), 10);
+        const next = await decode(await r.blob());
+        if (img && img.close) img.close();
+        img = next; seq = s; frames++;
+        show(true); draw();
+      } else if (r.headers.get('x-live') === '1') {
+        /* ekran durgun: yeni kare yok, son görüntü kalır */
+      } else { show(false); await sleep(700); }
+    } catch (e) { await sleep(1000); }
+    const now = Date.now();
+    if (now - fpsAt > 2000) {
+      if (img) $('fps').textContent = img.width + '×' + img.height + ' · ' + Math.round(frames * 1000 / (now - fpsAt)) + ' kare/sn';
+      frames = 0; fpsAt = now;
+    }
+  }
+}
+
+async function api(p, method) {
+  const r = await fetch('/api/box/airplay' + p, { method: method || 'GET', cache: 'no-store' });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || 'Hata ' + r.status);
+  return j;
+}
+function render(s, err) {
+  if (s) st = s;
+  const el = $('state'), b = $('btn');
+  let t, c = '';
+  const e = err || (st && st.on && st.error);
+  if (pending) t = 'Açılıyor…';
+  else if (e) { t = 'Olmadı: ' + e; c = 'bad'; }
+  else if (!st || !st.on) t = 'Kapalı. "Aç"a basınca iPhone\'un listesinde dedplay görünür.';
+  else if (!st.running) t = 'Alıcı açılıyor…';
+  else if (st.mirroring) { t = 'iPhone bağlı, görüntü bekleniyor (' + st.frames + ' kare geldi).'; c = 'ok'; }
+  else if (st.connections) { t = 'iPhone bağlanıyor…'; c = 'ok'; }
+  else if (!st.iface) { t = 'Alıcı açık ama kutunun hotspot\'u kapalı görünüyor.'; c = 'bad'; }
+  else { t = 'Hazır. iPhone\'da Ekran Yansıtma → dedplay.'; c = 'ok'; }
+  el.textContent = t; el.className = c;
+  b.disabled = pending; b.textContent = st && st.on ? 'Kapat' : 'Aç'; b.className = st && st.on ? 'off' : '';
+  if (st) $('diag').textContent = [
+    'hotspot adresi: ' + (st.iface || 'yok') + ' · kapı: ' + (st.port || '-'),
+    'duyuru: ' + st.announces + ' · iPhone araması: ' + st.queries,
+    'bağlantı: ' + st.connections + ' · gelen kare: ' + st.frames + ' · çözülen: ' + st.seq + ' · atılan: ' + st.dropped,
+    'boyut: ' + st.width + '×' + st.height + ' · çözücü: ' + (st.decoder ? 'açık' : 'kapalı') + ' (' + st.ffStarts + ')',
+    '', ...(st.log || []).slice(-20)].join('\n');
+}
+$('btn').onclick = async () => {
+  const on = !(st && st.on);
+  pending = on; render();
+  try { const s = await api(on ? '/start' : '/stop', 'POST'); pending = false; render(s); }
+  catch (e) { pending = false; render(null, e.message); }
+};
+(async () => { for (;;) { if (!showing && !pending && !document.hidden) { try { render(await api('')); } catch (e) { render(null, 'kutuya ulaşılamıyor (' + e.message + ')'); } } await sleep(1000); } })();
+frameLoop();
+</script>
+</body>
+</html>
