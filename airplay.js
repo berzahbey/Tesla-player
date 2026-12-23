@@ -608,6 +608,7 @@ module.exports = function airplay(app, { ffSpawn, FFMPEG_BIN, PUBLIC_DIR, DATA_D
         }
         else {
           report(player.item, num('pos'), num('dur'), num('rate'), q.ready === '1');
+          if (q.ready === '1') player.start = num('pos');    // sayfa kapanıp açılırsa kaldığı yerden
           player.last = q.ready === '1' ? { pos: num('pos'), dur: num('dur') } : null;
         }
       }

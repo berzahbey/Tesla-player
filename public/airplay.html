@@ -24,6 +24,8 @@
   #hud.dim { opacity: 0; pointer-events: none; }
   #hud button { min-height: 44px; padding: 6px 16px; background: #3a3a3c; }
   #sound { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); display: none; padding: 12px 26px; border-radius: 14px; font-size: 20px; background: rgba(0,0,0,.75); pointer-events: none; }
+  #home { position: fixed; top: max(12px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); display: none; align-items: center; min-height: 60px; padding: 0 30px; border-radius: 30px; font-size: 22px; font-weight: 600; color: #fff; text-decoration: none; background: rgba(0,0,0,.75); border: 1px solid rgba(255,255,255,.35); transition: opacity .3s; }
+  #home.dim { opacity: .4; }
   a.back { color: #eee; text-decoration: none; display: inline-flex; align-items: center; min-height: 44px; padding: 0 12px 0 0; }
 </style>
 </head>
@@ -31,7 +33,6 @@
 <canvas id="cv"></canvas>
 <script src="/vendor/hls.min.js"></script>
 <div id="hud" class="dim">
-  <a class="back" href="/">← Player</a>
   <span id="fps"></span>
   <button id="earlier" title="Ses görüntüden geç geliyorsa">Ses erken</button><span id="shift">0 ms</span><button id="later" title="Ses görüntüden önce geliyorsa">Ses geç</button>
 </div>
@@ -59,8 +60,9 @@
   <div id="ends" style="display:none;margin-top:14px;padding:14px 16px;border-radius:12px;background:#1c1c1e;font-size:15px"></div>
   <details id="det"><summary>Ayrıntı</summary><pre id="diag"></pre></details>
 </div></div>
-<video id="tv" controls playsinline></video>
+<video id="tv" controls controlslist="nofullscreen" playsinline></video>
 <div id="tvwait"></div>
+<a id="home" href="/">← Player</a>
 <div id="sound">Ses için ekrana bir kez dokun</div>
 <script>
 const $ = id => document.getElementById(id);
@@ -207,6 +209,7 @@ async function measure() {
 let ac = null, snd = null, shift = 0;
 try { shift = parseInt(localStorage.getItem('airplay-shift'), 10) || 0; } catch (e) {}
 function soundUi() {
+  $('home').style.display = showing || tv.style.display === 'block' ? 'inline-flex' : 'none';
   if (vid) { $('sound').style.display = vid.blocked ? 'block' : 'none'; return; }
   const on = ac && ac.state === 'running';
   $('sound').style.display = showing && !on ? 'block' : 'none';
@@ -290,7 +293,17 @@ function save(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
 function setShift(d) { shift = Math.max(-500, Math.min(500, shift + d)); save('airplay-shift', shift); soundUi(); }
 $('earlier').onclick = () => setShift(-50);
 $('later').onclick = () => setShift(50);
-let dimTimer = null;
+let dimTimer = null, homeTimer = null;
+// "← Player" video ve yansıtma üstünde hep durur; dokununca ya da fare oynayınca belirginleşir
+function wakeHome() {
+  $('home').classList.remove('dim');
+  clearTimeout(homeTimer); homeTimer = setTimeout(() => $('home').classList.add('dim'), 5000);
+}
+for (const ev of ['pointerdown', 'pointermove', 'touchstart', 'keydown']) addEventListener(ev, wakeHome, { capture: true, passive: true });
+wakeHome();
+$('home').onclick = () => {
+  try { if (document.fullscreenElement) document.exitFullscreen(); else if (document.webkitFullscreenElement) document.webkitExitFullscreen(); } catch (e) {}
+};
 for (const ev of ['click', 'touchend', 'keydown']) addEventListener(ev, () => {
   if (vid && vid.blocked) { vid.blocked = false; tv.muted = false; tv.play().catch(() => {}); return soundUi(); }
   if (showing) startSound();
