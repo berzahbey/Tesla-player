@@ -270,7 +270,7 @@ module.exports = function airplay(app, { ffSpawn, FFMPEG_BIN, PUBLIC_DIR, DATA_D
     }
     if (!ff) { dropped++; return; }                 // anahtar kare gelmeden çözülemez
     if (ff.stdin.writableLength > MAX_PENDING) { lastError = 'Kutu görüntüyü yetiştiremedi'; dropped++; return stopDecoder(); }
-    if (!live) { live = true; liveAt = Date.now(); }
+    if (!live) { live = true; liveAt = Date.now(); if (gap) setPlayer(null, 'ekran yansıtmaya geçildi'); }
     sent.push({ at: Date.now(), pts });
     ff.stdin.write(Buffer.concat([b, AUD]));        // tek yazma: ayrı yazılınca ffmpeg bir kare geride kalıyor
   }
@@ -338,10 +338,15 @@ module.exports = function airplay(app, { ffSpawn, FFMPEG_BIN, PUBLIC_DIR, DATA_D
   const unb64 = s => Buffer.from(String(s || ''), 'base64url').toString('utf8');
   const isList = u => /\.m3u8(\?|$)/i.test(u);
   function bump() { cmdN++; for (const w of playerWait.splice(0)) w(); }
-  function setPlayer(p, why) {
-    if (!p && !player) return;
-    if (p && player) p.began = player.began;    // araya giren reklam aynı izlemenin parçası
-    if (!p) noteEnd('video', why || 'alıcı kapandı', player.began);
+  // gap: telefon videoyu durdurdu ama sıradakini (reklamdan sonra videoyu) yollayabilir; bu sürede sayfa oynatıcıda kalır
+  let gap = null;
+  function setPlayer(p, why, gapMs) {
+    const began = player ? player.began : gap && gap.began;
+    if (!p && began == null) return;
+    if (gap) { clearTimeout(gap.timer); gap = null; }
+    if (p && began != null) p.began = began;    // araya giren reklam aynı izlemenin parçası
+    if (!p && gapMs) gap = { began, timer: setTimeout(() => setPlayer(null, why), gapMs) };
+    else if (!p) noteEnd('video', why || 'alıcı kapandı', began);
     player = p; bump();
   }
   function onCommand(c) {
@@ -356,12 +361,15 @@ module.exports = function airplay(app, { ffSpawn, FFMPEG_BIN, PUBLIC_DIR, DATA_D
     else if (c.cmd === 'scrub') { player.seekN++; player.seek = c.pos; bump(); }
     else if (c.cmd === 'rate') { player.rateN++; player.rate = c.rate; bump(); }
     else if (c.cmd === 'volume') { player.volume = c.volume; bump(); }
-    else if (c.cmd === 'stop') setPlayer(null, 'iPhone tarafı durdurdu');
+    else if (c.cmd === 'stop') setPlayer(null, 'iPhone tarafı durdurdu', player.ended ? 15000 : 6000);
   }
+  // Alıcı fazladan gelen "bitti"yi saymaz: istek kaybolduysa diye sıradaki gelene kadar yinelenir
+  const tellEnded = () => call(RECEIVER_PORT, 'POST', `/playback?item=${player.item}&ended=1&dur=${player.dur.toFixed(3)}`).catch(() => {});
   // Sayfa kapandıysa telefon "oynuyor" sanmasın: son konumda duraklat
   setInterval(() => {
     // Video bitti, telefon sıradakini yollamadı
     if (player && player.ended && Date.now() - player.ended > 60000) return setPlayer(null, 'video bitti, iPhone sıradakini yollamadı');
+    if (player && player.ended && Date.now() - player.ended < 10000) tellEnded();
     if (player && !player.ended && player.last && Date.now() - player.at > 5000) { report(player.item, player.last.pos, player.last.dur, 0, true); player.last = null; }
   }, 2000).unref();
   const report = (item, pos, dur, rate, ready) => call(RECEIVER_PORT, 'POST',
@@ -596,8 +604,7 @@ module.exports = function airplay(app, { ffSpawn, FFMPEG_BIN, PUBLIC_DIR, DATA_D
         if (q.error) { report(player.item, 0, -1, 0, false); setPlayer(null, 'sayfa: ' + videoNote); }
         else if (q.ended === '1') {
           // Reklam ya da video sonuna geldi: telefona bildir, bağlantı açık kalsın; sıradakini telefon yollar
-          player.ended = Date.now();
-          call(RECEIVER_PORT, 'POST', `/playback?item=${player.item}&ended=1&dur=${num('dur').toFixed(3)}`).catch(() => {});
+          player.ended = Date.now(); player.dur = num('dur'); tellEnded();
         }
         else {
           report(player.item, num('pos'), num('dur'), num('rate'), q.ready === '1');
@@ -608,7 +615,7 @@ module.exports = function airplay(app, { ffSpawn, FFMPEG_BIN, PUBLIC_DIR, DATA_D
     const reply = () => {
       clearTimeout(timer);
       const p = player;
-      res.json({ cmd: cmdN, note: videoNote, video: p && { id: p.id, src: p.src, list: p.list, start: p.start, ended: !!p.ended, seekN: p.seekN, seek: p.seek, rateN: p.rateN, rate: p.rate, volume: p.volume } });
+      res.json({ cmd: cmdN, note: videoNote, wait: !!gap, video: p && { id: p.id, src: p.src, list: p.list, start: p.start, ended: !!p.ended, seekN: p.seekN, seek: p.seek, rateN: p.rateN, rate: p.rate, volume: p.volume } });
     };
     let timer = null;
     if (+q.cmd !== cmdN) return reply();

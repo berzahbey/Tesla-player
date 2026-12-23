@@ -108,6 +108,7 @@ reverse_send(raop_t *raop, const char *plist_xml, const char *client_session_id)
     int socket_fd = httpd_get_connection_socket_by_type(raop->httpd, CONNECTION_TYPE_PTTH, 1);
     if (socket_fd < 0) {
         logger_log(raop->logger, LOGGER_ERR, "reverse request: no reverse-HTTP (event) connection");
+        if (raop->callbacks.on_note) raop->callbacks.on_note(raop->callbacks.cls, "iPhone'a haber bağlantısı yok", "");
         return -1;
     }
     logger_log(raop->logger, LOGGER_DEBUG, "reverse request send socket = %d", socket_fd);
@@ -144,6 +145,7 @@ static void
 reverse_queue_flush(raop_t *raop) {
     if (reverse_in_flight && time(NULL) - reverse_sent_time > REVERSE_RESPONSE_TIMEOUT_SECS) {
         logger_log(raop->logger, LOGGER_WARNING, "no answer to the previous reverse request: sending the next one");
+        if (raop->callbacks.on_note) raop->callbacks.on_note(raop->callbacks.cls, "iPhone habere cevap vermedi", "");
         reverse_in_flight = false;
     }
     while (!reverse_in_flight && reverse_queue_count) {
@@ -180,6 +182,18 @@ static void
 raop_reverse_response(raop_t *raop) {
     reverse_in_flight = false;
     reverse_queue_flush(raop);
+}
+
+/* the client has already moved on to another item: what is still queued is about the previous one. An "item ended"
+   event that arrives after the new item was started makes the client give up on the new one. */
+static void
+raop_reverse_drop_queued(raop_t *raop) {
+    bool in_flight = reverse_in_flight;
+    if (reverse_queue_count && raop->callbacks.on_note) {
+        raop->callbacks.on_note(raop->callbacks.cls, "sıradaki video erken geldi, eski haberler atlandı", "");
+    }
+    reverse_queue_clear();
+    reverse_in_flight = in_flight;
 }
 
 /* the reverse channel was closed: forget pending requests */

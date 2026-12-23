@@ -18,6 +18,8 @@
   details { margin-top: 22px; color: #a5a5aa; font-size: 14px; }
   summary { cursor: pointer; padding: 8px 0; } pre { white-space: pre-wrap; margin: 6px 0; }
   #tv { position: fixed; inset: 0; width: 100%; height: 100%; background: #000; display: none; }
+  #tvwait { position: fixed; left: 50%; top: 50%; width: 44px; height: 44px; margin: -22px; border-radius: 50%; border: 4px solid #444; border-top-color: #fff; display: none; pointer-events: none; animation: tvwait 1s linear infinite; }
+  @keyframes tvwait { to { transform: rotate(360deg); } }
   #hud { position: fixed; right: 10px; bottom: 10px; display: none; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end; font-size: 14px; color: #ccc; background: rgba(0,0,0,.65); border-radius: 12px; padding: 8px 12px; transition: opacity .3s; }
   #hud.dim { opacity: 0; pointer-events: none; }
   #hud button { min-height: 44px; padding: 6px 16px; background: #3a3a3c; }
@@ -58,6 +60,7 @@
   <details id="det"><summary>Ayrıntı</summary><pre id="diag"></pre></details>
 </div></div>
 <video id="tv" controls playsinline></video>
+<div id="tvwait"></div>
 <div id="sound">Ses için ekrana bir kez dokun</div>
 <script>
 const $ = id => document.getElementById(id);
@@ -304,7 +307,12 @@ function openTv(v) {
   vid = { ...v, blocked: false, error: '', hls: null };
   stopSound();
   tv.style.display = 'block'; tv.muted = false; tv.volume = v.volume / 255;
-  const me = vid, fail = m => { if (vid === me && !me.error) me.error = m; };
+  const me = vid, fail = m => {
+    if (vid !== me || me.error) return;
+    // Bir kez kaldığı yerden yeniden dene; yine olmazsa telefona bildir
+    if (!me.again) return openTv({ ...me, again: true, start: tv.currentTime || me.start });
+    me.error = m;
+  };
   // Safari'nin kendi HLS oynatıcısı var; diğerlerinde (Tesla, Chrome) hls.js
   const own = /^((?!chrome|android|chromium).)*safari/i.test(navigator.userAgent) && tv.canPlayType('application/vnd.apple.mpegurl');
   if (v.list && !own && window.Hls && Hls.isSupported()) {
@@ -332,18 +340,20 @@ function playTv() {
     me.blocked = true; tv.muted = true; tv.play().catch(() => {}); soundUi();
   });
 }
-function closeTv(next) {   // next: hemen ardından başka video (reklam) açılıyor, tam ekran bozulmasın
-  if (!vid) return;
-  const h = vid.hls;
-  vid = null;
-  if (h) h.destroy();
-  tv.onerror = null; tv.pause(); tv.removeAttribute('src'); tv.load();
+function closeTv(next) {   // next: ardından başka video (reklam) geliyor, oynatıcı ekranda kalsın
+  if (vid) {
+    const h = vid.hls;
+    vid = null;
+    if (h) h.destroy();
+    tv.onerror = null; tv.pause(); tv.removeAttribute('src'); tv.load();
+  } else if (tv.style.display !== 'block') return;
   if (next) return;
   tv.style.display = 'none';
   soundUi(); if (showing) startSound();
 }
-function followTv(v) {
-  if (!v) return closeTv();
+function followTv(v, wait) {
+  $('tvwait').style.display = !v && wait && tv.style.display === 'block' ? 'block' : 'none';
+  if (!v) return closeTv(wait);
   if (!vid || vid.id !== v.id) return openTv(v);
   if (v.seekN !== vid.seekN) { vid.seekN = v.seekN; tv.currentTime = v.seek; }
   if (v.rateN !== vid.rateN) { vid.rateN = v.rateN; if (v.rate > 0) { tv.playbackRate = v.rate; playTv(); } else tv.pause(); }
@@ -362,7 +372,7 @@ function followTv(v) {
     }
     try {
       const s = await api('/player?' + q);
-      vcmd = s.cmd; followTv(s.video);
+      vcmd = s.cmd; followTv(s.video, s.wait);
     } catch (e) { await sleep(1000); }
   }
 })();

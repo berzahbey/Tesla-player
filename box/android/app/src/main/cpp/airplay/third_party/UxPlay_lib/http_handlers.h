@@ -508,6 +508,7 @@ hls_start_item(raop_conn_t *conn, char *playback_uuid, char *playback_location, 
     fcup_retry_count = 0;
     hls_fcup_in_progress = false;
     raop->eos_pending = false;
+    raop_reverse_drop_queued(raop);
     event_session_id = (event_session_id < 0) ? 1 : event_session_id + 2;
 
     if (!playback_location || !strlen(playback_location)) {
