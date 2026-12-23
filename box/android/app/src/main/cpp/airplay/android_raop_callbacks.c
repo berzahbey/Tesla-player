@@ -50,6 +50,7 @@ void android_callbacks_init(android_callback_ctx_t *ctx, JNIEnv *env, jobject ca
 
     jclass cls = (*env)->GetObjectClass(env, callback_obj);
     ctx->on_video_data = (*env)->GetMethodID(env, cls, "onVideoData", "([BJZ)V");
+    ctx->on_audio_data = (*env)->GetMethodID(env, cls, "onAudioData", "(I[BJ)V");
     ctx->on_audio_format = (*env)->GetMethodID(env, cls, "onAudioFormat", "(IIZ)V");
     ctx->on_video_size = (*env)->GetMethodID(env, cls, "onVideoSize", "(FFFF)V");
     ctx->on_client_volume = (*env)->GetMethodID(env, cls, "onClientVolume", "(F)V");
@@ -104,9 +105,15 @@ void android_callbacks_update_playback_info(android_callback_ctx_t *ctx, double 
 
 static void _audio_process(void *cls, raop_ntp_t *ntp, audio_decode_struct *data) {
     android_callback_ctx_t *ctx = (android_callback_ctx_t *)cls;
-    if (!ctx->audio_engine || !data->data || data->data_len <= 0) return;
-    audio_engine_decode(ctx->audio_engine, data->data, data->data_len,
-                        (int)data->ct, (int64_t)data->ntp_time_local);
+    /* Tesla Player: ses kutuda çalınmaz; çözülmeden Java'ya, oradan Node'a gider */
+    JNIEnv *env = _get_env(ctx);
+    if (!env || !data->data || data->data_len <= 0) return;
+    jbyteArray arr = (*env)->NewByteArray(env, data->data_len);
+    if (!arr) return;
+    (*env)->SetByteArrayRegion(env, arr, 0, data->data_len, (jbyte *)data->data);
+    (*env)->CallVoidMethod(env, ctx->callback_obj, ctx->on_audio_data,
+                           (jint)data->ct, arr, (jlong)data->ntp_time_local);
+    (*env)->DeleteLocalRef(env, arr);
 }
 
 static void _video_process(void *cls, raop_ntp_t *ntp, video_decode_struct *data) {

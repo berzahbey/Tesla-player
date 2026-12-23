@@ -3,6 +3,7 @@
 // görüntü /airplay sayfasında (Mac / Tesla tarayıcısı) gösterilir. Yalnızca kutuda (TP_BOX=1) kurulur.
 //
 //  iPhone → AirPlayReceiver (Java + cpp/airplay, 127.0.0.1:8082) → H.264 → buradaki ffmpeg → JPEG → tarayıcı
+//                                                                  → AAC-ELD → ffmpeg → ham PCM → tarayıcı
 //
 //  - Listede görünme (mDNS duyurusu) burada yapılır: Android'in kendi duyurusu kutunun hotspot'unu ağ saymıyor.
 //  - iPhone anahtar kareyi yalnızca başta (ve ekran dönünce) yolladığından H.264 doğrudan tarayıcıya verilmez:
@@ -83,6 +84,27 @@ function findSps(b) {
   return null;
 }
 
+// ---- Ses paketlerini ffmpeg'e taşıyan en küçük Matroska (AAC-ELD'nin kendi dosya biçimi yok) ----
+const mkSize = n => { const b = Buffer.alloc(8); b.writeUInt32BE(0x01000000); b.writeUInt32BE(n, 4); return b; };
+const mk = (id, ...d) => { const b = Buffer.concat(d); return Buffer.concat([Buffer.from(id, 'hex'), mkSize(b.length), b]); };
+const mkUint = n => { const b = Buffer.alloc(8); b.writeBigUInt64BE(BigInt(Math.round(n))); return b; };
+const AUDIO_TYPES = {                                // AirPlay ses türü → Matroska adı, çözücü ayarı, paketteki örnek
+  2: { codec: 'A_ALAC', conf: '00000160' + '0010280a0e0200ff' + '0000000000000000' + '0000ac44', samples: 352 },
+  4: { codec: 'A_AAC', conf: '1210', samples: 1024 },
+  8: { codec: 'A_AAC', conf: 'f8e85000', samples: 480 },   // AAC-ELD: ekran yansıtma hep bunu kullanır
+};
+function mkHeader(t) {
+  const rate = Buffer.alloc(8); rate.writeDoubleBE(44100);
+  return Buffer.concat([
+    mk('1a45dfa3', mk('4282', Buffer.from('matroska')), mk('4287', mkUint(2)), mk('4285', mkUint(2))),
+    Buffer.from('1853806701ffffffffffffff', 'hex'),  // Segment, uzunluğu belirsiz (canlı)
+    mk('1549a966', mk('2ad7b1', mkUint(1e6)), mk('4d80', Buffer.from('tp')), mk('5741', Buffer.from('tp'))),
+    mk('1654ae6b', mk('ae', mk('d7', mkUint(1)), mk('73c5', mkUint(1)), mk('83', mkUint(2)),
+      mk('86', Buffer.from(t.codec)), mk('63a2', Buffer.from(t.conf, 'hex')), mk('e1', mk('b5', rate), mk('9f', mkUint(2))))),
+  ]);
+}
+const mkBlock = (ms, d) => mk('1f43b675', mk('e7', mkUint(ms)), mk('a3', Buffer.from([0x81, 0, 0, 0x80]), d));
+
 module.exports = function airplay(app, { ffSpawn, FFMPEG_BIN, PUBLIC_DIR, DATA_DIR, DEVICE_PORT, RECEIVER_PORT = 8082 }) {
   const CFG = path.join(DATA_DIR, 'airplay.json');
   let wanted = false;                 // kullanıcı açtı mı (kutu yeniden başlayınca da sürer)
@@ -154,12 +176,20 @@ module.exports = function airplay(app, { ffSpawn, FFMPEG_BIN, PUBLIC_DIR, DATA_D
   let video = null;                   // alıcıya açık /video bağlantısı
   let ff = null, sps = null;
   let jpeg = null, seq = 0, live = false, ffStarts = 0, dropped = 0;
-  const waiters = new Set();
-  const wake = () => { for (const w of [...waiters]) w(); };
+  let decodeMs = 0, sentAt = [];      // karenin kutuda çözülme süresi (ses bu kadar bekletilir)
+  // İzleyen her sayfa birkaç isteği art arda açık tutar; her isteğe ondan önce verilmemiş EN YENİ kare gider.
+  // Böylece yol/çözme süresi kare hızını düşürmez, yine de istek sayısından fazla kare birikemez.
+  const viewers = new Map();          // sayfa kimliği → { given, waiting: [], at }
+  function wake() {
+    for (const v of viewers.values()) {
+      if (!live) for (const w of v.waiting.splice(0)) w();
+      else if (jpeg && v.given !== seq && v.waiting.length) v.waiting.shift()();
+    }
+  }
 
   function stopDecoder() {
     const p = ff;
-    ff = null; sps = null;
+    ff = null; sps = null; sentAt = [];
     if (p) { try { p.stdin.destroy(); } catch {} try { p.kill('SIGKILL'); } catch {} }
   }
   function startDecoder() {
@@ -181,6 +211,8 @@ module.exports = function airplay(app, { ffSpawn, FFMPEG_BIN, PUBLIC_DIR, DATA_D
         if (e < 0) { from = Math.max(0, buf.length - 1); break; }
         jpeg = Buffer.from(buf.subarray(0, e + 2)); seq++;
         buf = buf.subarray(e + 2); from = 0;
+        const at = sentAt.shift();
+        if (at) decodeMs += (Date.now() - at - decodeMs) * 0.1;
       }
       wake();
     });
@@ -200,9 +232,53 @@ module.exports = function airplay(app, { ffSpawn, FFMPEG_BIN, PUBLIC_DIR, DATA_D
     if (!ff) { dropped++; return; }                 // anahtar kare gelmeden çözülemez
     if (ff.stdin.writableLength > MAX_PENDING) { lastError = 'Kutu görüntüyü yetiştiremedi'; dropped++; return stopDecoder(); }
     live = true;
+    sentAt.push(Date.now());
     ff.stdin.write(Buffer.concat([b, AUD]));        // tek yazma: ayrı yazılınca ffmpeg bir kare geride kalıyor
   }
-  function endMirror() { live = false; jpeg = null; stopDecoder(); wake(); }
+  function endMirror() { live = false; jpeg = null; stopDecoder(); stopAudio(); wake(); }
+
+  // ---- Ses ----
+  let af = null, afType = 0, afN = 0, afDelay = 0, afGain = 1, afStarts = 0;
+  const listeners = new Set();
+  function stopAudio() {
+    const p = af; af = null; afType = 0;
+    if (p) { try { p.stdin.destroy(); } catch {} try { p.kill('SIGKILL'); } catch {} }
+  }
+  function startAudio(type, t) {
+    const p = af = ffSpawn(FFMPEG_BIN, ['-hide_banner', '-loglevel', 'error',
+      '-flags', 'low_delay', '-probesize', '32', '-analyzeduration', '0', '-f', 'matroska', '-i', 'pipe:0', '-vn',
+      '-c:a', 'pcm_s16le', '-ar', '48000', '-ac', '2', '-f', 's16le', '-flush_packets', '1', 'pipe:1']);
+    afType = type; afN = 0; afStarts++;
+    let rest = Buffer.alloc(0);
+    p.stdout.on('data', d => {
+      if (af !== p) return;
+      const b = rest.length ? Buffer.concat([rest, d]) : d;
+      const use = b.length - (b.length % 4);
+      rest = Buffer.from(b.subarray(use));
+      if (!use || !listeners.size) return;
+      // Sayfaya: [uzunluk 4][gecikme ms 2][0 2][PCM]
+      const out = Buffer.alloc(8 + use);
+      out.writeUInt32BE(use); out.writeInt16BE(Math.round(afDelay + Math.min(500, decodeMs)), 4);
+      if (afGain >= 1) b.copy(out, 8, 0, use);
+      else for (let i = 0; i < use; i += 2) out.writeInt16LE(Math.round(b.readInt16LE(i) * afGain), 8 + i);
+      // Yavaş bağlantıda ses birikmesin: ~0,3 sn'den fazlası bekliyorsa bu parça atlanır
+      for (const r of listeners) if (r.writableLength < 60000) r.write(out);
+    });
+    p.stderr.on('data', d => { const s = String(d).trim(); if (s) console.log('airplay ses: ' + s.slice(0, 300)); });
+    p.stdin.on('error', () => {});
+    p.on('error', e => { lastError = 'ses: ' + e.message; if (af === p) stopAudio(); });
+    p.on('exit', () => { if (af === p) stopAudio(); });
+    p.stdin.write(mkHeader(t));
+  }
+  function onAudio(b) {
+    const type = b[0], t = AUDIO_TYPES[type];
+    if (!t || b.length < 5) return;
+    afDelay = b.readInt16BE(1); afGain = b[3] / 255;
+    if (af && afType !== type) stopAudio();
+    if (!af) startAudio(type, t);
+    if (af.stdin.writableLength > 1024 * 1024) return stopAudio();
+    af.stdin.write(mkBlock(afN++ * t.samples / 44.1, b.subarray(4)));
+  }
 
   function openVideo() {
     if (video) return;
@@ -221,7 +297,10 @@ module.exports = function airplay(app, { ffSpawn, FFMPEG_BIN, PUBLIC_DIR, DATA_D
           if (b.length < head.len) { need = head.len; break; }
           const data = b.subarray(0, head.len), flag = head.flag;
           b = b.subarray(head.len); head = null;
-          if (flag === 0) onFrame(data); else if (flag === 1) endMirror();
+          if (flag === 0) onFrame(data);
+          else if (flag === 1) endMirror();
+          else if (flag === 3) onAudio(data);
+          else if (flag === 4) stopAudio();
         }
         chunks = b.length ? [b] : []; have = b.length;
       });
@@ -285,6 +364,8 @@ module.exports = function airplay(app, { ffSpawn, FFMPEG_BIN, PUBLIC_DIR, DATA_D
       error: lastError || s.error || '', iface, announces, queries,
       connections: s.connections || 0, mirroring: !!s.mirroring, frames: s.frames || 0,
       width: s.width || 0, height: s.height || 0, lastFrameAgoMs: s.lastFrameAgoMs == null ? -1 : s.lastFrameAgoMs,
+      audioPackets: s.audioPackets || 0, audioType: s.audioType || 0, audioDelayMs: s.audioDelayMs || 0,
+      volume: s.volume == null ? 255 : s.volume, audioStarts: afStarts, decodeMs: Math.round(decodeMs), now: Date.now(),
       live, seq, decoder: !!ff, ffStarts, dropped, log: s.log || [],
     };
   }
@@ -303,29 +384,44 @@ module.exports = function airplay(app, { ffSpawn, FFMPEG_BIN, PUBLIC_DIR, DATA_D
     await down();
     res.json(await status());
   });
-  // En yeni kare: since'ten yenisi yoksa 2 sn'ye kadar bekler (204 = yeni kare yok)
+  // En yeni kare: bu sayfaya (c) verilmemiş kare yoksa 2 sn'ye kadar bekler (204 = yeni kare yok)
   app.get('/api/box/airplay/frame', (req, res) => {
     noStore(res);
-    const since = parseInt(req.query.since, 10) || 0;
+    const id = String(req.query.c || '').slice(0, 32);
+    let v = viewers.get(id);
+    if (!v) {
+      for (const [k, o] of viewers) if (!o.waiting.length && Date.now() - o.at > 60000) viewers.delete(k);
+      viewers.set(id, v = { given: -1, waiting: [], at: 0 });
+    }
+    v.at = Date.now();
     let timer = null;
-    const reply = force => {
-      if (jpeg && seq !== since) {
-        finish();
+    const reply = () => {
+      clearTimeout(timer);
+      if (live && jpeg && v.given !== seq) {
+        v.given = seq;
         res.setHeader('X-Seq', String(seq));
         res.type('image/jpeg').end(jpeg);
-      } else if (force || !live) {
-        finish();
+      } else {
         res.setHeader('X-Live', live ? '1' : '0');
         res.status(204).end();
       }
     };
-    const onWake = () => reply(false);
-    const finish = () => { clearTimeout(timer); waiters.delete(onWake); };
-    if (jpeg && seq !== since) return reply(false);
-    if (!live) { res.setHeader('X-Live', '0'); return res.status(204).end(); }
-    waiters.add(onWake);
-    timer = setTimeout(() => reply(true), 2000);
-    res.on('close', finish);
+    if (!live || (jpeg && v.given !== seq && !v.waiting.length)) return reply();
+    if (v.waiting.length >= 6) return res.status(429).end();
+    const drop = () => { clearTimeout(timer); const i = v.waiting.indexOf(reply); if (i >= 0) v.waiting.splice(i, 1); };
+    v.waiting.push(reply);
+    timer = setTimeout(() => { drop(); reply(); }, 2000);
+    res.on('close', drop);
+  });
+  // Ses: süren PCM akışı (48 kHz, stereo, 16 bit)
+  app.get('/api/box/airplay/audio', (req, res) => {
+    noStore(res);
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.type('application/octet-stream');
+    if (res.socket) res.socket.setNoDelay(true);
+    res.flushHeaders();
+    listeners.add(res);
+    res.on('close', () => listeners.delete(res));
   });
 
   return { status, _buildAnnounce: buildAnnounce };

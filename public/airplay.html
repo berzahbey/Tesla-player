@@ -17,12 +17,20 @@
   ol { padding-left: 22px; } li { margin: 6px 0; }
   details { margin-top: 22px; color: #a5a5aa; font-size: 14px; }
   summary { cursor: pointer; padding: 8px 0; } pre { white-space: pre-wrap; margin: 6px 0; }
-  #hud { position: fixed; right: 10px; bottom: 10px; display: none; gap: 8px; align-items: center; font-size: 13px; color: #aaa; background: rgba(0,0,0,.55); border-radius: 10px; padding: 6px 10px; }
+  #hud { position: fixed; right: 10px; bottom: 10px; display: none; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end; font-size: 14px; color: #ccc; background: rgba(0,0,0,.65); border-radius: 12px; padding: 8px 12px; transition: opacity .3s; }
+  #hud.dim { opacity: 0; pointer-events: none; }
+  #hud button { min-height: 44px; padding: 6px 16px; background: #3a3a3c; }
+  #sound { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); display: none; min-height: 60px; padding: 14px 32px; font-size: 20px; box-shadow: 0 4px 24px rgba(0,0,0,.6); }
 </style>
 </head>
 <body>
 <canvas id="cv"></canvas>
-<div id="hud"><span id="fps"></span></div>
+<button id="sound">Sesi aç</button>
+<div id="hud" class="dim">
+  <span id="fps"></span>
+  <button id="earlier" title="Ses görüntüden geç geliyorsa">Ses erken</button><span id="shift">0 ms</span><button id="later" title="Ses görüntüden önce geliyorsa">Ses geç</button>
+  <button id="mute">Sesi kapat</button>
+</div>
 <div id="panel"><div class="in">
   <h1>iPhone ekranı</h1>
   <div id="state">Kontrol ediliyor…</div>
@@ -32,14 +40,16 @@
     <li>iPhone'da Denetim Merkezi → <b>Ekran Yansıtma</b> → <b>dedplay</b>.</li>
     <li>Görüntü bu sayfada kendiliğinden açılır.</li>
   </ol>
-  <p style="color:#a5a5aa;font-size:15px">Şimdilik yalnızca görüntü var. Yansıtma sırasında iPhone'un sesi buraya gelmez.</p>
+  <p style="color:#a5a5aa;font-size:15px">Ses için sayfaya bir kez dokunman gerekir (tarayıcı kuralı). Görüntüdeyken ekrana dokununca ses ayarı ve kare sayıları çıkar.</p>
   <details id="det"><summary>Ayrıntı</summary><pre id="diag"></pre></details>
 </div></div>
 <script>
 const $ = id => document.getElementById(id);
 const cv = $('cv'), ctx = cv.getContext('2d', { alpha: false });
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-let img = null, seq = 0, frames = 0, fpsAt = Date.now(), showing = false, st = null, pending = false;
+const cid = Math.random().toString(36).slice(2);
+let img = null, seq = 0, showing = false, st = null, pending = false;
+let shown = 0, lastShownAt = 0, worstGap = 0;      // ölçüm: çizilen kare, en uzun duraklama
 
 function draw() {
   const dpr = window.devicePixelRatio || 1, W = Math.round(innerWidth * dpr), H = Math.round(innerHeight * dpr);
@@ -56,8 +66,9 @@ function show(on) {
   showing = on;
   cv.style.display = on ? 'block' : 'none';
   $('hud').style.display = on ? 'flex' : 'none';
+  prev = null; soundUi();
   $('panel').style.display = on ? 'none' : 'block';
-  if (!on) { img = null; seq = 0; }
+  if (on) startSound(); else { img = null; seq = 0; lastShownAt = 0; stopSound(); }
 }
 function decode(blob) {
   if (window.createImageBitmap) return createImageBitmap(blob);
@@ -69,29 +80,134 @@ function decode(blob) {
   });
 }
 
-// Hep en yeni kare istenir: tarayıcı yavaşsa ara kareler atlanır, gecikme birikmez
-async function frameLoop() {
+// Üç istek art arda açık durur: biri yoldayken ya da çözülürken sıradaki kare beklemez. Kutu her isteğe en yeni
+// kareyi verir, yani tarayıcı yavaşsa ara kareler atlanır ve gecikme birikmez.
+async function frameLane(n) {
+  await sleep(n * 30);
   for (;;) {
-    if (document.hidden) { await sleep(500); continue; }
+    if (document.hidden || (n && !showing)) { await sleep(300); continue; }
     try {
-      const r = await fetch('/api/box/airplay/frame?since=' + seq, { cache: 'no-store' });
+      const r = await fetch('/api/box/airplay/frame?c=' + cid, { cache: 'no-store' });
       if (r.status === 200) {
-        const s = parseInt(r.headers.get('x-seq'), 10);
+        const s = parseInt(r.headers.get('x-seq'), 10), t0 = performance.now();
         const next = await decode(await r.blob());
+        if (s <= seq) { if (next.close) next.close(); continue; }   // daha yenisi çizildi
         if (img && img.close) img.close();
-        img = next; seq = s; frames++;
+        img = next; seq = s;
+        const now = performance.now();
+        // Durgun ekranda kare gelmez; 1 sn'den uzun boşluk takılma sayılmaz
+        if (lastShownAt && now - lastShownAt < 1000) worstGap = Math.max(worstGap, now - lastShownAt);
+        lastShownAt = now; shown++;
         show(true); draw();
-      } else if (r.headers.get('x-live') === '1') {
+        videoMs += (Math.min(300, performance.now() - t0) - videoMs) * 0.05;
+      } else if (r.status === 204 && r.headers.get('x-live') === '1') {
         /* ekran durgun: yeni kare yok, son görüntü kalır */
-      } else { show(false); await sleep(700); }
+      } else if (r.status === 204) { show(false); await sleep(700); }
+      else await sleep(500);
     } catch (e) { await sleep(1000); }
-    const now = Date.now();
-    if (now - fpsAt > 2000) {
-      if (img) $('fps').textContent = img.width + '×' + img.height + ' · ' + Math.round(frames * 1000 / (now - fpsAt)) + ' kare/sn';
-      frames = 0; fpsAt = now;
-    }
   }
 }
+
+// ---- Kare sayıları: iPhone'un yolladığı / kutunun çözdüğü / burada çizilen ----
+let prev = null, history = [];
+async function measure() {
+  for (;;) {
+    await sleep(2000);
+    if (!showing || document.hidden) { prev = null; continue; }
+    try {
+      const s = await api('');
+      st = s;
+      const cur = { t: s.now, f: s.frames, q: s.seq, d: shown };
+      if (prev) {
+        const k = 1000 / Math.max(1, cur.t - prev.t), n = x => Math.max(0, Math.round((cur[x] - prev[x]) * k));
+        $('fps').textContent = 'iPhone ' + n('f') + ' · kutu ' + n('q') + ' · ekran ' + n('d') + ' kare/sn · en uzun duraklama ' + Math.round(worstGap) + ' ms'
+          + (img ? ' · ' + img.width + '×' + img.height : '');
+      }
+      prev = cur; worstGap = 0;
+    } catch (e) { prev = null; }
+  }
+}
+
+// ---- Ses ----
+// Kutu, sesin görüntüye göre ne kadar bekletileceğini (gecikme) her parçayla yollar; kullanıcı ±50 ms ayarlayabilir.
+let ac = null, snd = null, muted = false, shift = 0;
+try { shift = parseInt(localStorage.getItem('airplay-shift'), 10) || 0; muted = localStorage.getItem('airplay-muted') === '1'; } catch (e) {}
+let videoMs = 20;                                     // karenin tarayıcıda alınıp çizilme süresi (ölçülür)
+const CHUNK_MS = 25;                                  // sesin kendi payı: parça biriktirme + çözücü gecikmesi
+function soundUi() {
+  const on = ac && ac.state === 'running' && !muted;
+  $('sound').style.display = showing && !muted && !on ? 'block' : 'none';
+  $('mute').textContent = muted ? 'Sesi aç' : 'Sesi kapat';
+  $('shift').textContent = (shift > 0 ? '+' : '') + shift + ' ms';
+}
+function startSound() {
+  if (muted || snd) return soundUi();
+  if (!ac) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    try { ac = new AC({ latencyHint: 'interactive', sampleRate: 48000 }); } catch (e) { ac = new AC(); }
+    ac.onstatechange = soundUi;
+  }
+  if (ac.state !== 'running') ac.resume().then(soundUi, () => {});
+  const me = snd = { ctrl: new AbortController(), next: 0, err: 0, buf: new Uint8Array(0), pend: [], pendN: 0 };
+  soundUi();
+  (async () => {
+    while (snd === me) {
+      try {
+        const r = await fetch('/api/box/airplay/audio', { signal: me.ctrl.signal, cache: 'no-store' });
+        if (!r.ok || !r.body || !r.body.getReader) throw new Error('ses');
+        const rd = r.body.getReader();
+        me.buf = new Uint8Array(0);
+        for (;;) {
+          const { done, value } = await rd.read();
+          if (done || snd !== me) break;
+          feed(me, value);
+        }
+      } catch (e) { if (me.ctrl.signal.aborted) return; }
+      await sleep(500);
+    }
+  })();
+}
+function stopSound() { const s = snd; snd = null; if (s) s.ctrl.abort(); soundUi(); }
+function join(x, y) { const z = new Uint8Array(x.length + y.length); z.set(x); z.set(y, x.length); return z; }
+function feed(a, bytes) {
+  let b = a.buf.length ? join(a.buf, bytes) : bytes;
+  while (b.length >= 8) {
+    const dv = new DataView(b.buffer, b.byteOffset, 8), len = dv.getUint32(0), delay = dv.getInt16(4);
+    if (b.length < 8 + len) break;
+    a.pend.push(b.slice(8, 8 + len)); a.pendN += len; a.delay = delay;
+    b = b.subarray(8 + len);
+    if (a.pendN >= 3840) { play(a, a.pend.length > 1 ? a.pend.reduce(join) : a.pend[0]); a.pend = []; a.pendN = 0; }
+  }
+  a.buf = b.slice();
+}
+function play(a, pcm) {
+  if (!ac || ac.state !== 'running') { a.next = 0; return; }
+  const n = pcm.length >> 2, dv = new DataView(pcm.buffer, pcm.byteOffset, pcm.length);
+  const ab = ac.createBuffer(2, n, 48000), L = ab.getChannelData(0), R = ab.getChannelData(1);
+  for (let i = 0; i < n; i++) { L[i] = dv.getInt16(i * 4, true) / 32768; R[i] = dv.getInt16(i * 4 + 2, true) / 32768; }
+  const now = ac.currentTime, out = ac.outputLatency || ac.baseLatency || 0;
+  const want = Math.min(0.8, Math.max(0.06, (a.delay + videoMs - CHUNK_MS + shift) / 1000 - out));
+  a.want = want;
+  // Beklenen ile gerçek bekleme farkı kalıcıysa (ağ duraklaması, ayar değişikliği) bir kez düzelt
+  a.err += ((a.next - now - want) - a.err) * 0.05;
+  if (a.next < now + 0.01 || a.next > now + want + 0.4 || Math.abs(a.err) > 0.07) { a.next = now + want; a.err = 0; a.jumps = (a.jumps || 0) + 1; }
+  const src = ac.createBufferSource();
+  src.buffer = ab; src.connect(ac.destination); src.start(a.next);
+  a.next += ab.duration; a.played = (a.played || 0) + 1;
+}
+function save(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+function setShift(d) { shift = Math.max(-500, Math.min(500, shift + d)); save('airplay-shift', shift); if (snd) snd.next = 0; soundUi(); }
+$('earlier').onclick = () => setShift(-50);
+$('later').onclick = () => setShift(50);
+$('mute').onclick = () => { muted = !muted; save('airplay-muted', muted ? '1' : '0'); if (muted) stopSound(); else startSound(); };
+let dimTimer = null;
+for (const ev of ['click', 'touchend', 'keydown']) addEventListener(ev, () => {
+  if (showing) startSound();
+  if (ac && ac.state !== 'running') ac.resume().then(soundUi, () => {});
+  $('hud').classList.remove('dim');
+  clearTimeout(dimTimer); dimTimer = setTimeout(() => $('hud').classList.add('dim'), 8000);
+});
 
 async function api(p, method) {
   const r = await fetch('/api/box/airplay' + p, { method: method || 'GET', cache: 'no-store' });
@@ -119,16 +235,19 @@ function render(s, err) {
     'duyuru: ' + st.announces + ' · iPhone araması: ' + st.queries,
     'bağlantı: ' + st.connections + ' · gelen kare: ' + st.frames + ' · çözülen: ' + st.seq + ' · atılan: ' + st.dropped,
     'boyut: ' + st.width + '×' + st.height + ' · çözücü: ' + (st.decoder ? 'açık' : 'kapalı') + ' (' + st.ffStarts + ')',
+    'ses: ' + st.audioPackets + ' paket · tür ' + (st.audioType || '-') + ' · gecikme ' + st.audioDelayMs + ' + ' + (st.decodeMs || 0) + ' ms · düzey ' + Math.round(st.volume / 2.55) + '%',
     '', ...(st.log || []).slice(-20)].join('\n');
 }
 $('btn').onclick = async () => {
+  if (!ac) { try { ac = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive', sampleRate: 48000 }); ac.onstatechange = soundUi; } catch (e) {} }   // dokunuş varken ses iznini al
   const on = !(st && st.on);
   pending = on; render();
   try { const s = await api(on ? '/start' : '/stop', 'POST'); pending = false; render(s); }
   catch (e) { pending = false; render(null, e.message); }
 };
 (async () => { for (;;) { if (!showing && !pending && !document.hidden) { try { render(await api('')); } catch (e) { render(null, 'kutuya ulaşılamıyor (' + e.message + ')'); } } await sleep(1000); } })();
-frameLoop();
+for (let i = 0; i < 3; i++) frameLane(i);
+measure();
 </script>
 </body>
 </html>

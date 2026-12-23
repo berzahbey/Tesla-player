@@ -1,5 +1,5 @@
-/* Ses motoru saplaması: milestone 1'de ses yok (video önce). Gerçek ses sonra
-   aynı ffmpeg->tarayıcı yolundan eklenecek; oboe/ffmpeg bağımlılığı olmadan derlenir. */
+/* Ses motoru saplaması: kutu sesi kendisi çalmaz. AAC/ALAC paketleri android_raop_callbacks.c
+   içinden doğrudan Java'ya verilir (onAudioData), airplay.js çözüp tarayıcıya yollar. */
 #include "audio_engine.h"
 #include "log_sink.h"
 #include <memory>

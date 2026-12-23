@@ -21,12 +21,12 @@ import java.util.ArrayDeque;
 import java.util.Map;
 
 /**
- * AirPlay ekran yansıtma alıcısı: iPhone'un H.264 görüntüsünü alır, Node'a (airplay.js) olduğu gibi verir.
+ * AirPlay ekran yansıtma alıcısı: iPhone'un H.264 görüntüsünü ve sesini alır, Node'a (airplay.js) olduğu gibi verir.
  * Yalnızca 127.0.0.1:8082'de konuşur: /status, /start, /stop, /video. Listede görünme duyurusunu Node yapar,
  * çünkü Android'in kendi duyurusu (NsdManager) kutunun kendi hotspot'unu ağ saymayabiliyor.
  *
  * /video: süren akış, her parça [uzunluk 4 bayt][işaret 1 bayt][veri]. İşaret 0 = H.264 kare, 1 = yansıtma bitti
- * (veri yok), 2 = canlı tutma (veri yok).
+ * (veri yok), 2 = canlı tutma (veri yok), 3 = ses [tür 1][gecikme ms 2][ses düzeyi 0-255 1][paket], 4 = ses bitti.
  */
 final class AirPlayReceiver {
     static final int PORT = 8082;
@@ -60,6 +60,22 @@ final class AirPlayReceiver {
     private volatile boolean mirroring = false;
     private volatile long frames = 0, bytes = 0, lastFrameAt = 0;
     private volatile int width = 0, height = 0;
+
+    private volatile long audioPackets = 0;
+    private volatile int audioType = 0, volume = 255;      // volume: 0-255, iPhone'un ses tuşları
+    // Damganın geliş anına göre önde olma payı (ms, yumuşatılmış): ikisinin farkı sesin ne kadar bekletileceği
+    private volatile double videoLead = Double.NaN, audioLead = Double.NaN;
+
+    private static double smooth(double old, long ntpNs) {
+        double lead = ntpNs / 1e6 - System.currentTimeMillis();
+        return Double.isNaN(old) ? lead : old + (lead - old) * 0.05;
+    }
+
+    /** Ses, geldikten kaç ms sonra çalınmalı ki geldiği anda gösterilen görüntüyle eşleşsin */
+    private int audioDelay() {
+        double d = audioLead - videoLead;
+        return Double.isNaN(d) ? 0 : (int) Math.max(-1000, Math.min(1000, d));
+    }
 
     AirPlayReceiver(File dir) { this.dir = dir; }
 
@@ -135,7 +151,8 @@ final class AirPlayReceiver {
     synchronized JSONObject status() throws Exception {
         JSONObject o = new JSONObject().put("running", handle != 0).put("name", NAME).put("error", error)
                 .put("connections", connections).put("mirroring", mirroring).put("frames", frames).put("bytes", bytes)
-                .put("width", width).put("height", height)
+                .put("audioPackets", audioPackets).put("audioType", audioType).put("audioDelayMs", audioDelay())
+                .put("volume", volume).put("width", width).put("height", height)
                 .put("lastFrameAgoMs", lastFrameAt == 0 ? -1 : System.currentTimeMillis() - lastFrameAt);
         if (handle != 0) {
             o.put("port", port).put("raopName", bridge.nativeGetRaopServiceName(handle))
@@ -257,12 +274,13 @@ final class AirPlayReceiver {
 
     /**
      * Yerel kodun çağırdığı yöntemler. Hepsi adıyla ve imzasıyla aranır; biri eksik olursa kütüphane çöker.
-     * Sesle, kapak resmiyle ve video bağlantısıyla ilgili olanlar şimdilik boş.
+     * Kapak resmiyle ve video bağlantısıyla ilgili olanlar şimdilik boş.
      */
     @SuppressWarnings("unused")
     final class Callbacks {
         void onVideoData(byte[] data, long ntpTimeNs, boolean isH265) {
             frames++; bytes += data.length; lastFrameAt = System.currentTimeMillis();
+            if (ntpTimeNs != 0) videoLead = smooth(videoLead, ntpTimeNs);
             if (!isH265) push(new Packet(0, data));
         }
         void onVideoSize(float srcW, float srcH, float w, float h) {
@@ -271,6 +289,7 @@ final class AirPlayReceiver {
         }
         void onMirrorRunning(boolean running) {
             mirroring = running;
+            videoLead = Double.NaN;
             note(running ? "yansıtma başladı" : "yansıtma bitti");
             if (!running) push(new Packet(1, NONE));
         }
@@ -278,10 +297,23 @@ final class AirPlayReceiver {
         synchronized void onConnectionDestroy() { if (connections > 0) connections--; note("iPhone bağlantısı kapandı (" + connections + ")"); }
         void onConnectionReset(int reason) { note("bağlantı sıfırlandı: " + reason); }
         void onLog(String msg) { note(msg); }
-        void onAudioFormat(int ct, int spf, boolean usingScreen) { note("ses biçimi ct=" + ct + " spf=" + spf); }
-        void onAudioTeardown() {}
-        void onClientVolume(float db) {}
-        float onClientVolumeQuery() { return 0f; }
+        void onAudioData(int type, byte[] data, long ntpTimeNs) {
+            audioPackets++; audioType = type;
+            if (ntpTimeNs != 0) audioLead = smooth(audioLead, ntpTimeNs);
+            int d = audioDelay();
+            byte[] b = new byte[data.length + 4];
+            b[0] = (byte) type; b[1] = (byte) (d >> 8); b[2] = (byte) d; b[3] = (byte) volume;
+            System.arraycopy(data, 0, b, 4, data.length);
+            push(new Packet(3, b));
+        }
+        void onAudioFormat(int ct, int spf, boolean usingScreen) {
+            audioLead = Double.NaN;
+            note("ses biçimi ct=" + ct + " spf=" + spf);
+        }
+        void onAudioTeardown() { push(new Packet(4, NONE)); }
+        // iPhone'un ses düzeyi: 0 dB = tam, -30 dB = en kısık, -144 = kapalı
+        void onClientVolume(float db) { volume = db <= -100 ? 0 : (int) Math.round(255 * Math.pow(10, Math.min(0f, db) / 20)); }
+        float onClientVolumeQuery() { return volume == 0 ? -144f : (float) Math.max(-30, 20 * Math.log10(volume / 255.0)); }
         void onDisplayPin(String pin) {}
         void onMetadata(byte[] d) {}
         void onCoverArt(byte[] d) {}

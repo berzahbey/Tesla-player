@@ -24,9 +24,9 @@ COMMON=(
   --enable-ffmpeg --enable-ffprobe --enable-swresample --enable-network --enable-zlib
   --enable-protocol=file,pipe,http,tcp,hls,httpproxy,data,concat,udp,rtp
   --enable-demuxer=matroska,mov,mpegts,mpegtsraw,hls,avi,flv,aac,ac3,eac3,mp3,flac,ogg,wav,dts,truehd,webvtt,srt,ass,concat,data,mpegps,h264,hevc,rtsp,sdp,rtp
-  --enable-muxer=mp4,mov,ipod,hls,mpegts,webvtt,adts,null,segment,matroska,webm,image2,image2pipe
+  --enable-muxer=mp4,mov,ipod,hls,mpegts,webvtt,adts,null,segment,matroska,webm,image2,image2pipe,pcm_s16le
   --enable-decoder=h264,hevc,mpeg2video,mpeg4,mpeg1video,aac,aac_latm,ac3,eac3,dca,mp3,mp3float,mp2,mp2float,opus,vorbis,flac,truehd,mlp,alac,pcm_s16le,pcm_s24le,pcm_s32le,pcm_s16be,pcm_f32le,pcm_dvd,pcm_bluray,subrip,ass,ssa,webvtt,mov_text,text,srt,mjpeg,png
-  --enable-encoder=aac,webvtt,mov_text,subrip,ass,mpeg1video,mp2,mjpeg
+  --enable-encoder=aac,webvtt,mov_text,subrip,ass,mpeg1video,mp2,mjpeg,pcm_s16le
   --enable-parser=h264,hevc,aac,aac_latm,ac3,mpegaudio,dca,opus,vorbis,flac,mpeg4video,mpegvideo,vp9,av1,mlp,mjpeg,png
   --enable-bsf=h264_mp4toannexb,hevc_mp4toannexb,aac_adtstoasc,extract_extradata,vp9_superframe,dts2pts,setts
   --enable-filter=scale,aresample,aformat,anull,null,format,abuffer,abuffersink,buffer,buffersink,copy,acopy,asetpts,setpts,volume,pan,channelmap
