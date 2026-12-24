@@ -9,17 +9,18 @@
   html, body { margin: 0; height: 100%; background: #000; color: #eee; font: 16px/1.3 -apple-system, system-ui, "Segoe UI", Roboto, sans-serif; overflow: hidden; }
   #wrap { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
   canvas { width: 100%; height: 100%; object-fit: contain; display: block; }
-  #bar { position: fixed; top: 0; left: 0; right: 0; display: flex; gap: 12px; align-items: center; padding: 12px 16px;
+  #bar { position: fixed; top: 0; left: 0; right: 0; display: flex; flex-wrap: wrap; gap: 12px; align-items: center;
+         padding: calc(12px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) 12px calc(16px + env(safe-area-inset-left));
          background: linear-gradient(#000c, #0000); transition: opacity .4s; }
   #bar.hide { opacity: 0; pointer-events: none; }
-  #bar a, #bar button { color: #fff; background: #ffffff22; border: 0; border-radius: 10px; padding: 12px 18px; font-size: 18px; text-decoration: none; cursor: pointer; }
+  #bar a, #bar button { color: #fff; background: #ffffff22; border: 0; border-radius: 10px; padding: 12px 18px; font-size: 18px; text-decoration: none; white-space: nowrap; cursor: pointer; }
   #bar a:active, #bar button:active { background: #ffffff44; }
   #title { font-weight: 600; font-size: 18px; }
   #st { margin-left: auto; font-size: 15px; opacity: .85; }
   #dot { width: 10px; height: 10px; border-radius: 50%; background: #888; display: inline-block; margin-right: 6px; vertical-align: middle; }
   #dot.live { background: #e33; box-shadow: 0 0 8px #e33; }
   #panel { position: fixed; top: 0; right: 0; bottom: 0; width: min(520px, 92vw); background: #111e; backdrop-filter: blur(6px);
-           overflow-y: auto; padding: 76px 16px 16px; box-sizing: border-box; display: none; }
+           overflow-y: auto; padding: var(--barh, 76px) 16px 16px; box-sizing: border-box; display: none; }
   #panel.open { display: block; }
   #auto.on { background: #c22; color: #fff; animation: blink 1.6s infinite; }
   @keyframes blink { 50% { opacity: .65; } }
@@ -27,7 +28,7 @@
   #autobox label { display: flex; gap: 10px; align-items: center; margin-top: 8px; font-size: 16px; }
   #autobox input { width: 22px; height: 22px; }
   #setp { position: fixed; top: 0; right: 0; bottom: 0; width: min(560px, 94vw); background: #111e; backdrop-filter: blur(6px);
-          overflow-y: auto; padding: 76px 16px 16px; box-sizing: border-box; display: none; }
+          overflow-y: auto; padding: var(--barh, 76px) 16px 16px; box-sizing: border-box; display: none; }
   #setp.open { display: block; }
   #setp h3 { margin: 0 0 10px; font-size: 18px; } #setp h4 { margin: 18px 0 8px; opacity: .7; font-size: 15px; }
   .srow { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 10px; background: #ffffff14; margin-bottom: 8px; }
@@ -64,6 +65,15 @@
   #pbtime { min-width: 110px; text-align: right; font-variant-numeric: tabular-nums; opacity: .9; }
   #toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #222e; padding: 12px 18px; border-radius: 10px; display: none; max-width: 90vw; }
   #msg { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); text-align: center; max-width: 80%; font-size: 20px; opacity: .9; }
+  /* Dar ekran (telefon dik): düğmeler alt satırlara geçer, durum yazısı başlığın yanında kalır */
+  @media (max-width: 700px) {
+    #bar { gap: 8px; padding-left: 10px; padding-right: 10px; background: #000b; }
+    #bar a, #bar button { padding: 11px 12px; font-size: 15px; }
+    #bar button { flex: 1 1 auto; }
+    #title { font-size: 16px; white-space: nowrap; }
+    #st { order: -1; font-size: 14px; }
+    #bar a { order: -3; } #title { order: -2; }
+  }
 </style>
 </head>
 <body>
@@ -527,6 +537,10 @@ function closePanel() { $('panel').classList.remove('open'); clearInterval(panel
 $('files').addEventListener('click', () => { if ($('panel').classList.contains('open')) closePanel(); else openPanel(); });
 // Üst çubuk 4 sn sonra gizlenir, ekrana dokununca geri gelir
 let barTimer = null;
+// Üst çubuk kaç satır olursa olsun yan panellerin içeriği onun altından başlasın
+function barHeight() { document.documentElement.style.setProperty('--barh', ($('bar').offsetHeight + 8) + 'px'); }
+barHeight();
+if (window.ResizeObserver) new ResizeObserver(barHeight).observe($('bar')); else window.addEventListener('resize', barHeight);
 function showBar() { $('bar').classList.remove('hide'); clearTimeout(barTimer); barTimer = setTimeout(() => { if (frames) $('bar').classList.add('hide'); }, 4000); }
 document.addEventListener('pointerdown', showBar);
 showBar();
