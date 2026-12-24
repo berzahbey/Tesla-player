@@ -3863,6 +3863,9 @@ function musicInit() {
   muLoadLibrary();
 }
 
+// Telefonda kutunun alt satırdaki düğmesi: sekmeler gibi üstte simge, altta ad
+function boxRowBtn(el, ic, ad) { el.classList.add('box-row'); el.dataset.ic = ic; el.dataset.short = ad; }
+
 // Dashcam: kamera anahtarı ayarlıysa sekme çubuğunda 📷 düğmesi (/dashcam canlı görüntü sayfası)
 function setupDashcamButton() {
   const bar = document.querySelector('.tab-bar');
@@ -3874,6 +3877,7 @@ function setupDashcamButton() {
   d.title = 'Dashcam canlı görüntü';
   d.textContent = '📷 Dashcam';
   d.addEventListener('click', () => { location.href = '/dashcam'; });
+  if (currentPlatform === 'mobile' && document.body.classList.contains('box-mode')) boxRowBtn(d, '📷', 'Dashcam');
   const before = document.getElementById('box-iphone-btn') || document.getElementById('box-settings-btn');
   if (before) bar.insertBefore(d, before); else bar.appendChild(d);
 }
@@ -3914,6 +3918,9 @@ function setupBoxMode(cfg) {
     p.textContent = '📱 iPhone';
     p.addEventListener('click', () => { location.href = '/airplay'; });
     bar.insertBefore(p, e);
+    // Telefonda sekmeler üst satırda, kutu düğmeleri altta ikinci satırda (style.css: .box-mode)
+    document.body.classList.add('box-mode');
+    if (currentPlatform === 'mobile') [[p, '📱', 'iPhone'], [e, '🖥', 'Ekran'], [b, '📦', 'Box'], [document.getElementById('app-settings-btn'), '⚙️', 'Ayarlar']].forEach(([x, ic, ad]) => { if (x) boxRowBtn(x, ic, ad); });
   }
   if (!cfg.jellyfinProxy && !cfg.jellyfinUrl) {
     const jf = document.getElementById('jellyfin');
