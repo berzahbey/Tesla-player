@@ -33,7 +33,6 @@
 <canvas id="cv"></canvas>
 <script src="/vendor/hls.min.js"></script>
 <script src="/vendor/mpegts.js"></script>
-<script src="/vendor/mpegts.js"></script>
 <div id="hud" class="dim">
   <span id="fps"></span>
   <button id="earlier" title="Ses görüntüden geç geliyorsa">Ses erken</button><span id="shift">0 ms</span><button id="later" title="Ses görüntüden önce geliyorsa">Ses geç</button>
@@ -419,10 +418,6 @@ function closeTv(next) {   // next: ardından başka video (reklam) geliyor, oyn
 function followTv(v, wait) {
   $('tvwait').style.display = !v && wait && tv.style.display === 'block' ? 'block' : 'none';
   if (!v) { stopDriveVideo(); return closeTv(wait); }
-  if (isDrivingMode()) {
-    if (!vid || vid.id !== v.id) { openTvDrive(v); return; }
-    return;
-  }
   if (isDrivingMode()) {
     if (!vid || vid.id !== v.id) { openTvDrive(v); return; }
     return;
