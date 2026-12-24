@@ -32,6 +32,7 @@
 <body>
 <canvas id="cv"></canvas>
 <script src="/vendor/hls.min.js"></script>
+<script src="/vendor/mpegts.js"></script>
 <div id="hud" class="dim">
   <span id="fps"></span>
   <button id="earlier" title="Ses görüntüden geç geliyorsa">Ses erken</button><span id="shift">0 ms</span><button id="later" title="Ses görüntüden önce geliyorsa">Ses geç</button>
@@ -317,7 +318,54 @@ for (const ev of ['click', 'touchend', 'keydown']) addEventListener(ev, () => {
 // ---- AirPlay video: YouTube'daki AirPlay simgesi. Telefon kumandadır, videoyu bu sayfa oynatır. ----
 const tv = $('tv');
 let vid = null, vcmd = -1;
+let mpegtsDrivePlayer = null;
+let driveCanvas = null;
+
+function isDrivingMode() {
+  return window.TP_CAR === 1 || location.pathname === '/arac' || location.pathname.startsWith('/arac/');
+}
+
+function stopDriveVideo() {
+  if (mpegtsDrivePlayer) {
+    try { mpegtsDrivePlayer.pause(); mpegtsDrivePlayer.unload(); mpegtsDrivePlayer.detachMediaElement(); mpegtsDrivePlayer.destroy(); } catch {}
+    mpegtsDrivePlayer = null;
+  }
+  if (driveCanvas) { try { driveCanvas.remove(); } catch {} driveCanvas = null; }
+}
+
+function openTvDrive(v) {
+  closeTv(true);
+  vid = { ...v, blocked: false, error: '', hls: null };
+  stopSound();
+  tv.style.display = 'none';
+  soundUi();
+
+  const canvas = document.createElement('canvas');
+  canvas.style.position = 'fixed';
+  canvas.style.inset = '0';
+  canvas.style.width = '100%';
+  canvas.style.height = '100%';
+  canvas.style.background = '#000';
+  canvas.id = 'airplay-drive-canvas';
+  document.body.appendChild(canvas);
+  driveCanvas = canvas;
+
+  const driveSrc = '/api/box/airplay/media?u=' + encodeURIComponent(b64(v.src)) + '&s=' + sign(v.src) + '&drive=1';
+  try {
+    mpegtsDrivePlayer = mpegts.createPlayer(
+      { type: 'mpegts', isLive: false, url: new URL(driveSrc, location.href).href },
+      { enableWorker: true, lazyLoad: false }
+    );
+    mpegtsDrivePlayer.attachMediaElement(canvas);
+    mpegtsDrivePlayer.load();
+    mpegtsDrivePlayer.play().catch(() => {});
+  } catch (e) {
+    vid.error = 'sürüş modu oynatıcı hatası: ' + String(e.message || e);
+  }
+}
+
 function openTv(v) {
+  if (isDrivingMode()) { openTvDrive(v); return; }
   closeTv(true);
   vid = { ...v, blocked: false, error: '', hls: null };
   stopSound();
@@ -356,6 +404,7 @@ function playTv() {
   });
 }
 function closeTv(next) {   // next: ardından başka video (reklam) geliyor, oynatıcı ekranda kalsın
+  stopDriveVideo();
   if (vid) {
     const h = vid.hls;
     vid = null;
@@ -368,7 +417,11 @@ function closeTv(next) {   // next: ardından başka video (reklam) geliyor, oyn
 }
 function followTv(v, wait) {
   $('tvwait').style.display = !v && wait && tv.style.display === 'block' ? 'block' : 'none';
-  if (!v) return closeTv(wait);
+  if (!v) { stopDriveVideo(); return closeTv(wait); }
+  if (isDrivingMode()) {
+    if (!vid || vid.id !== v.id) { openTvDrive(v); return; }
+    return;
+  }
   if (!vid || vid.id !== v.id) return openTv(v);
   if (v.seekN !== vid.seekN) { vid.seekN = v.seekN; tv.currentTime = v.seek; }
   if (v.rateN !== vid.rateN) { vid.rateN = v.rateN; if (v.rate > 0) { tv.playbackRate = v.rate; playTv(); } else tv.pause(); }
