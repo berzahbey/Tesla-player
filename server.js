@@ -1885,6 +1885,14 @@ const fmDisposition = name => {
   const ascii = name.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_');
   return `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name)}`;
 };
+// Dosyayı gönder; indirme/oynatma yarıda kesilirse dosyayı kapat. pipe() tek başına kapatmaz: dosya sunucu yeniden
+// başlayana dek açık kalır ve Android'de içinde olduğu klasör silinemez ("ENOTEMPTY").
+function pipeFile(stream, res) {
+  stream.on('error', () => res.destroy());
+  res.on('close', () => stream.destroy());
+  if (res.destroyed) return stream.destroy();
+  stream.pipe(res);
+}
 app.get('/api/fm/download', async (req, res) => {
   const p = String(req.query.path || '');
   if (srcCtx.isRemote(p)) {
@@ -1907,7 +1915,7 @@ app.get('/api/fm/download', async (req, res) => {
     res.setHeader('Content-Type', 'application/octet-stream');
     res.setHeader('Content-Length', st.size);
     res.setHeader('Cache-Control', 'no-store');
-    fs.createReadStream(f).on('error', () => res.end()).pipe(res);
+    pipeFile(fs.createReadStream(f), res);
   } catch (e) { res.status(404).send('Dosya bulunamadı'); }
 });
 app.get('/dosya', (req, res) => {
@@ -2005,14 +2013,14 @@ app.get('/stream', async (req, res) => {
         'Content-Length': chunkSize,
         'Content-Type': contentType
       });
-      stream.pipe(res);
+      pipeFile(stream, res);
     } else {
       res.writeHead(200, {
         'Content-Length': fileSize,
         'Content-Type': contentType,
         'Accept-Ranges': 'bytes'
       });
-      fs.createReadStream(filePath).pipe(res);
+      pipeFile(fs.createReadStream(filePath), res);
     }
   } catch (err) {
     res.status(404).send('Dosya bulunamadı');

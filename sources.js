@@ -757,6 +757,38 @@ module.exports = function setupSources(app, ctx) {
       else out.push({ src: it.path, rel: relDest, name: it.name, size: it.size });
     }
   }
+  // Dosya / klasör silme. Android'in SD kartında silinen dosya klasörden hemen düşmeyebilir (dosya hâlâ açıksa
+  // ".fuse_hidden…" adıyla kalır, kopyalama sürüyorsa yenisi gelir): tek denemede "ENOTEMPTY" verirdi.
+  // Kalanlar birkaç kez yeniden silinir; yine olmazsa neyin kaldığı söylenir.
+  async function removeTree(top) {
+    const st = await fs.promises.lstat(top);
+    if (!st.isDirectory()) return fs.promises.unlink(top);
+    let left = [];
+    const sweep = async dir => {
+      let ents;
+      try { ents = await fs.promises.readdir(dir, { withFileTypes: true }); }
+      catch (e) { if (e.code !== 'ENOENT') left.push({ f: dir, code: e.code }); return; }
+      for (const e of ents) {
+        const f = path.join(dir, e.name);
+        if (e.isDirectory()) { await sweep(f); continue; }
+        try { await fs.promises.unlink(f); } catch (err) { if (err.code !== 'ENOENT') left.push({ f, code: err.code }); }
+      }
+      try { await fs.promises.rmdir(dir); } catch (err) { if (err.code !== 'ENOENT') left.push({ f: dir, code: err.code }); }
+    };
+    for (let i = 0; i < 6; i++) {
+      if (i) await new Promise(ok => setTimeout(ok, 300 * i));
+      left = [];
+      await sweep(top);
+      if (!left.length) return;
+      if (left.some(x => x.code === 'EROFS')) break;
+    }
+    const denied = left.find(x => /^(EROFS|EACCES|EPERM)$/.test(x.code));
+    if (denied) throw new Error('Silinemedi (izin yok): ' + path.relative(path.dirname(top), denied.f));
+    let names = [];
+    try { names = await fs.promises.readdir(left[0].f); } catch {}
+    console.log('Silinemedi: ' + left.map(x => x.f + ' ' + x.code).join(', ') + (names.length ? ' · içinde: ' + names.join(', ') : ''));
+    throw new Error('Klasör tam silinemedi, kutu içindeki bir dosyayı bırakmıyor' + (names.length ? ' (' + names.slice(0, 3).join(', ') + ')' : '') + '. Box → Sunucuyu yeniden başlat, sonra tekrar sil.');
+  }
   async function runJobs() {
     for (const lane of new Set(jobs.filter(j => j.status === 'queued').map(j => j.lane || 'main'))) runLane(lane);
   }
@@ -795,7 +827,7 @@ module.exports = function setupSources(app, ctx) {
           if (job.status !== 'cancelled' && job.move) {
             // Taşıma (farklı depolamalar arası): kopya tamam, kaynağı sil
             job.current = 'kaynak siliniyor';
-            await fs.promises.rm(safeResolve(job.src), { recursive: true, force: false });
+            await removeTree(safeResolve(job.src));
             if (ctx.onCopied) ctx.onCopied(job.src.split('/').filter(Boolean).slice(0, -1).join('/'));
           }
           if (job.status !== 'cancelled') job.status = 'done';
@@ -908,7 +940,10 @@ module.exports = function setupSources(app, ctx) {
         'Content-Length': r ? r.end - r.start + 1 : st.size,
         ...(r ? { 'Content-Range': `bytes ${r.start}-${r.end}/${st.size}` } : {})
       });
-      fs.createReadStream(f, r ? { start: r.start, end: r.end } : {}).pipe(res);
+      const out = fs.createReadStream(f, r ? { start: r.start, end: r.end } : {});
+      out.on('error', () => res.destroy());
+      res.on('close', () => out.destroy());         // yarıda kesilirse dosya açık kalmasın
+      out.pipe(res);
     } catch { res.status(404).send('Dosya bulunamadı'); }
   });
 
@@ -1128,7 +1163,10 @@ module.exports = function setupSources(app, ctx) {
         return res.json({ ok: true });
       }
       const f = safeResolve(p);
-      await fs.promises.rm(f, { recursive: true, force: false });
+      const at = '/' + parts.join('/') + '/';
+      if (jobs.some(j => (j.status === 'running' || j.status === 'queued') && !isRemote(j.dest) && ('/' + String(j.dest).split('/').filter(Boolean).join('/') + '/').startsWith(at)))
+        throw new Error('Bu klasöre şu an dosya kopyalanıyor. Önce Aktarımlar\'dan iptal et ya da bitmesini bekle.');
+      await removeTree(f);
       if (ctx.onCopied) ctx.onCopied(parts.slice(0, -1).join('/'));
       res.json({ ok: true });
     } catch (e) { res.status(400).json({ error: e.code === 'EROFS' || e.code === 'EACCES' ? 'Bu dosya silinemiyor (izin yok)' : e.message }); }
