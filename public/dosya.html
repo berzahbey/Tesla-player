@@ -271,6 +271,7 @@
   <label>Tür</label>
   <select id="s-type">
     <option value="smb">SMB ağ paylaşımı (Windows, Mac, NAS, dedplay paylaşımı) – okuma ve yazma</option>
+    <option value="dav">weZee Disk (Wi‑Fi disk) – yalnızca okuma</option>
     <option value="zima">dedplay (ZimaOS) – yalnızca okuma</option>
     <option value="tp">Başka bir Tesla Player sunucusu – yalnızca okuma</option>
     <option value="jf">Jellyfin – yalnızca okuma</option>
@@ -319,7 +320,7 @@ const ICONS = {
   check: '<path d="M4 12l5 5L20 6"/>',
   restore: '<path d="M4 12a8 8 0 1 0 3-6.2M4 4v4h4"/>'
 };
-const SRC_LABEL = { smb: 'SMB ağ paylaşımı', zima: 'dedplay (ZimaOS)', tp: 'Tesla Player sunucusu', jf: 'Jellyfin', gdrive: 'Google Drive' };
+const SRC_LABEL = { dav: 'weZee Disk', smb: 'SMB ağ paylaşımı', zima: 'dedplay (ZimaOS)', tp: 'Tesla Player sunucusu', jf: 'Jellyfin', gdrive: 'Google Drive' };
 const CATS = [
   { k: 'video', t: 'Videolar', ic: 'video' }, { k: 'audio', t: 'Müzik', ic: 'audio' }, { k: 'image', t: 'Resimler', ic: 'image' },
   { k: 'doc', t: 'Belgeler', ic: 'doc' }
@@ -896,8 +897,8 @@ function srcType() {
   const t = $('s-type').value;
   $('s-smb').style.display = t === 'smb' ? 'flex' : 'none';
   $('s-url').style.display = t === 'smb' ? 'none' : 'flex';
-  $('s-cred').style.display = t === 'tp' ? 'none' : 'flex';
-  $('s-urlv').placeholder = t === 'zima' ? 'http://192.168.1.20 ya da https://zima.dedplay.nl' : t === 'jf' ? 'https://jellyfin.dedplay.nl' : 'https://tesla.dedplay.nl';
+  $('s-cred').style.display = t === 'tp' || t === 'dav' ? 'none' : 'flex';
+  $('s-urlv').placeholder = t === 'dav' ? 'boş bırak: kutu kendisi bulur' : t === 'zima' ? 'http://192.168.1.20 ya da https://zima.dedplay.nl' : t === 'jf' ? 'https://jellyfin.dedplay.nl' : 'https://tesla.dedplay.nl';
 }
 ['s-smb', 's-url', 's-cred'].forEach(id => { $(id).style.cssText += ';flex-direction:column;gap:12px'; });
 $('s-type').onchange = srcType;

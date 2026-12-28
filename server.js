@@ -1729,7 +1729,12 @@ app.get('/api/files', async (req, res) => {
   try {
     const relPath = req.query.path || '';
     if (srcCtx.isRemote(relPath)) {
-      try { return res.json({ path: relPath, remote: true, items: await srcCtx.listRemote(relPath) }); }
+      try {
+        const items = await srcCtx.listRemote(relPath);
+        const posters = srcCtx.isDav(relPath);
+        if (posters) await davMarkPosters(items);
+        return res.json({ path: relPath, remote: true, posters, items });
+      }
       catch (e) { return res.status(400).json({ path: relPath, remote: true, items: [], error: e.message }); }
     }
     if (BOX && !process.env.MEDIA_ROOT && !String(relPath).split('/').filter(Boolean).length) {
@@ -2282,6 +2287,7 @@ let vaapiOk = false;
 // İstemciden gelen /api/xtream-stream?url=... adresini gerçek kaynak URL'ye çevir
 function resolveRemoteSrc(src) {
   // Media Player kaynağındaki dosya (ör. "@dashcam/Döngü kayıtları/x.MP4"): ffmpeg kendi /stream adresimizden okur
+  if (src && /^\/stream\?path=(@|%40)/i.test(src)) src = new URL(src, 'http://localhost').searchParams.get('path');
   if (src && src.startsWith('@')) return `http://127.0.0.1:${PORT}/stream?path=${encodeURIComponent(src)}`;
   if (src && src.startsWith('/api/xtream-stream')) {
     const u = new URL(src, 'http://localhost');
@@ -2483,7 +2489,7 @@ const mediaInfoCache = new Map();
 // Sıra: filmin yanındaki resim (poster.jpg, folder.jpg, <ad>.jpg …) → dosyaya gömülü kapak →
 // internetten film afişi (TMDB anahtarı varsa TMDB, yoksa Apple iTunes araması; anahtar gerekmez) → filmden bir kare.
 // Sonuçlar data/posters altında saklanır; internet yokken kare gösterilir, internet gelince afiş yeniden aranır.
-// Ağ kaynaklarında (@…) kapak yok (404).
+// Ağ kaynaklarında (@…) kapak yok (404); weZee Disk'te yanındaki resim ya da internetten afiş (davPoster).
 const POSTER_DIR = path.join(DATA_DIR, 'posters');
 const IMG_EXT = ['.jpg', '.jpeg', '.png', '.webp'];
 const VIDEO_EXT_P = ['.mp4', '.mkv', '.avi', '.mov', '.webm', '.m4v', '.ts'];
@@ -2687,10 +2693,66 @@ async function videoPoster(file, q, alive) {
     || (camera ? null : await posterOnline(q || movieQuery(path.basename(file))));
   // Filmden kare çıkarma kaldırıldı: kutunun işlemcisini ve kartını yorup kanal/filmleri yavaşlatıyordu
 }
+// weZee Disk: filmin/klasörün yanındaki resim (küçük bir kopyası kutuda saklanır), yoksa internetten afiş.
+// Filmin içine gömülü kapağa bakılmaz: Wi-Fi diskten okumak oynayan filmi yavaşlatır.
+const davExt = (n, list) => list.includes(path.extname(n).toLowerCase());
+const davBase = n => path.basename(n, path.extname(n)).toLowerCase();
+const davQueue = makeQueue(2);
+async function davImage(p, size) {
+  const out = path.join(POSTER_DIR, 'w-' + sha1(p + '|' + size) + '.jpg');
+  if (fileOk(out)) return out;
+  return once(out, () => davQueue(async () => {
+    const b = await srcCtx.davRead(p, 8e6);
+    fs.mkdirSync(POSTER_DIR, { recursive: true });
+    fs.writeFileSync(out + '.tmp', b); fs.renameSync(out + '.tmp', out);
+    return out;
+  }));
+}
+function davPick(list, video) {
+  const imgs = list.filter(e => !e.isDir && davExt(e.name, IMG_EXT)), vids = list.filter(e => !e.isDir && davExt(e.name, VIDEO_EXT_P));
+  const b = video ? davBase(video) : null;
+  return (b && imgs.find(e => [b, b + '-poster', b + '.poster', b + '-cover'].includes(davBase(e.name))))
+    || (!video || vids.length <= 1 ? imgs.find(e => POSTER_NAMES.includes(davBase(e.name))) : null) || null;
+}
+async function davPoster(p) {
+  const parts = p.split('/').filter(Boolean), name = parts[parts.length - 1], up = parts.slice(0, -1).join('/');
+  if (parts.length < 2) return null;
+  if (davExt(name, VIDEO_EXT_P)) {
+    const list = await srcCtx.davDir(up), img = davPick(list, name);
+    if (img) return davImage(up + '/' + img.name, img.size);
+    if (CAMERA_NAME.test(path.basename(name, path.extname(name)))) return null;
+    const fq = movieQuery(name), one = list.filter(e => davExt(e.name, VIDEO_EXT_P)).length === 1;
+    const pq = parts.length > 2 ? movieQuery(parts[parts.length - 2]) : null;
+    const generic = /^(film|movie|video|main|feature|sample|\d+)$/i.test(fq.title) || fq.title.length < 2;
+    return posterOnline(pq && one && (generic || (!fq.year && pq.year)) ? pq : fq);
+  }
+  const list = await srcCtx.davDir(p), img = davPick(list);
+  if (img) return davImage(p + '/' + img.name, img.size);
+  const vids = list.filter(e => !e.isDir && davExt(e.name, VIDEO_EXT_P)), q = movieQuery(name);
+  if (vids.length === 1) return await posterOnline(q) || await davPoster(p + '/' + vids[0].name);
+  return vids.length ? await posterOnline({ ...q, tv: true }) || await posterOnline(q) : null;
+}
+// Alt klasörlerde film/kapak var mı (ızgara görünümü için); en fazla 1,5 sn bakar, yetişmeyen sonraki açılışta hazır olur
+async function davMarkPosters(items) {
+  const dirs = items.filter(i => i.type === 'folder').slice(0, 200);
+  const work = Promise.all([0, 1, 2, 3].map(async () => {
+    while (dirs.length) {
+      const it = dirs.shift();
+      try { const l = await srcCtx.davDir(it.path); if (davPick(l) || l.some(e => !e.isDir && davExt(e.name, VIDEO_EXT_P))) it.poster = true; } catch {}
+    }
+  }));
+  await Promise.race([work, new Promise(r => setTimeout(r, 1500))]);
+}
 app.get('/api/media/poster', async (req, res) => {
   const alive = () => !req.socket.destroyed;
   try {
     const rel = String(req.query.path || '');
+    if (rel && srcCtx.isDav(rel)) {
+      const f = await davPoster(rel).catch(() => null);
+      if (!f) return res.status(404).end();
+      res.set('Cache-Control', 'private, no-cache');
+      return res.sendFile(f, { lastModified: true, etag: true });
+    }
     if (!rel || srcCtx.isRemote(rel)) return res.status(404).end();
     const full = safeResolve(rel);
     const st = fs.statSync(full);

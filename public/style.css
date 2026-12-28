@@ -1210,3 +1210,12 @@ body.platform-tesla #books .mq-open .mu-main, body.platform-tesla #books .mu-lay
   body.platform-mobile.box-mode .tab-bar .tab-btn[data-ic]::after { font-size: 12px; line-height: 1.1; }
   body.platform-mobile.box-mode .tab-bar .tab-btn.box-row::before { filter: none; }
 }
+
+/* Resim gösterici (Media Player) */
+.ph-view { position: fixed; inset: 0; z-index: 2000; background: #000; touch-action: none; user-select: none; }
+.ph-view img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.ph-view button { position: absolute; border: none; background: #0009; color: #fff; cursor: pointer; }
+.ph-x { top: 16px; right: 16px; width: 64px; height: 64px; border-radius: 32px; font-size: 26px; }
+.ph-nav { top: 50%; margin-top: -60px; width: 72px; height: 120px; border-radius: 16px; font-size: 56px; line-height: 1; }
+.ph-l { left: 16px; } .ph-r { right: 16px; }
+.ph-cap { position: absolute; left: 0; right: 0; bottom: 14px; text-align: center; color: #fff; font-size: 17px; text-shadow: 0 1px 4px #000; pointer-events: none; }

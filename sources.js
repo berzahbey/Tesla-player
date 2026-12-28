@@ -1,4 +1,4 @@
-// Tesla Player – Dosyalar: uzak kaynaklar (dedplay sunucusu, SMB ağ paylaşımı, Google Drive),
+// Tesla Player – Dosyalar: uzak kaynaklar (dedplay sunucusu, SMB ağ paylaşımı, weZee Disk, Google Drive),
 // kutuya kopyalama işleri ve yerel dosya işlemleri (yükleme, yeni klasör, silme).
 //
 // Media Player'daki yollar:
@@ -64,6 +64,7 @@ module.exports = function setupSources(app, ctx) {
     if (s.type === 'smb') { o.host = s.host; o.share = s.share; o.username = s.username || ''; o.domain = s.domain || ''; o.hasPassword = !!s.password; }
     if (s.type === 'zima') { o.url = s.url; o.username = s.username || ''; o.hasPassword = !!s.password; }
     if (s.type === 'jf') { o.url = s.url; o.username = s.username || ''; o.hasPassword = !!s.password; }
+    if (s.type === 'dav') { o.url = s.url || ''; o.found = s.found || ''; }
     if (s.type === 'gdrive') { o.clientEmail = (s.key && s.key.client_email) || ''; o.folders = s.folders || []; }
     return o;
   }
@@ -575,6 +576,158 @@ module.exports = function setupSources(app, ctx) {
     return r;
   }
 
+  // ---------- weZee Disk (Wi-Fi disk; WebDAV, yalnızca okunur) ----------
+  // Storex weZee'nin SMB'si yalnızca SMB1 (kutu da Mac de bağlanamıyor); dosyaları şifresiz http://<ip>/data/ altında
+  // WebDAV ile veriyor (lighttpd 1.4.28: PROPFIND ve Range var). Disk kutunun hotspot'una bağlanır, adresi her seferinde
+  // değişebilir: adres yazılmadıysa ya da cevap vermiyorsa kutunun yerel ağlarında aranır.
+  // Yollar /data/UsbDisk1/Volume1/ altından başlar (tek bölüm varsa bu iki seviye gösterilmez).
+  const DAV_PORT = Number(process.env.DAV_SCAN_PORT) || 80;
+  const DAV_HIDE = /^(\.|System Volume Information$|\$RECYCLE\.BIN$|lost\+found$|RECYCLER$)/i;
+  const davState = new Map();   // id -> { base, root, rootAt, failAt, finding }
+  const davCache = new Map();   // id|yol -> { at, items }
+  function davSt(src) { let s = davState.get(src.id); if (!s) davState.set(src.id, s = { base: src.url || src.found || '' }); return s; }
+  function davReset(id) { davState.delete(id); for (const k of [...davCache.keys()]) if (k.startsWith(id + '|')) davCache.delete(k); }
+  // İstek: başlıklar gelince döner; veri DAV_IDLE boyunca hiç akmazsa kesilir
+  function davReq(base, method, segs, headers, ms, dir) {
+    return new Promise((resolve, reject) => {
+      const u = new URL(base);
+      const p = u.pathname.replace(/\/*$/, '/') + segs.map(encodeURIComponent).join('/') + (dir && segs.length ? '/' : '');
+      const r = http.request({ host: u.hostname, port: u.port || 80, method, path: p, headers: headers || {}, agent: false });
+      const t = setTimeout(() => r.destroy(new Error('cevap vermiyor')), ms || 8000);
+      r.on('response', up => { clearTimeout(t); r.setTimeout(30000, () => r.destroy(new Error('veri gelmiyor'))); resolve(up); });
+      r.on('error', e => { clearTimeout(t); e.net = true; reject(e); });
+      r.end();
+    });
+  }
+  function davText(up) {
+    return new Promise((resolve, reject) => {
+      const b = []; let n = 0;
+      up.on('data', d => { n += d.length; if (n > 16e6) up.destroy(new Error('liste çok büyük')); else b.push(d); });
+      up.on('end', () => resolve(Buffer.concat(b).toString('utf8')));
+      up.on('error', reject);
+      up.on('aborted', () => reject(Object.assign(new Error('bağlantı koptu'), { net: true })));
+    });
+  }
+  const davUnxml = s => s.replace(/&(amp|lt|gt|quot|apos|#\d+|#x[0-9a-f]+);/gi, (m, e) => {
+    const c = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }[e.toLowerCase()];
+    return c || String.fromCodePoint(/^#x/i.test(e) ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10));
+  });
+  const davDec = s => { try { return decodeURIComponent(s); } catch { return s; } };
+  async function davPropfind(base, segs, ms) {
+    const up = await davReq(base, 'PROPFIND', segs, { Depth: '1', 'Content-Length': '0' }, ms, true);
+    if (up.statusCode !== 207) { up.resume(); throw new Error(up.statusCode === 404 ? 'Klasör bulunamadı' : 'HTTP ' + up.statusCode); }
+    const xml = await davText(up);
+    const self = (new URL(base).pathname + '/' + segs.join('/')).split('/').filter(Boolean).map(davDec);
+    const out = [];
+    for (const b of xml.split(/<(?:\w+:)?response[\s>]/i).slice(1)) {
+      const h = b.match(/<(?:\w+:)?href[^>]*>([^<]*)</i);
+      if (!h) continue;
+      const parts = davUnxml(h[1]).trim().replace(/^https?:\/\/[^/]+/i, '').split('/').filter(Boolean).map(davDec);
+      if (parts.length !== self.length + 1) continue;          // klasörün kendisi
+      const name = parts[parts.length - 1];
+      const isDir = /<(?:\w+:)?collection\b/i.test(b);
+      const n = b.match(/<(?:\w+:)?getcontentlength[^>]*>\s*(\d+)/i);
+      if (!DAV_HIDE.test(name)) out.push({ name, isDir, size: isDir || !n ? undefined : Number(n[1]) });
+    }
+    return out;
+  }
+  // Yerel ağlarda ara: önce kapı 80 açık mı (hızlı), sonra /data/ WebDAV cevabı veriyor mu
+  async function davScan() {
+    const nets = [];
+    for (const [name, list] of Object.entries(require('os').networkInterfaces())) {
+      if (/^(lo|rmnet|ccmni|v4-|clat|tun|dummy|docker|veth)/i.test(name)) continue;
+      for (const a of list || []) {
+        if ((a.family !== 'IPv4' && a.family !== 4) || a.internal || !/^(192\.168|10|172\.(1[6-9]|2\d|3[01]))\./.test(a.address)) continue;
+        const n = a.address.split('.').slice(0, 3).join('.');
+        if (!nets.some(x => x.n === n)) nets.push({ n, me: a.address, hot: /^(ap|swlan|softap|wlan1)/i.test(name) || /^192\.168\.43\./.test(a.address) });
+      }
+    }
+    nets.sort((a, b) => b.hot - a.hot);
+    const isOpen = ip => new Promise(resolve => {
+      const s = require('net').connect({ host: ip, port: DAV_PORT });
+      const fin = v => { clearTimeout(t); s.destroy(); resolve(v); };
+      const t = setTimeout(() => fin(false), 1500);
+      s.on('connect', () => fin(true)); s.on('error', () => fin(false));
+    });
+    for (const { n, me } of nets) {
+      const ips = Array.from({ length: 254 }, (_, i) => n + '.' + (i + 1)).filter(ip => ip !== me);
+      const open = [];
+      await Promise.all(Array.from({ length: 64 }, async () => { while (ips.length) { const ip = ips.shift(); if (await isOpen(ip)) open.push(ip); } }));
+      for (const ip of open) {
+        const base = `http://${ip}${DAV_PORT === 80 ? '' : ':' + DAV_PORT}/data/`;
+        try { await davPropfind(base, [], 5000); return base; } catch {}
+      }
+    }
+    return '';
+  }
+  const DAV_LOST = 'weZee Disk bulunamadı: disk açık ve kutunun hotspot\'una bağlı mı?';
+  async function davFind(src) {
+    const st = davSt(src);
+    if (st.finding) return st.finding;
+    if (!isBox || Date.now() - (st.failAt || 0) < 10000) throw new Error(DAV_LOST);
+    st.finding = davScan().then(base => {
+      if (!base) { st.failAt = Date.now(); throw new Error(DAV_LOST); }
+      st.base = base; st.failAt = 0; st.root = null;
+      if (src.found !== base && sources.includes(src)) { src.found = base; try { saveSources(); } catch {} }
+      return base;
+    }).finally(() => { st.finding = null; });
+    return st.finding;
+  }
+  // Diske ulaşılamazsa bir kez yeniden arayıp tekrar dener
+  async function davTry(src, fn) {
+    const st = davSt(src);
+    if (st.base) {
+      try { return await fn(st); }
+      catch (e) { if (!e.net) throw e; }
+    }
+    await davFind(src);
+    return fn(st);
+  }
+  // Tek USB disk / tek bölüm: UsbDisk1/Volume1 seviyelerini atla
+  async function davRoot(st) {
+    if (st.root && Date.now() - st.rootAt < 60000) return st.root;
+    const root = [];
+    for (const re of [/^UsbDisk\d+$/i, /^Volume\d+$/i]) {
+      const l = await davPropfind(st.base, root);
+      if (l.length !== 1 || !l[0].isDir || !re.test(l[0].name)) break;
+      root.push(l[0].name);
+    }
+    if (root.length) { st.root = root; st.rootAt = Date.now(); }
+    return root;
+  }
+  async function davChildren(src, rel, maxAge) {
+    const key = src.id + '|' + rel.join('/');
+    const c = davCache.get(key);
+    if (c && Date.now() - c.at < (maxAge || 0)) return c.items;
+    let items;
+    try { items = await davTry(src, async st => davPropfind(st.base, (await davRoot(st)).concat(rel))); }
+    catch (e) { throw e.net ? new Error('weZee Disk: ' + e.message) : e; }
+    davCache.set(key, { at: Date.now(), items });
+    if (davCache.size > 1000) davCache.delete(davCache.keys().next().value);
+    return items;
+  }
+  async function davList(src, rel) {
+    return (await davChildren(src, rel)).map(e => ({ name: e.name, type: fileType(e.name, e.isDir), rel: rel.concat(e.name), size: e.size }));
+  }
+  async function davOpen(src, rel, range) {
+    const up = await davTry(src, async st => davReq(st.base, 'GET', (await davRoot(st)).concat(rel), range ? { Range: range } : {}, 15000));
+    if (![200, 206, 416].includes(up.statusCode)) { up.resume(); throw new Error('weZee Disk: ' + (up.statusCode === 404 ? 'dosya bulunamadı' : 'HTTP ' + up.statusCode)); }
+    return up;
+  }
+  // Kapaklar için: klasör içeriği (5 dk bellekte) ve küçük dosyayı okuma. Yalnızca weZee kaynaklarında.
+  ctx.isDav = p => { try { return isRemote(p) && splitRemote(p).src.type === 'dav'; } catch { return false; } };
+  ctx.davDir = p => { const { src, rel } = splitRemote(p); return davChildren(src, rel, 5 * 60000); };
+  ctx.davRead = async (p, max) => {
+    const { src, rel } = splitRemote(p);
+    const up = await davOpen(src, rel);
+    return new Promise((resolve, reject) => {
+      const b = []; let n = 0;
+      up.on('data', d => { n += d.length; if (n > max) { up.destroy(); reject(new Error('büyük')); } else b.push(d); });
+      up.on('end', () => resolve(Buffer.concat(b)));
+      up.on('error', reject); up.on('aborted', () => reject(new Error('koptu')));
+    });
+  };
+
   // ---------- Ortak: listeleme ve okuma ----------
   async function listRemote(p) {
     const { src, rel } = splitRemote(p);
@@ -584,6 +737,7 @@ module.exports = function setupSources(app, ctx) {
     else if (src.type === 'gdrive') items = await gdList(src, rel);
     else if (src.type === 'zima') items = await zimaList(src, rel);
     else if (src.type === 'jf') items = await jfList(src, rel);
+    else if (src.type === 'dav') items = await davList(src, rel);
     else throw new Error('Bilinmeyen kaynak');
     const out = items.map(i => ({ name: i.name, type: i.type, path: '@' + src.id + '/' + i.rel.join('/'), size: i.size, remote: true }));
     return sortItems(out);
@@ -624,6 +778,19 @@ module.exports = function setupSources(app, ctx) {
       res.on('close', () => stream.destroy());
       return;
     }
+    if (src.type === 'dav') {
+      const up = await davOpen(src, rel, req.headers.range);
+      const h = { 'Content-Type': ctype, 'Accept-Ranges': 'bytes' };
+      for (const k of ['content-length', 'content-range']) if (up.headers[k]) h[k] = up.headers[k];
+      if (res.destroyed) return up.destroy();
+      res.writeHead(up.statusCode, h);
+      // Yarıda koparsa tarayıcı/ffmpeg kaldığı bayttan yeniden istesin: bitti gibi gösterme, bağlantıyı kes
+      up.on('error', () => res.destroy());
+      up.on('aborted', () => res.destroy());
+      res.on('close', () => up.destroy());
+      up.pipe(res);
+      return;
+    }
     if (src.type === 'zima' || src.type === 'jf') {
       const up = src.type === 'jf' ? await jfFetchFile(src, rel, req.headers.range) : await zimaFetchFile(src, rel, req.headers.range);
       const h = { 'Content-Type': ctype, 'Accept-Ranges': up.headers.get('accept-ranges') || 'bytes' };
@@ -661,6 +828,11 @@ module.exports = function setupSources(app, ctx) {
     if (src.type === 'smb') {
       const size = await smbSize(src, rel);
       return { stream: await smbOpen(src, rel), size };
+    }
+    if (src.type === 'dav') {
+      const up = await davOpen(src, rel);
+      up.on('aborted', () => up.destroy(new Error('weZee Disk: bağlantı koptu')));
+      return { stream: up, size: Number(up.headers['content-length']) || null };
     }
     if (src.type === 'zima' || src.type === 'jf') {
       const up = src.type === 'jf' ? await jfFetchFile(src, rel, null) : await zimaFetchFile(src, rel, null);
@@ -825,12 +997,19 @@ module.exports = function setupSources(app, ctx) {
   app.post('/api/sources/save', async (req, res) => {
     const b = req.body || {};
     const type = b.type;
-    if (!['tp', 'smb', 'gdrive', 'zima', 'jf'].includes(type)) return res.status(400).json({ error: 'Kaynak türü?' });
+    if (!['tp', 'smb', 'gdrive', 'zima', 'jf', 'dav'].includes(type)) return res.status(400).json({ error: 'Kaynak türü?' });
     let s = b.id ? sources.find(x => x.id === b.id) : null;
     const isNew = !s;
-    if (!s) s = { id: newId(type === 'tp' ? 's' : type === 'smb' ? 'n' : type === 'zima' ? 'z' : type === 'jf' ? 'j' : 'g'), type };
-    s.name = String(b.name || '').trim() || (type === 'tp' ? 'Tesla Player' : type === 'smb' ? 'Ağ paylaşımı' : type === 'zima' ? 'dedplay' : type === 'jf' ? 'Jellyfin' : 'Google Drive');
-    if (type === 'tp') {
+    if (!s) s = { id: newId(type === 'tp' ? 's' : type === 'smb' ? 'n' : type === 'zima' ? 'z' : type === 'jf' ? 'j' : type === 'dav' ? 'w' : 'g'), type };
+    s.name = String(b.name || '').trim() || (type === 'tp' ? 'Tesla Player' : type === 'smb' ? 'Ağ paylaşımı' : type === 'zima' ? 'dedplay' : type === 'jf' ? 'Jellyfin' : type === 'dav' ? 'weZee Disk' : 'Google Drive');
+    if (type === 'dav') {
+      // "192.168.43.50", "http://192.168.43.50/data/UsbDisk1/…" ya da boş (kendisi bulur)
+      const m = String(b.url || '').trim().match(/^(?:http:\/\/)?([\w.-]+(?::\d+)?)(?:\/.*)?$/i);
+      if (String(b.url || '').trim() && !m) return res.status(400).json({ error: 'Adres anlaşılmadı (ör. 192.168.43.50)' });
+      if (!m && !isBox) return res.status(400).json({ error: 'Diskin adresi gerekli' });
+      s.url = m ? `http://${m[1]}/data/` : '';
+      davReset(s.id);
+    } else if (type === 'tp') {
       let u = String(b.url || '').trim().replace(/\/+$/, '');
       if (u && !/^https?:\/\//i.test(u)) u = 'https://' + u;
       if (!u) return res.status(400).json({ error: 'Sunucu adresi gerekli' });
@@ -890,6 +1069,7 @@ module.exports = function setupSources(app, ctx) {
   app.post('/api/sources/delete', (req, res) => {
     const id = (req.body || {}).id;
     sources = sources.filter(s => s.id !== id);
+    davReset(id);
     smbClients.delete(id); gdTokens.delete(id); zimaTokens.delete(id); zimaStorages.delete(id); jfAuth.delete(id);
     saveSources();
     res.json({ ok: true });
@@ -897,7 +1077,7 @@ module.exports = function setupSources(app, ctx) {
 
   // Media Player kökünde kaynaklar
   ctx.rootSources = () => sources.map(s => ({
-    name: (s.type === 'jf' ? '🎬 ' : s.type === 'zima' ? '🗄 ' : s.type === 'tp' ? '🖥 ' : s.type === 'smb' ? '🌐 ' : '☁ ') + s.name, type: 'folder', path: '@' + s.id, source: s.type
+    name: (s.type === 'jf' ? '🎬 ' : s.type === 'zima' ? '🗄 ' : s.type === 'tp' ? '🖥 ' : s.type === 'smb' ? '🌐 ' : s.type === 'dav' ? '💽 ' : '☁ ') + s.name, type: 'folder', path: '@' + s.id, source: s.type
   }));
   ctx.isRemote = isRemote;
   ctx.isWritable = isWritable;

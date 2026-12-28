@@ -1659,6 +1659,39 @@ function fxRow(icon, text, onClick, actions, cls) {
   return el;
 }
 
+// Resim gösterici: klasördeki resimler arasında ok tuşları, düğmeler ya da kaydırarak gezilir
+const isPhoto = n => /\.(jpe?g|png|webp|gif|bmp)$/i.test(n);
+function showPhotos(list, first) {
+  let i = Math.max(0, list.indexOf(first)), x0 = null;
+  const w = document.createElement('div'); w.className = 'ph-view'; w.tabIndex = -1;
+  const img = document.createElement('img'), cap = document.createElement('div');
+  img.alt = ''; img.draggable = false; cap.className = 'ph-cap';
+  const srcOf = n => '/stream?path=' + encodeURIComponent(list[n].path);
+  const go = d => {
+    i = (i + d + list.length) % list.length;
+    const at = i, name = `${list[i].name} · ${i + 1}/${list.length}`;
+    cap.textContent = name + ' · yükleniyor…';
+    img.onload = () => { if (at !== i) return; cap.textContent = name; if (list.length > 1) new Image().src = srcOf((i + 1) % list.length); };
+    img.onerror = () => { if (at === i) cap.textContent = name + ' · açılamadı'; };
+    img.src = srcOf(i);
+  };
+  const key = e => {
+    if (e.key === 'ArrowRight') go(1); else if (e.key === 'ArrowLeft') go(-1);
+    else if (e.key === 'Escape' || e.key === 'Backspace') close(); else return;
+    e.preventDefault(); e.stopPropagation();
+  };
+  const close = () => { document.removeEventListener('keydown', key, true); img.onload = img.onerror = null; img.src = ''; w.remove(); };
+  const btn = (cls, txt, title, fn) => { const b = document.createElement('button'); b.className = cls; b.textContent = txt; b.title = title; b.onclick = fn; w.appendChild(b); };
+  w.appendChild(img); w.appendChild(cap);
+  btn('ph-x', '✕', 'Kapat', close);
+  if (list.length > 1) { btn('ph-nav ph-l', '‹', 'Önceki', () => go(-1)); btn('ph-nav ph-r', '›', 'Sonraki', () => go(1)); }
+  w.addEventListener('pointerdown', e => { x0 = e.clientX; });
+  w.addEventListener('pointerup', e => { const d = x0 == null ? 0 : e.clientX - x0; x0 = null; if (Math.abs(d) > 60 && list.length > 1) go(d < 0 ? 1 : -1); });
+  document.addEventListener('keydown', key, true);
+  document.body.appendChild(w);
+  go(0);
+}
+
 function renderList(items, data) {
   data = data || {};
   const list = document.getElementById('mp-list');
@@ -1694,7 +1727,7 @@ function renderList(items, data) {
       () => playVideo(half.it.path), null, 'fx-tool fx-resume'));
   }
   // Film klasörlerinde kapaklı ızgara: klasörde film varsa ya da alt klasörlerin kapağı varsa
-  const gridMode = !!p && !remote && items.some(it => it.type === 'video' || (it.type === 'folder' && it.poster));
+  const gridMode = !!p && (!remote || data.posters) && items.some(it => it.type === 'video' || (it.type === 'folder' && it.poster));
   let grid = null;
   if (gridMode) { grid = document.createElement('div'); grid.className = 'mp-grid'; list.appendChild(grid); }
   // Bir şey oynamıyorsa ızgara tüm ekranı kaplar; film açılınca liste yana çekilir
@@ -1720,7 +1753,7 @@ function renderList(items, data) {
   }
   items.forEach(item => {
     const isSrc = String(item.path).startsWith('@') && !String(item.path).includes('/');
-    const icon = isSrc ? '' : item.type === 'folder' ? '📁' : item.type === 'video' ? '🎬' : item.type === 'audio' ? '🎵' : item.type === 'playlist' ? '📃' : '📄';
+    const icon = isSrc ? '' : item.type === 'folder' ? '📁' : item.type === 'video' ? '🎬' : item.type === 'audio' ? '🎵' : item.type === 'playlist' ? '📃' : isPhoto(item.name) ? '🖼' : '📄';
     const acts = [];
     if (isSrc) {
       const src = fx.sources.find(s => '@' + s.id === item.path);
@@ -1737,12 +1770,13 @@ function renderList(items, data) {
       if (item.type === 'folder') loadDir(item.path);
       else if (item.type === 'video') playVideo(item.path);
       else if (item.type === 'audio') playAudio(item.path);
+      else if (isPhoto(item.name)) showPhotos(items.filter(x => x.type === 'other' && isPhoto(x.name)), item);
       else if (item.remote) fxCopy(item.path, false, item.name);
     };
     if (grid && (item.type === 'video' || item.type === 'folder')) grid.appendChild(mpCard(item, icon, open, acts, rm));
     else list.appendChild(fxRow(icon, item.name + (item.type !== 'folder' ? size : ''), open, acts));
   });
-  if (!p) list.appendChild(fxRow('＋', 'Kaynak ekle (dedplay, ağ paylaşımı, Google Drive)', () => fxEditSource(null), null, 'fx-tool'));
+  if (!p) list.appendChild(fxRow('＋', 'Kaynak ekle (weZee Disk, dedplay, ağ paylaşımı, Google Drive)', () => fxEditSource(null), null, 'fx-tool'));
 }
 
 // Kapak/küçük resim belleği: bir kez yüklenen resim sayfa açık kaldıkça bellekten gelir (liste yeniden çizilince
@@ -1873,10 +1907,14 @@ function fxEditSource(src) {
     const render = () => {
       body.innerHTML = '';
       if (!src) {
-        f.type = fxField(body, 'Tür', { select: [['zima', '🗄 ZimaOS sunucusu (kullanıcı adı + şifre)'], ['jf', '🎬 Jellyfin (filmler, diziler, müzik)'], ['smb', '🌐 Ağ paylaşımı (SMB / Samba, evde)'], ['gdrive', '☁ Google Drive'], ['tp', '🖥 Başka bir Tesla Player']], value: type });
+        f.type = fxField(body, 'Tür', { select: [['dav', '💽 weZee Disk (Wi-Fi disk)'], ['zima', '🗄 ZimaOS sunucusu (kullanıcı adı + şifre)'], ['jf', '🎬 Jellyfin (filmler, diziler, müzik)'], ['smb', '🌐 Ağ paylaşımı (SMB / Samba, evde)'], ['gdrive', '☁ Google Drive'], ['tp', '🖥 Başka bir Tesla Player']], value: type });
         f.type.addEventListener('change', () => { type = f.type.value; render(); });
       }
-      f.name = fxField(body, 'Ad', { value: src ? src.name : '', placeholder: type === 'zima' ? 'dedplay' : type === 'jf' ? 'Jellyfin' : type === 'tp' ? 'Tesla Player' : type === 'smb' ? 'Evdeki NAS' : 'Google Drive' });
+      f.name = fxField(body, 'Ad', { value: src ? src.name : '', placeholder: type === 'zima' ? 'dedplay' : type === 'jf' ? 'Jellyfin' : type === 'tp' ? 'Tesla Player' : type === 'smb' ? 'Evdeki NAS' : type === 'dav' ? 'weZee Disk' : 'Google Drive' });
+      if (type === 'dav') {
+        f.durl = fxField(body, 'Diskin adresi (boş bırak: kutu kendisi bulur)', { value: src ? src.url : '', placeholder: src && src.found ? 'bulundu: ' + src.found : 'ör. 192.168.43.50',
+          hint: 'Disk kutunun hotspot\'una bağlı olmalı. Dosyalar buradan yalnızca izlenir ve kutuya kopyalanır; diske film atmak için onu bilgisayara USB ile tak.' });
+      } else
       if (type === 'zima') {
         f.zurl = fxField(body, 'ZimaOS adresi', { value: src ? src.url : 'https://z.dedplay.nl', placeholder: 'https://z.dedplay.nl' });
         f.zuser = fxField(body, 'Kullanıcı adı', { value: src ? src.username : '', placeholder: 'ZimaOS kullanıcı adın' });
@@ -1924,6 +1962,7 @@ function fxEditSource(src) {
   }, [
     { label: 'Kaydet', primary: true, onClick: async (close, btn) => {
       const b = { id: src ? src.id : undefined, type, name: f.name.value };
+      if (type === 'dav') b.url = f.durl.value;
       if (type === 'zima') Object.assign(b, { url: f.zurl.value, username: f.zuser.value, password: f.zpass.value });
       if (type === 'jf') Object.assign(b, { url: f.jurl.value, username: f.juser.value, password: f.jpass.value });
       if (type === 'tp') { b.url = f.url.value; b.cfClientId = f.cfId.value; b.cfClientSecret = f.cfSecret.value; }
@@ -2123,7 +2162,9 @@ function playVideo(p) {
   audio.pause(); audio.style.display = 'none';
   mpVideoEl.style.display = 'block';
   const remote = String(p).startsWith('@');
-  playMovie('/stream?path=' + encodeURIComponent(p), String(p).split('/').pop(), remote ? { ctx: mpCtx, direct: true } : { ctx: mpCtx, local: p });
+  // weZee Disk yerel ağda: MKV gibi dosyalar kutudaki gibi sunucu akışıyla (ses dili, altyazı); diğer kaynaklar doğrudan
+  const dav = remote && fx.sources.some(s => s.type === 'dav' && String(p).startsWith('@' + s.id + '/'));
+  playMovie('/stream?path=' + encodeURIComponent(p), String(p).split('/').pop(), dav ? { ctx: mpCtx } : remote ? { ctx: mpCtx, direct: true } : { ctx: mpCtx, local: p });
 }
 
 function playAudio(p) {

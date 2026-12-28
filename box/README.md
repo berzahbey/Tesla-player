@@ -84,6 +84,15 @@ kutu içinde taşıma; **Kopyala / Gönder** ile kaynaklar arasında aktarma (su
 Aktarımlar'da). SMB paylaşımları okuma ve yazma (yükleme, gönderme, klasör, silme, ad değiştirme); diğer
 kaynaklar yalnızca okunur (kutuya alınır, indirilir).
 
+## weZee Disk (Wi-Fi disk, `sources.js` → `dav`)
+
+Storex weZee Disk'in ağ paylaşımı yalnızca SMB1; kutu dosyaları diskin WebDAV'ından (`http://<ip>/data/`, şifresiz) okur.
+1. weZee ayarları (`10.10.10.254`, diskin kendi Wi-Fi'ından) → Network Settings → Internet → Wireless Access → kutunun hotspot'u (2,4 GHz).
+2. Media Player → **＋ Kaynak ekle → weZee Disk** → adresi boş bırak → Kaydet. Kutu diski kendi ağlarında arar; adres değişirse yeniden bulur.
+
+Film (sürüş modu, ses dili, altyazı dahil), müzik ve resimler buradan açılır; kapaklar filmin yanındaki resimden ya da internetten gelir.
+Kaynak yalnızca okunur: diske dosya atmak için USB ile bilgisayara tak.
+
 ## Kutunun ekranı (Tesla, PC, Mac)
 
 Player'daki **Ekran** düğmesi (ya da `http://<kutu-adresi>:8080/ekran`) kutunun kendi Android ekranını
