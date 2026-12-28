@@ -61,6 +61,9 @@ final class Screen {
 
     static boolean running() { return projection != null; }
 
+    /** Ekran sayfasında şu an biri var mı (kendiliğinden pencere açıp işini bölme) */
+    static boolean watched() { return projection != null && System.currentTimeMillis() - lastClient < 60_000; }
+
     static MediaProjection projection() { return projection; }
 
     /** Biri bakıyor/dinliyor: kendiliğinden kapanmasın. */

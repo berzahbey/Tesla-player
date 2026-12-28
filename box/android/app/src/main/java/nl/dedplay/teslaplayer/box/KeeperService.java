@@ -161,6 +161,7 @@ public class KeeperService extends Service {
                 checkServer();
                 checkHotspot();
                 if (camAuto() && Wifi.isOn(KeeperService.this)) checkWifi();   // hotspot'la birlikte açık: tarat, Android bağlansın
+                tapCamera(false);
                 seekCamera();
                 CarAddressVpn.ensure(KeeperService.this);
                 // Açılışta Android hizmeti kendisi bağlar: önce 1 dk süre tanı
@@ -256,7 +257,7 @@ public class KeeperService extends Service {
                 k.seekTries = 0;
                 boolean wifiOn = Wifi.isOn(k);
                 if (k.seekUntil != 0) return;   // zaten aranıyor
-                if (wifiOn && "evet".equals(Prefs.camBoth(k))) Wifi.nudge(k);   // hotspot açık kalır
+                if (wifiOn && "evet".equals(Prefs.camBoth(k))) k.tapCamera(true);   // hotspot açık kalır
                 else k.startSeek(System.currentTimeMillis(), wifiOn);
             } catch (Throwable t) { Log.w(TAG, "Kameraya bağlan", t); }
         });
@@ -266,6 +267,33 @@ public class KeeperService extends Service {
     private boolean camAuto() { return Prefs.camSeen(this) && Prefs.camAuto(this); }
 
     private long bootWaitMs() { return camAuto() ? CAM_BOOT_WAIT_MS : BOOT_WIFI_WAIT_MS; }
+
+    // Kameranın ağına listeden basma (Wifi.tapCamera): kopunca 45 sn sonra, sonra 2 dk'da bir; uzun süre yoksa 4 dk'da bir
+    static volatile long manualWifiAt = 0;   // kullanıcı Wi-Fi ayarlarını kendisi açtı: 3 dk karışma
+    private long lastTap = 0, noWifiSince = 0;
+    private int taps = 0;
+
+    private void tapCamera(boolean now_) {
+        long now = System.currentTimeMillis();
+        if (Wifi.connected(this)) { noWifiSince = 0; taps = 0; return; }
+        if (noWifiSince == 0) noWifiSince = now;
+        if (!Wifi.isOn(this) || Wifi.connecting(this) || Expect.active() || AutoConfirmService.instance == null) return;
+        if (!now_) {
+            if (!camAuto() || now < camBlockedUntil || now < hotspotPauseUntil || now - manualWifiAt < 180_000 || Screen.watched()) return;
+            if (now - noWifiSince < 45_000 || now - bootAt < 25_000) return;
+            if (now - lastTap < (seekUntil != 0 ? 20_000 : taps < 10 ? 120_000 : 240_000)) return;
+        }
+        lastTap = now;
+        taps++;
+        Log.i(TAG, "Kamera (" + taps + "): " + Wifi.tapCamera(this));
+        // Listede yoksa ayarları kapat
+        handler.postDelayed(() -> {
+            if (!"wificam".equals(Expect.what())) return;   // basıldı: ayarları Otomatik onay kendisi kapatır
+            Expect.clear();
+            AutoConfirmService a = AutoConfirmService.instance;
+            if (a != null) a.closeSettings();
+        }, 13_000);
+    }
 
     private void seekCamera() {
         long now = System.currentTimeMillis();
@@ -301,7 +329,7 @@ public class KeeperService extends Service {
     /** Arama sırasında ve hotspot geri açılana kadar sık bak (hotspot gereksiz yere kapalı kalmasın) */
     private final Runnable seekLoop = new Runnable() {
         @Override public void run() {
-            try { checkHotspot(); } catch (Throwable t) { Log.w(TAG, "Kamera arama", t); }
+            try { checkHotspot(); if (seekUntil != 0) tapCamera(false); } catch (Throwable t) { Log.w(TAG, "Kamera arama", t); }
             boolean done = seekUntil == 0 && (hotspotOnAt != 0 || Wifi.connected(KeeperService.this)
                     || System.currentTimeMillis() - lastSeekEnd > FAST_FOR_MS);
             if (!done) handler.postDelayed(this, FAST_MS);

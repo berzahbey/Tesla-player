@@ -144,6 +144,24 @@ final class Wifi {
         }
     }
 
+    /**
+     * Kameranın ağına bağlan: Android internetsiz ağa kendiliğinden dönmüyor ("Otomatik olarak bağlanmayacak") ve
+     * uygulamaların kayıtlı ağa bağlanmasına izin vermiyor. Elle yapılan taklit edilir: Wi-Fi ayarları açılır,
+     * Otomatik onay listede "Botslab…" satırına basar ve ayarları kapatır. Görünmüyorsa 15 sn sonra kapatılır.
+     */
+    static String tapCamera(Context ctx) {
+        Context c = ctx.getApplicationContext();
+        if (AutoConfirmService.instance == null) return "Otomatik onay kapalı";
+        try {
+            Expect.set("wificam", 15_000);
+            c.startActivity(new Intent(Settings.ACTION_WIFI_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
+            return "Wi-Fi listesinde kamera aranıyor";
+        } catch (Throwable t) {
+            Expect.clear();
+            return "Wi-Fi ayarları açılamadı: " + t.getMessage();
+        }
+    }
+
     static boolean isOn(Context c) {
         try { return wm(c).isWifiEnabled(); } catch (Throwable t) { return false; }
     }

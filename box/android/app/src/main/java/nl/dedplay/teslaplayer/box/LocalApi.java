@@ -208,6 +208,7 @@ final class LocalApi {
                 return ok("Android ayarları Box'ta açıldı");
             }
             case "/wifi/settings": {
+                KeeperService.manualWifiAt = System.currentTimeMillis();
                 // Otel / ev Wi-Fi'si: Android 10+ uygulamaların ağa kendi başına bağlanmasına izin vermiyor;
                 // Wi-Fi ayarları kutuda açılır, Ekran sayfasından dokunarak bağlanılır (hotspot açık kalır)
                 android.content.Intent i = new android.content.Intent(android.provider.Settings.ACTION_WIFI_SETTINGS)
@@ -216,6 +217,7 @@ final class LocalApi {
                 return ok("Wi-Fi ayarları kutuda açıldı");
             }
             case "/wifi/connect": {
+                KeeperService.manualWifiAt = System.currentTimeMillis();
                 // Kameranın / evin Wi-Fi'ına bağlanma: hotspot 10 dk kapalı (bu kutu 5 GHz ağa hotspot açıkken bağlanamıyor),
                 // Wi-Fi açılır ve ayarları kutuda açılır; Ekran sayfasından ağ seçilip şifre girilir. Bağlanınca bekleme biter.
                 KeeperService.hotspotPauseUntil = System.currentTimeMillis() + 10 * 60_000L;

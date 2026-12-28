@@ -276,6 +276,19 @@ public class AutoConfirmService extends AccessibilityService {
                 }
                 return;
             }
+            if ("wificam".equals(w)) {
+                if (!"com.android.settings".contentEquals(pkg)) return;
+                if (clickCamera(root)) {
+                    Log.i(TAG, "Kameranın ağına basıldı");
+                    Expect.set("wificam-soru", 45_000);
+                    main.postDelayed(this::closeSettings, 4_000);
+                }
+                return;
+            }
+            if ("wificam-soru".equals(w)) {
+                if (acceptNoInternet(root)) { Log.i(TAG, "\"İnternet yok\" sorusu: bağlı kal, bir daha sorma"); Expect.clear(); }
+                return;
+            }
             if (clickPositive(root)) {
                 Log.i(TAG, "Otomatik onay: " + Expect.what() + " (" + pkg + ")");
                 Expect.clear();
@@ -283,6 +296,50 @@ public class AutoConfirmService extends AccessibilityService {
         } catch (Throwable t) {
             Log.w(TAG, "Otomatik onay hatası", t);
         }
+    }
+
+    private final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+
+    /** Box'un kendisinin açtığı Wi-Fi ayarlarını kapat (önde başka bir uygulama varsa dokunma) */
+    void closeSettings() {
+        AccessibilityNodeInfo r = getRootInActiveWindow();
+        if (r != null && r.getPackageName() != null && "com.android.settings".contentEquals(r.getPackageName())) performGlobalAction(GLOBAL_ACTION_BACK);
+    }
+
+    /** Wi-Fi listesinde adı "Botslab" ile başlayan satıra bas */
+    private boolean clickCamera(AccessibilityNodeInfo root) {
+        for (AccessibilityNodeInfo n : root.findAccessibilityNodeInfosByText("Botslab")) {
+            CharSequence t = n.getText();
+            if (t == null || !t.toString().trim().toLowerCase(java.util.Locale.ROOT).startsWith("botslab")) continue;
+            AccessibilityNodeInfo c = clickableAncestor(n);
+            if (c != null) return c.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+        }
+        return false;
+    }
+
+    /** "Bu ağda internet yok, bağlı kalınsın mı?": yalnızca "bir daha sorma" kutusu olan pencerede; kutuyu işaretle, Evet'e bas */
+    private boolean acceptNoInternet(AccessibilityNodeInfo root) {
+        AccessibilityNodeInfo box = findCheckBox(root, 0);
+        if (box == null) return false;
+        List<AccessibilityNodeInfo> yes = root.findAccessibilityNodeInfosByViewId("android:id/button1");
+        if (yes.isEmpty()) return false;
+        if (!box.isChecked()) {
+            AccessibilityNodeInfo b = box.isClickable() ? box : clickableAncestor(box);
+            if (b != null) b.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+        }
+        AccessibilityNodeInfo c = clickableAncestor(yes.get(0));
+        return c != null && c.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+    }
+
+    private static AccessibilityNodeInfo findCheckBox(AccessibilityNodeInfo n, int depth) {
+        if (n == null || depth > 25) return null;
+        CharSequence cls = n.getClassName();
+        if (n.isCheckable() && cls != null && cls.toString().endsWith("CheckBox")) return n;
+        for (int i = 0; i < n.getChildCount(); i++) {
+            AccessibilityNodeInfo r = findCheckBox(n.getChild(i), depth + 1);
+            if (r != null) return r;
+        }
+        return null;
     }
 
     private boolean clickPositive(AccessibilityNodeInfo root) {
