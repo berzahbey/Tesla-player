@@ -19,7 +19,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 module.exports = function startSync(o) {
   const { dashcam, dataDir } = o;                 // o.target(): { url, boxKey } | null
-  const T = Object.assign({ loop: 5000, list: 5 * 60000, listRetry: 30000, extra: 30 * 60000, retry: 15000, stall: 45000, chunk: 4 * 1024 * 1024 }, o.timing);
+  const T = Object.assign({ loop: 5000, list: 5 * 60000, listRetry: 30000, extra: 30 * 60000, retry: 15000, stall: 45000, chunk: 48 * 1024 * 1024, parallel: 3 }, o.timing);
   const MIN_FREE = 3e9, MAX_BUFFER = 20e9;
   const TMP = path.join(dataDir, 'dashcam-aktarim'), FILE = path.join(dataDir, 'dashcam-sync.json');
   fs.mkdirSync(TMP, { recursive: true });
@@ -39,11 +39,20 @@ module.exports = function startSync(o) {
   // Sıradakiler diskte de tutulur: kutu kapanıp açılınca kartın tamamını yeniden listelemek gerekmesin
   const queue = new Map(Object.entries(st.pending));
   let camOk = null, camErr = '', camAt = 0, srvOk = null, srvErr = '', store = null, wifi = null, notRecording = false;
-  let down = null, up = null, pauseUntil = 0, abort = null, lastList = 0, lastExtra = 0, prevSeen = {}, bufferFull = false;
+  const ups = new Map();   // şu an gönderilenler
+  const sentLog = [];      // son 1 dakikada giden parçalar (hız için)
+  let down = null, pauseUntil = 0, abort = null, lastList = 0, lastExtra = 0, prevSeen = {}, bufferFull = false;
   const waiting = () => st.stopped || dashcam.isLive() || Date.now() < pauseUntil;
   const order = a => a.sort((x, y) => (x.tries || 0) - (y.tries || 0) || (y.type === 'event') - (x.type === 'event') || (x.name < y.name ? 1 : -1));
   const skipped = n => st.skips.some(s => n > s.from && n < s.to);
   const known = n => st.sent[n] || st.local[n] || queue.has(n);
+  function upSpeed() {
+    const now = Date.now();
+    while (sentLog.length && now - sentLog[0].t > 60000) sentLog.shift();
+    if (!sentLog.length) return 0;
+    const from = Math.min(...sentLog.map(x => x.t - x.ms));
+    return Math.round(sentLog.reduce((a, x) => a + x.n, 0) / Math.max(1, (now - Math.max(from, now - 60000)) / 1000));
+  }
   const speed = x => { const s = (Date.now() - x.t0) / 1000; return s > 1 ? Math.round(x.moved / s) : 0; };
 
   // ---- Kutunun Wi-Fi durumu (Android tarafı): kamera ağından çıkılınca hemen görünsün ----
@@ -136,6 +145,7 @@ module.exports = function startSync(o) {
       const src = Readable.fromWeb(r.body);
       src.on('data', b => { down.done += b.length; down.moved += b.length; clearTimeout(timer); timer = setTimeout(() => abort('kamera veri göndermiyor'), T.stall); });
       await require('stream/promises').pipeline(src, fs.createWriteStream(part, { flags: off ? 'a' : 'w' }), { signal: ac.signal });
+      if (st.sent[f.name]) { try { fs.unlinkSync(part); } catch {} return; }
       const got = fs.statSync(part).size;
       if (!got || (total && got !== total)) { if (total && got > total) fs.unlinkSync(part); throw new Error('kayıt eksik indi'); }
       fs.renameSync(part, final);
@@ -170,10 +180,12 @@ module.exports = function startSync(o) {
     try { fs.unlinkSync(path.join(TMP, name + '.part')); } catch {}
     st.sent[name] = 1;
   }
+  let chunkNow = Math.min(T.chunk, 8 * 1024 * 1024);
   async function upload(name) {
     const l = st.local[name];
     const size = fs.statSync(l.file).size, q = { name, type: l.type, size: String(size) };
-    up = { name, done: 0, total: size, moved: 0, t0: Date.now() };
+    const up = { name, done: 0, total: size };
+    ups.set(name, up);
     const fh = await fs.promises.open(l.file, 'r');
     let ok = false;
     try {
@@ -183,15 +195,23 @@ module.exports = function startSync(o) {
       const buf = Buffer.alloc(Math.min(T.chunk, size));
       while (!ok) {
         if (st.stopped) throw new Error('durduruldu');
+        if (!st.local[name]) throw new Error('silindi');
         if (off >= size) off = 0;
-        const { bytesRead } = await fh.read(buf, 0, Math.min(buf.length, size - off), off);
+        const { bytesRead } = await fh.read(buf, 0, Math.min(buf.length, chunkNow, size - off), off);
+        const t0 = Date.now();
         const r = await server('PUT', Object.assign({ offset: String(off) }, q), buf.subarray(0, bytesRead));
         if (r.conflict) { if (++conflicts > 5) throw new Error('Sunucudaki parça uyuşmuyor'); off = r.offset > size ? 0 : r.offset; continue; }
-        up.moved += bytesRead;
+        // Parça boyu bağlantıya uyar: hızlıyken büyür (her parçada cevap beklemek yavaşlatıyor), yavaşken küçülür
+        const ms = Date.now() - t0;
+        sentLog.push({ t: Date.now(), ms, n: bytesRead });
+        if (ms < 6000 && bytesRead >= chunkNow) chunkNow = Math.min(T.chunk, chunkNow * 2);
+        else if (ms > 30000) chunkNow = Math.max(1024 * 1024, chunkNow >> 1);
         if (r.done) { if (r.size !== size) throw new Error('Sunucudaki boyut farklı'); ok = true; }
         off = r.done ? size : r.offset; up.done = off;
       }
-    } finally { await fh.close(); up = null; }
+    } catch (e) { chunkNow = Math.max(1024 * 1024, chunkNow >> 1); throw e; }
+    finally { await fh.close(); ups.delete(name); }
+    if (!st.local[name]) return;   // bu arada "Bekleyenleri sil"e basıldı
     markSent(name);
     st.count++; st.lastAt = Date.now(); st.lastName = name;
     save();
@@ -235,18 +255,18 @@ module.exports = function startSync(o) {
       }
     }
   }
-  async function upLoop() {
+  async function upLoop(no) {
     let lastInfo = 0;
     while (!stopped) {
       await sleep(Math.min(T.loop, 2000));
       if (!dashcam.enabled() || !o.target() || st.stopped) continue;
       try {
-        const names = order(Object.entries(st.local).map(([name, x]) => ({ name, type: x.type })));
+        const names = order(Object.entries(st.local).filter(([name]) => !ups.has(name)).map(([name, x]) => ({ name, type: x.type })));
         if (names.length) await upload(names[0].name);
-        else if (Date.now() - lastInfo > 60000) { lastInfo = Date.now(); await server('GET', {}); }
+        else if (!no && !ups.size && Date.now() - lastInfo > 60000) { lastInfo = Date.now(); await server('GET', {}); }
       } catch (e) {
         if (e.code === 'ENOENT') { for (const n of Object.keys(st.local)) if (!fs.existsSync(st.local[n].file)) delete st.local[n]; save(); continue; }
-        if (st.stopped) continue;
+        if (st.stopped || e.message === 'silindi') continue;
         srvOk = false;
         srvErr = /fetch failed|aborted|timeout/i.test(e.message) ? 'Sunucuya ulaşılamıyor (kutuda internet yok ya da sunucu kapalı)' : e.message;
         await sleep(T.retry);
@@ -255,7 +275,8 @@ module.exports = function startSync(o) {
   }
   // Wi-Fi durumu ayrı izlenir: uzun süren liste/indirme sırasında da güncel kalsın
   (async () => { while (!stopped) { if (dashcam.enabled()) await pollWifi(); await sleep(T.loop); } })();
-  camLoop(); upLoop();
+  camLoop();
+  for (let i = 0; i < T.parallel; i++) upLoop(i);   // aynı anda birkaç dosya: tek bağlantının hız sınırına takılmasın
 
   function status() {
     const local = Object.values(st.local);
@@ -275,7 +296,7 @@ module.exports = function startSync(o) {
     const prog = x => x && { name: x.name, done: x.done, total: x.total, speed: speed(x) };
     return { level, text, live, stopped: st.stopped, pausedUntil: paused ? pauseUntil : 0, camera: { ok: camOk, error: camErr, at: camAt }, server: { ok: srvOk, error: srvErr },
       onCamera: wifi ? !!wifi.onCamera : null, wifi, onCamCount: queue.size, onBox: local.length, onBoxBytes: local.reduce((a, x) => a + x.size, 0),
-      count: st.count, lastAt: st.lastAt, lastName: st.lastName, missed: st.missed, down: prog(down), up: prog(up), store };
+      count: st.count, lastAt: st.lastAt, lastName: st.lastName, missed: st.missed, down: prog(down), up: [...ups.values()].map(x => ({ name: x.name, done: x.done, total: x.total })), upSpeed: upSpeed(), store };
   }
   return { status,
     holdForLive() { if (abort) abort('canlı izleme'); },
@@ -285,6 +306,16 @@ module.exports = function startSync(o) {
       st.stopped = on; save(); lastList = 0;
       if (on && abort) abort('durduruldu');
       console.log('Dashcam aktarım: ' + (on ? 'durduruldu' : 'devam ediyor'));
+    },
+    // Bekleyenleri sil: kutudakiler silinir, kamerada sıradakiler gönderilmez (kameranın SD kartına dokunulmaz)
+    discard() {
+      const names = new Set([...Object.keys(st.local), ...queue.keys()]);
+      if (down) names.add(down.name);
+      if (abort) abort('bekleyenler silindi');
+      for (const n of names) markSent(n);
+      save();
+      console.log('Dashcam aktarım: bekleyen ' + names.size + ' kayıt gönderilmeden silindi');
+      return names.size;
     },
     refresh() { lastList = 0; },
     stop() { stopped = true; if (abort) abort('kapanıyor'); } };

@@ -85,36 +85,56 @@ module.exports = function createStore(opt) {
     return { ok: true, have: false, offset: Math.max(0, sizeOf(t.part)) };
   }
   // PUT ?name&type&size&offset: gövde = ham bayt. Boyut tamamlanınca dosya yerine konur
+  // Yer açma ve dizin sırayla; dosya içerikleri aynı anda yazılır (kutu birkaç dosyayı birden gönderiyor)
+  const active = new Map();   // yarım dosya -> { left, stop, done }: şu an yazılanlar
   async function put(q, req) {
-    ready(); await scan();
-    const t = target(q), size = Number(q.size), off = Number(q.offset) || 0;
-    if (!(size > 0)) throw err(400, 'Boyut hatalı');
-    const have = Math.max(0, sizeOf(t.part));
-    if (off !== 0 && off !== have) throw Object.assign(err(409, 'Parça sırası bozuk'), { offset: have });
-    await makeRoom(size - off);
-    await fs.promises.mkdir(t.d, { recursive: true });
-    await new Promise((resolve, reject) => {
-      const out = fs.createWriteStream(t.part, { flags: off > 0 ? 'a' : 'w' });
-      let got = off, done = false;
-      const fail = e => { if (done) return; done = true; out.once('close', () => reject(e)); out.destroy(); };
-      req.on('data', b => { got += b.length; if (got > size) fail(err(400, 'Gelen veri dosyadan büyük')); });
-      req.on('error', fail);
-      req.on('close', () => { if (!req.complete) fail(err(499, 'Bağlantı yarıda kesildi')); });
-      out.on('error', e => { if (!done) { done = true; reject(e); } });
-      out.on('finish', () => { if (!done) { done = true; resolve(); } });
-      req.pipe(out);
+    const size = Number(q.size), off = Number(q.offset) || 0;
+    const w = await serial(async () => {
+      ready(); await scan();
+      const t = target(q);
+      if (!(size > 0)) throw err(400, 'Boyut hatalı');
+      // Aynı dosyanın kopmuş ama henüz kapanmamış eski isteği varsa onu bitir
+      const old = active.get(t.part);
+      if (old) { old.stop(); await old.done; }
+      const have = Math.max(0, sizeOf(t.part));
+      if (off !== 0 && off !== have) throw Object.assign(err(409, 'Parça sırası bozuk'), { offset: have });
+      let others = 0; for (const a of active.values()) others += a.left;
+      await makeRoom(size - off + others);
+      await fs.promises.mkdir(t.d, { recursive: true });
+      const x = { t, left: size - off, stop() {}, end: null };
+      x.done = new Promise(r => { x.end = r; });
+      active.set(t.part, x);
+      return x;
     });
+    const t = w.t;
+    try {
+      await new Promise((resolve, reject) => {
+        const out = fs.createWriteStream(t.part, { flags: off > 0 ? 'a' : 'w' });
+        let got = off, done = false;
+        const fail = e => { if (done) return; done = true; out.once('close', () => reject(e)); out.destroy(); };
+        w.stop = () => fail(err(499, 'Yeni istek geldi'));
+        if (req.destroyed && !req.complete) return fail(err(499, 'Bağlantı yarıda kesildi'));
+        req.on('data', b => { got += b.length; if (got > size) fail(err(400, 'Gelen veri dosyadan büyük')); });
+        req.on('error', fail);
+        req.on('close', () => { if (!req.complete) fail(err(499, 'Bağlantı yarıda kesildi')); });
+        out.on('error', e => { if (!done) { done = true; reject(e); } });
+        out.on('finish', () => { if (!done) { done = true; resolve(); } });
+        req.pipe(out);
+      });
+    } finally { if (active.get(t.part) === w) active.delete(t.part); w.end(); }
     const now = sizeOf(t.part);
     if (now < size) return { ok: true, offset: now };
-    await fs.promises.rename(t.part, t.final);
-    if (index.has(t.final)) used -= index.get(t.final).size;
-    index.set(t.final, { name: t.name, size }); used += size; lastAt = Date.now();
-    return { ok: true, done: true, size, store: await info() };
+    return serial(async () => {
+      await fs.promises.rename(t.part, t.final);
+      if (index && index.has(t.final)) used -= index.get(t.final).size;
+      if (index) { index.set(t.final, { name: t.name, size }); used += size; }
+      lastAt = Date.now();
+      return { ok: true, done: true, size, store: await info() };
+    });
   }
   function handle(req, res) {
     res.setHeader('Cache-Control', 'no-store');
-    const run = req.method === 'PUT' ? () => put(req.query, req) : () => check(req.query);
-    serial(run).then(j => res.json(j), e => {
+    (req.method === 'PUT' ? put(req.query, req) : serial(() => check(req.query))).then(j => res.json(j), e => {
       req.resume();
       const c = Number.isInteger(e.code) ? e.code : 500;
       if (c >= 500) console.log('Dashcam deposu: ' + e.message);

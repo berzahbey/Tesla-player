@@ -48,6 +48,7 @@
   <div class="row">
     <button class="main" id="connect">📶 Kameraya bağlan</button>
     <button id="stop">⏹ Kaydı durdur</button>
+    <button id="discard">🗑 Bekleyenleri sil</button>
     <button id="wset">Wi-Fi ayarlarını aç</button>
     <button id="golive">▶ Canlı izle</button>
     <button id="pause">📱 Telefonla bağlanacağım (15 dk ara)</button>
@@ -140,8 +141,8 @@ function show(s) {
   rows.push(['Sunucu', s.server.ok ? 'Bağlı ✓' : s.server.ok === false ? '⚠ ' + s.server.error : 'Kontrol ediliyor']);
   if (s.lastAt) rows.push(['Son gönderilen', niceName(s.lastName) + ' (' + when(s.lastAt) + ')']);
   if (s.down) rows.push(['Kameradan alınıyor', prog(s.down)]);
-  if (s.up) rows.push(['Sunucuya gidiyor', prog(s.up)]);
-  rows.push(['Bekleyen', s.onCamCount + ' kayıt kamerada, ' + s.onBox + ' kayıt kutuda' + (s.onBoxBytes ? ' (' + gb(s.onBoxBytes) + ')' : '')]);
+  if (s.up && s.up.length) rows.push(['Sunucuya gidiyor', s.up.length + ' kayıt birden' + (s.upSpeed ? ' · toplam ' + (s.upSpeed / 1e6).toFixed(1) + ' MB/sn' : '')]);
+  rows.push(['Bekleyen', s.onCamCount + ' kayıt kamerada, ' + s.onBox + ' kayıt kutuda' + (s.onBoxBytes ? ' (' + gb(s.onBoxBytes) + ', sunucuya ulaşınca silinir)' : '')]);
   if (s.missed) rows.push(['Yetişilemeyen', s.missed + ' kayıt (kamera üstüne yazmış)']);
   if (s.store) rows.push(['Sunucudaki arşiv', gb(s.store.used) + ' / ' + gb(s.store.max) + ' · ' + s.store.count + ' kayıt' + (s.store.oldest ? ' · en eskisi ' + niceName(s.store.oldest) : '')]);
   const kv = $('kv'); kv.textContent = '';
@@ -150,6 +151,7 @@ function show(s) {
   $('connect').style.display = s.onCamera ? 'none' : '';
   $('connect').disabled = !!(w && w.camSearching);
   $('connect').textContent = w && w.camSearching ? 'Aranıyor…' : '📶 Kameraya bağlan';
+  $('discard').style.display = s.onBox + s.onCamCount ? '' : 'none';
   $('stop').textContent = s.stopped ? '⏺ Kayda devam et' : '⏹ Kaydı durdur';
   $('stop').className = s.stopped ? 'main' : '';
   $('pause').style.display = s.stopped ? 'none' : '';
@@ -194,6 +196,11 @@ $('stop').addEventListener('click', async () => {
   try { const j = await post('/api/dashcam/stop', { on }); if (j.error) throw new Error(j.error); show(j); toast(on ? '⏹ Sunucuya kayıt durduruldu' : '⏺ Kayıt devam ediyor'); }
   catch (e) { toast('⚠ ' + e.message); }
 });
+$('discard').addEventListener('click', async () => {
+  if (!confirm((S.onBox + S.onCamCount) + ' bekleyen kayıt sunucuya gönderilmeden silinsin mi? Kutudakiler geri alınamaz. Kameranın SD kartındaki ve sunucudaki kayıtlara dokunulmaz.')) return;
+  try { const j = await post('/api/dashcam/discard'); if (j.error) throw new Error(j.error); show(j); toast('🗑 ' + j.removed + ' bekleyen kayıt silindi'); }
+  catch (e) { toast('⚠ ' + e.message); }
+});
 $('pause').addEventListener('click', async () => {
   const on = !(S && S.pausedUntil);
   try {
@@ -231,7 +238,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && liv
 // ---- Kamera ayarları ----
 const SET_GROUPS = [
   ['Kayıt', [['dcr_video_resolution', 'Video çözünürlüğü'], ['sys_sound_rec', 'Ses kaydı'], ['sys_eis', 'Görüntü sabitleme (EIS)'],
-    ['sys_water_logo', 'Tarih/logo filigranı'], ['dcr_movie_rotate', 'Görüntüyü döndür']]],
+    ['sys_water_logo', 'Logo filigranı'], ['dcr_movie_rotate', 'Görüntüyü döndür']]],
   ['Olay ve park', [['dcr_event_record_sensitivity', 'Çarpma (olay) hassasiyeti'], ['dcr_parking_monitor', 'Park izleme hassasiyeti'],
     ['dcr_noshark_parking', 'Park modu'], ['dcr_timelapse', 'Park time-lapse süresi'], ['dcr_timelapse_resolution', 'Time-lapse çözünürlüğü'], ['dcr_emr_tips', 'Acil kayıt uyarısı']]],
   ['Görüntü', [['video_brightness2', 'Parlaklık (EV)'], ['video_contrast', 'Kontrast'], ['video_saturation', 'Doygunluk'], ['video_iso', 'ISO']]],

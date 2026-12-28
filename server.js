@@ -1613,6 +1613,11 @@ app.post('/api/dashcam/stop', (req, res) => {
   dashcamSync.setStopped(!!(req.body || {}).on);
   res.json(dashcamSync.status());
 });
+app.post('/api/dashcam/discard', (req, res) => {
+  if (!dashcamSync) return res.status(404).json({ error: 'Yalnızca kutuda' });
+  const removed = dashcamSync.discard();
+  res.json(Object.assign(dashcamSync.status(), { removed }));
+});
 // Ara ver: { minutes } (telefondaki uygulamayla kameraya bağlanmak için); 0 = devam et
 app.post('/api/dashcam/pause', (req, res) => {
   if (!dashcamSync) return res.status(404).json({ error: 'Yalnızca kutuda' });
