@@ -70,6 +70,7 @@ Android'in ayarlar, Bluetooth ve kurulum pencerelerinde.
 - Kameranın SD kartına yazılan her yeni kayıt kendiliğinden dedplay'e gider (`dashcam-sync.js` → `dashcam-store.js`), sunucu
   "tamam" deyince kutudan silinir. İnternet ya da kamera koparsa kaldığı yerden sürer. Sunucuda `DASHCAM_DIR` ayarlı olmalı.
 - Durum (kamera bağlı mı, kayıt gidiyor mu) Box sayfasında Bağlantı kartında ve Dashcam düğmesinde görünür.
+- **Kaydı durdur**: devam edilene kadar sunucuya hiçbir şey gitmez; o arada çekilenler yalnızca kameranın SD kartında kalır.
 - **Canlı izle** yalnızca düğmeyle açılır; açıkken aktarım bekler, kapanınca sürer.
 - **Kameraya bağlan** / kendiliğinden bağlanma: kutu açılınca kameranın Wi-Fi'ını (75 sn) bekler. Kamera ve hotspot birlikte
   çalışabiliyorsa Wi-Fi hep açık kalır ve kopunca yarım dakikada bir aranır; çalışamıyorsa yalnızca hotspot'u kullanan yokken aranır.

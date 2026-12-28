@@ -500,11 +500,11 @@ $('save').addEventListener('click', async () => {
 
 // ---- Dashcam: düğmede ve Bağlantı kartında durum (ayrıntı: /dashcam) ----
 let dc = null;
-const dcWord = () => !dc ? '' : dc.live ? 'canlı izleniyor' : dc.pausedUntil ? 'ara verildi' : dc.onCamera === false || dc.camera.ok === false ? 'bağlı değil' : dc.camera.ok ? 'bağlı' : 'kontrol ediliyor';
+const dcWord = () => !dc ? '' : dc.live ? 'canlı izleniyor' : dc.pausedUntil ? 'ara verildi' : dc.onCamera === false || dc.camera.ok === false ? 'bağlı değil' : dc.camera.ok || (dc.stopped && dc.onCamera) ? 'bağlı' : 'kontrol ediliyor';
 async function loadDashcam() {
   try { const r = await fetch('/api/dashcam/sync', { cache: 'no-store' }); if (!r.ok) throw 0; dc = await r.json(); } catch { dc = null; }
   const bad = dc && dc.level === 'bad';
-  tileSet('t-dc', !dc ? 'bilinmiyor' : bad ? dc.text : dcWord() + (dc.level === 'ok' ? ' · kayıt sunucuya gidiyor' : ''), !dc ? '' : bad ? 'bad' : dc.level === 'ok' ? 'ok' : '');
+  tileSet('t-dc', !dc ? 'bilinmiyor' : bad ? dc.text : dcWord() + (dc.level === 'ok' ? ' · kayıt sunucuya gidiyor' : dc.stopped ? ' · kayıt durduruldu' : ''), !dc ? '' : bad ? 'bad' : dc.level === 'ok' ? 'ok' : '');
   renderConn();
 }
 loadDashcam();
@@ -645,9 +645,9 @@ function renderConn() {
     rows.push([hsIp ? 'Hotspot IP' : /wlan|wifi/i.test(a.iface) ? 'Wi‑Fi IP (' + a.iface + ')' : /rmnet|ccmni|wwan/i.test(a.iface) ? 'SIM IP' : a.iface, esc(a.ip)]);
   });
   if (dc) {
-    const camUp = dc.onCamera !== false && dc.camera.ok, rec = dc.level === 'ok';
+    const camUp = dc.onCamera !== false && (dc.camera.ok || (dc.stopped && dc.onCamera)), rec = dc.level === 'ok';
     rows.push(['Dashcam', `<span class="dot ${camUp ? 'ok' : dc.camera.ok === false || dc.onCamera === false ? 'bad' : ''}"></span>${esc(dcWord())}`]);
-    rows.push(['Dashcam kaydı', `<span class="dot ${rec ? 'ok' : dc.level === 'bad' ? 'bad' : ''}"></span>${esc(rec ? 'sunucuya gidiyor' : dc.level === 'bad' ? 'durdu' : 'bekliyor')}`]);
+    rows.push(['Dashcam kaydı', `<span class="dot ${rec ? 'ok' : dc.level === 'bad' ? 'bad' : ''}"></span>${esc(rec ? 'sunucuya gidiyor' : dc.level === 'bad' ? 'durdu' : dc.stopped ? 'durduruldu' : 'bekliyor')}`]);
   }
   rows.push(['Bu sayfa', esc(location.host)]);
   $('conn').innerHTML = rows.map(([k, v]) => `<span>${esc(k)}</span><b>${v}</b>`).join('');

@@ -46,6 +46,7 @@
   <div class="kv" id="kv"></div>
   <div class="row">
     <button class="main" id="connect">📶 Kameraya bağlan</button>
+    <button id="stop">⏹ Kaydı durdur</button>
     <button id="wset">Wi-Fi ayarlarını aç</button>
     <button id="golive">▶ Canlı izle</button>
     <button id="pause">📱 Telefonla bağlanacağım (15 dk ara)</button>
@@ -57,8 +58,8 @@
 <section>
   <h2>Kamera ayarları</h2>
   <div id="sinfo"></div>
-  <div class="row"><button id="sload">Yeniden oku</button><button id="stime">⏱ Saati eşitle</button><button id="srec">⏺ Kaydı başlat</button></div>
-  <div class="hint">Çözünürlük değişince kamera kaydı durdurabiliyor. Değiştirdikten sonra kameranın kayda devam ettiğini kontrol et, gerekirse "Kaydı başlat"a bas.</div>
+  <div class="row"><button id="sload">Yeniden oku</button><button id="stime">⏱ Saati eşitle</button><button id="srec">⏺ Kamerada kaydı başlat</button></div>
+  <div class="hint">Çözünürlük değişince kamera kaydı durdurabiliyor. Değiştirdikten sonra kameranın kayda devam ettiğini kontrol et, gerekirse "Kamerada kaydı başlat"a bas.</div>
   <div id="slist"></div>
 </section>
 
@@ -131,7 +132,7 @@ function show(s) {
   $('sd').className = 'dot ' + s.level; $('stt').textContent = s.text;
   const prog = x => niceName(x.name) + (x.total ? ' · %' + Math.floor(100 * x.done / x.total) : '') + (x.speed ? ' · ' + (x.speed / 1e6).toFixed(1) + ' MB/sn' : '');
   const w = s.wifi, rows = [];
-  rows.push(['Kamera', s.onCamera === false ? (w && w.connected ? 'Bağlı değil (kutu başka bir Wi-Fi ağında)' : 'Bağlı değil') : s.camera.ok ? 'Bağlı ✓' : s.camera.ok === false ? '⚠ ' + s.camera.error : s.onCamera ? 'Wi-Fi bağlı, kamera kontrol ediliyor' : 'Kontrol ediliyor']);
+  rows.push(['Kamera', s.onCamera === false ? (w && w.connected ? 'Bağlı değil (kutu başka bir Wi-Fi ağında)' : 'Bağlı değil') : s.camera.ok || (s.stopped && s.onCamera) ? 'Bağlı ✓' : s.camera.ok === false ? '⚠ ' + s.camera.error : s.onCamera ? 'Wi-Fi bağlı, kamera kontrol ediliyor' : 'Kontrol ediliyor']);
   rows.push(['Sunucu', s.server.ok ? 'Bağlı ✓' : s.server.ok === false ? '⚠ ' + s.server.error : 'Kontrol ediliyor']);
   if (s.lastAt) rows.push(['Son gönderilen', niceName(s.lastName) + ' (' + when(s.lastAt) + ')']);
   if (s.down) rows.push(['Kameradan alınıyor', prog(s.down)]);
@@ -145,8 +146,11 @@ function show(s) {
   $('connect').style.display = s.onCamera ? 'none' : '';
   $('connect').disabled = !!(w && w.camSearching);
   $('connect').textContent = w && w.camSearching ? 'Aranıyor…' : '📶 Kameraya bağlan';
+  $('stop').textContent = s.stopped ? '⏺ Kayda devam et' : '⏹ Kaydı durdur';
+  $('stop').className = s.stopped ? 'main' : '';
+  $('pause').style.display = s.stopped ? 'none' : '';
   $('pause').textContent = s.pausedUntil ? '▶ Aktarıma devam et' : '📱 Telefonla bağlanacağım (15 dk ara)';
-  if (s.camera.ok && !setLoaded && !s.pausedUntil) loadSettings();
+  if ((s.camera.ok || (s.stopped && s.onCamera)) && !setLoaded && !s.pausedUntil) loadSettings();
 }
 let trying = 0;
 async function poll() {
@@ -180,6 +184,12 @@ $('auto').addEventListener('change', async () => {
   try { const j = await post('/api/device/wifi/camauto', { on: $('auto').checked }); if (j.error) throw new Error(j.error); toast(j.message); }
   catch (e) { $('auto').checked = !$('auto').checked; toast('⚠ ' + e.message); }
 });
+$('stop').addEventListener('click', async () => {
+  const on = !(S && S.stopped);
+  if (on && !confirm('Sunucuya kayıt durdurulsun mu? Sen "Kayda devam et"e basana kadar kapalı kalır. Kamera kendi SD kartına çekmeyi sürdürür; bu arada çekilenler sunucuya gitmez.')) return;
+  try { const j = await post('/api/dashcam/stop', { on }); if (j.error) throw new Error(j.error); show(j); toast(on ? '⏹ Sunucuya kayıt durduruldu' : '⏺ Kayıt devam ediyor'); }
+  catch (e) { toast('⚠ ' + e.message); }
+});
 $('pause').addEventListener('click', async () => {
   const on = !(S && S.pausedUntil);
   try {
@@ -201,7 +211,7 @@ function lstart() {
   const old = $('cv'), cv = document.createElement('canvas'); cv.id = 'cv'; old.replaceWith(cv);
   player = new JSMpeg.Player('/api/dashcam/stream?_=' + Date.now(), { canvas: cv, source: FetchSource, audio: false, video: true, autoplay: true, pauseWhenHidden: false,
     videoBufferSize: 2 * 1024 * 1024,
-    onVideoDecode: () => { lastFrame = Date.now(); if (!frames++) { tries = 0; $('lmsg').textContent = ''; $('lst').textContent = '🔴 Canlı · kayıt aktarımı bekliyor'; } },
+    onVideoDecode: () => { lastFrame = Date.now(); if (!frames++) { tries = 0; $('lmsg').textContent = ''; $('lst').textContent = '🔴 Canlı' + (S && S.stopped ? '' : ' · kayıt aktarımı bekliyor'); } },
     onEnd: e => lretry(e && e.message) });
 }
 function lclose() { liveOn = false; lstop(); $('live').classList.remove('open'); poll(); }

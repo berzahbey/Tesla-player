@@ -1607,6 +1607,12 @@ app.get('/api/dashcam/sync', (req, res) => {
   if (!dashcamSync) return res.status(404).json({ error: 'Yalnızca kutuda' });
   res.json(dashcamSync.status());
 });
+// Durdur / devam et: { on: true } = durduruldu (devam edilene kadar)
+app.post('/api/dashcam/stop', (req, res) => {
+  if (!dashcamSync) return res.status(404).json({ error: 'Yalnızca kutuda' });
+  dashcamSync.setStopped(!!(req.body || {}).on);
+  res.json(dashcamSync.status());
+});
 // Ara ver: { minutes } (telefondaki uygulamayla kameraya bağlanmak için); 0 = devam et
 app.post('/api/dashcam/pause', (req, res) => {
   if (!dashcamSync) return res.status(404).json({ error: 'Yalnızca kutuda' });
