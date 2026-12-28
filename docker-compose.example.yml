@@ -1,3 +1,7 @@
+# dedplay sunucusunun ayarları (ZimaOS > özel uygulama > içe aktar). Klasörler ve adresler hazır.
+# Bu dosya herkese açık: ŞİFRELERİ BURAYA YAZMA. Boş bırakılan 4 satırı ZimaOS'a yapıştırdıktan sonra orada doldur.
+# İlk kurulumdan önce dashcam klasörü (bir kez, sunucuda):
+#   mkdir -p /media/sda1-usb-SanDisk_Portabl/Dashcam && touch /media/sda1-usb-SanDisk_Portabl/Dashcam/.dashcam-disk
 services:
   tesla-player:
     image: berzahbey/tesla-player:latest
@@ -5,39 +9,37 @@ services:
     container_name: tesla-player
     restart: unless-stopped
     ports:
-      - "8098:3000"
+      - "9099:3000"
     environment:
+      # --- Doldurulacaklar (boş bırakılan özellik kapalı kalır) ---
+      # Kutunun bağlantı şifresi: Box > Uzaktan erişim'deki şifrenin aynısı, en az 8 karakter
+      - BOX_TUNNEL_KEY=
+      # Xtream hesabı
+      - XTREAM_SERVER=
+      - XTREAM_USERNAME=
+      - XTREAM_PASSWORD=
+      # --- Hazır olanlar ---
       - MEDIA_ROOT=/media
       - JELLYFIN_URL=https://j.dedplay.nl
-      # Jellyfin'e konteynerden ev ağı üzerinden ulaşılan adres (video internete çıkıp dönmesin).
-      # Yazılmazsa JELLYFIN_URL kullanılır. Örnek: http://192.168.1.10:8096
-      # - JELLYFIN_INTERNAL_URL=http://SUNUCU_IP:8096
-      # 🎮 PlayStation sekmesi: PSRP'nin ev ağındaki adresi (yazılmazsa sekme görünmez)
-      # - PLAYSTATION_URL=http://SUNUCU_IP:10110
-      - XTREAM_SERVER=http://SUNUCU_ADRESI:PORT
-      - XTREAM_USERNAME=kullanici_adiniz
-      - XTREAM_PASSWORD=sifreniz
-      # Uzaktan erişim: Tesla Player Box bu şifreyle dedplay'e bağlanır, box.dedplay.nl kutuyu açar
-      # (Cloudflare Tunnel'da box.dedplay.nl'yi de bu konteynere yönlendirin). En az 8 karakter.
-      # - BOX_TUNNEL_KEY=uzun-bir-sifre
-      # Dashcam arşivi: kutu, kameranın her kaydını buraya gönderir. Aşağıdaki Dashcam klasörü bağlantısıyla birlikte açın.
-      # Klasörün içinde ".dashcam-disk" adlı boş dosya olmalı (touch): USB disk takılı değilken yanlış diske yazmasın.
-      # - DASHCAM_DIR=/media/Dashcam
-      # - DASHCAM_MAX_GB=500        # dolunca ilk çekilen silinir (acil kayıtlar hariç)
-      # - DASHCAM_MIN_FREE_GB=81    # diskte en az bu kadar boş kalır
-      # Media Player film afişleri: themoviedb.org'dan ücretsiz anahtar (yoksa Apple iTunes araması kullanılır)
-      # - TMDB_API_KEY=anahtariniz
-    # Intel GPU: 4K/HEVC kanalları donanımla dönüştürmek için (yoksa bu iki satırı silin)
+      # Jellyfin'e ev ağı üzerinden ulaşılan adres (video internete çıkıp dönmesin)
+      - JELLYFIN_INTERNAL_URL=http://192.168.1.2:8097
+      # PlayStation sekmesi: PSRP'nin ev ağındaki adresi
+      - PLAYSTATION_URL=http://192.168.1.2:10110
+      # Dashcam arşivi: dolunca ilk çekilen silinir (acil kayıtlar hariç); diskte en az MIN_FREE kadar boş kalır
+      - DASHCAM_DIR=/media/Dashcam
+      - DASHCAM_MAX_GB=500
+      - DASHCAM_MIN_FREE_GB=81
+      # Film afişleri: themoviedb.org'dan ücretsiz anahtar (yoksa Apple iTunes araması kullanılır)
+      # - TMDB_API_KEY=
+    # Intel GPU: 4K/HEVC kanalları donanımla dönüştürmek için
     devices:
       - /dev/dri:/dev/dri
     volumes:
-      # Video/müzik klasörleriniz (Media Player ve Müzik sekmeleri).
-      # Her klasör /media altında ayrı bir ad alır; Media Player'da en üstte bu adlarla görünür.
-      # Farklı disklerdeki klasörler de olur (ZimaOS'ta ek diskler /media/<disk-adı> altındadır).
-      - /DATA/Media:/media/Filmler:ro
-      # - /media/IKINCI-DISK/Muzik:/media/Muzik:ro
-      # - /media/USB-DISK/Dashcam:/media/Dashcam
-      # Ayarlar ve kayıtlar (silinmez, güncellemede korunur)
+      - /media/ZimaOS-HD/Media:/media
+      - /media/ZimaOS-HD/dedplay/M4B:/media/m4b
+      - /media/sda1-usb-SanDisk_Portabl:/media/SanDisk
+      - /media/sda1-usb-SanDisk_Portabl/Dashcam:/media/Dashcam
+      # Ayarlar, listeler, favoriler (silinmez, güncellemede korunur)
       - /DATA/AppData/tesla-player/data:/app/data
 
 x-casaos:
@@ -57,4 +59,4 @@ x-casaos:
   author: berzahbey
   developer: berzahbey
   category: Media
-  port_map: "8098"
+  port_map: "9099"

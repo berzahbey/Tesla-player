@@ -13,7 +13,7 @@ IPTV/M3U, Xtream Codes, Jellyfin ve kişisel medya klasörü oynatıcısını te
 docker compose up -d
 ```
 
-Uygulama `http://SUNUCU_IP:8098` adresinde açılır.
+Uygulama `http://SUNUCU_IP:9099` adresinde açılır.
 
 ## Birden fazla medya klasörü / disk
 
