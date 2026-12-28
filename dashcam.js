@@ -336,15 +336,19 @@ module.exports = function mountDashcam(app, o) {
     if (wasLive) pauseFor(ms || 5000);
     if (wasLive) await new Promise(r => setTimeout(r, 2000));
   }
-  // opt.stop(sayfa): true dönerse sonraki sayfalar istenmez; opt.noExit: ardından başka liste istenecek
-  async function listFiles(type, limit, opt = {}) {
+  // opt.stop(sayfa): true dönerse sonraki sayfalar istenmez
+  // Uzun sürse de oturum açık tutulur (yoksa 15 sn sonra "izleyen yok" diye kapanıp listeyi yarıda kesiyordu)
+  async function listFiles(type, limit, opt) {
+    viewerIn();
+    try { return await readList(type, limit, opt || {}); } finally { viewerOut(); }
+  }
+  async function readList(type, limit, opt) {
     await quietLive();
     const c = await camReady();
-    scheduleIdle();
     const out = [], seen = new Set();
     let start = '';
-    for (let page = 0; page < 60; page++) {
-      const r = await c.send({ msg_id: 1282, param: limit && limit < 50 ? Math.max(limit, 10) : 50, start_uid: start, type }, 10000);
+    for (let page = 0; page < 400; page++) {
+      const r = await c.send({ msg_id: 1282, param: limit && limit <= 50 ? Math.max(limit, 10) : 10, start_uid: start, type }, 10000);
       if (r.rval !== 0) throw new Error('kamera listesi alınamadı (rval ' + r.rval + ')');
       const list = Array.isArray(r.list) ? r.list : [];
       let added = 0;
@@ -356,7 +360,6 @@ module.exports = function mountDashcam(app, o) {
       if (!added || !list.length || (opt.stop && opt.stop(list)) || (total && out.length >= total) || (limit && out.length >= limit)) break;
       start = String(list[list.length - 1].uid);
     }
-    if (opt.noExit) return out;
     // Uygulama listeden canlı görüntüye dönerken msg 6 {type:total} ve ayarları istiyor (2026-12-18 kaydı);
     // kameranın kayıt moduna dönmesi bununla olabilir: aynısını yap
     try {
@@ -404,6 +407,6 @@ module.exports = function mountDashcam(app, o) {
     if (cam && cam.ready) { viewers = 0; cam.close(); console.log('Dashcam: kamera bırakıldı'); }
     res.json({ ok: true });
   });
-  return { enabled: () => !!m2(), FOLDERS, listFiles, fetchFile, isLive,
+  return { enabled: () => !!m2(), FOLDERS, listFiles, fetchFile, isLive, connected: () => !!(cam && cam.ready),
     reset() { if (cam) cam.close('Wi-Fi yeniden bağlandı'); } };
 };

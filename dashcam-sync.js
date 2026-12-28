@@ -24,9 +24,10 @@ module.exports = function startSync(o) {
   const TMP = path.join(dataDir, 'dashcam-aktarim'), FILE = path.join(dataDir, 'dashcam-sync.json');
   fs.mkdirSync(TMP, { recursive: true });
 
-  const st = { sent: {}, local: {}, count: 0, lastAt: 0, lastName: '', missed: 0, since: '', newest: '', stopped: false, stopAt: '', skips: [] };
+  const st = { sent: {}, local: {}, count: 0, lastAt: 0, lastName: '', missed: 0, since: '', newest: '', stopped: false, stopAt: '', skips: [], pending: {} };
   try { Object.assign(st, JSON.parse(fs.readFileSync(FILE, 'utf-8'))); } catch {}
   function save() {
+    st.pending = Object.fromEntries(queue);
     const k = Object.keys(st.sent);
     if (k.length > 9000) k.sort().slice(0, k.length - 8000).forEach(n => delete st.sent[n]);
     try { fs.writeFileSync(FILE + '.tmp', JSON.stringify(st)); fs.renameSync(FILE + '.tmp', FILE); } catch (e) { console.log('Dashcam aktarım: durum yazılamadı: ' + e.message); }
@@ -35,9 +36,10 @@ module.exports = function startSync(o) {
   for (const n of Object.keys(st.local)) if (!fs.existsSync(st.local[n].file)) delete st.local[n];
   for (const n of fs.readdirSync(TMP)) if (!n.endsWith('.part') && !st.local[n]) { try { fs.unlinkSync(path.join(TMP, n)); } catch {} }
 
-  const queue = new Map();
+  // Sıradakiler diskte de tutulur: kutu kapanıp açılınca kartın tamamını yeniden listelemek gerekmesin
+  const queue = new Map(Object.entries(st.pending));
   let camOk = null, camErr = '', camAt = 0, srvOk = null, srvErr = '', store = null, wifi = null, notRecording = false;
-  let down = null, up = null, pauseUntil = 0, abort = null, lastList = 0, lastExtra = 0, fullDone = false, prevSeen = {}, bufferFull = false;
+  let down = null, up = null, pauseUntil = 0, abort = null, lastList = 0, lastExtra = 0, prevSeen = {}, bufferFull = false;
   const waiting = () => st.stopped || dashcam.isLive() || Date.now() < pauseUntil;
   const order = a => a.sort((x, y) => (x.tries || 0) - (y.tries || 0) || (y.type === 'event') - (x.type === 'event') || (x.name < y.name ? 1 : -1));
   const skipped = n => st.skips.some(s => n > s.from && n < s.to);
@@ -74,10 +76,10 @@ module.exports = function startSync(o) {
     const cur = {};
     for (let i = 0; i < types.length; i++) {
       const type = types[i], folder = dashcam.FOLDERS.find(f => f.type === type);
-      // İlk turda hepsi; sonra yalnızca bilinen bir sayfaya gelene kadar
+      // En yeniden geriye, bilinen (ya da kurulumdan eski) bir sayfaya gelene kadar
       let l;
-      try { l = await dashcam.listFiles(type, 0, { stop: page => fullDone && page.every(f => known(f.name) || skipped(f.name) || f.name < st.since), noExit: i < types.length - 1 }); }
-      catch (e) { if (i < 2) throw e; continue; }   // kısa video / fotoğraf klasörünü desteklemeyen kamera sorun değil
+      try { l = await dashcam.listFiles(type, 0, { stop: page => (!st.since && !T.all) || page.every(f => known(f.name) || skipped(f.name) || f.name < st.since) }); }
+      catch (e) { if (type === 'record' || !dashcam.connected()) throw e; console.log('Dashcam aktarım: ' + folder.name + ' okunamadı: ' + e.message); continue; }   // yan klasör okunamazsa döngü kayıtları yine gitsin
       // Kurulumdan önceki kayıtlar gitmez (dolu bir SD kart onlarca GB mobil veri harcardı): o an yazılmakta olandan başla
       if (type === 'record' && l[0]) {
         if (st.stopAt && !st.stopped) {   // devam edildi: durdurma ile şu an yazılan kayıt arası atlanır
@@ -102,7 +104,7 @@ module.exports = function startSync(o) {
     }
     prevSeen = cur;
     if (types.length > 2) lastExtra = Date.now();
-    fullDone = true; lastList = Date.now();
+    lastList = Date.now(); save();
   }
   const camFail = e => { camOk = false; camErr = e.message; };
 
@@ -264,7 +266,7 @@ module.exports = function startSync(o) {
     else if (st.stopped) { level = 'warn'; text = 'Durduruldu: kayıtlar sunucuya gitmiyor'; }
     else if (live) { level = 'warn'; text = 'Canlı izleme açık: kayıt aktarımı bekliyor'; }
     else if (paused) { level = 'warn'; text = 'Ara verildi: kayıt aktarımı bekliyor'; }
-    else if (camOk === false) { level = 'bad'; text = 'Kamera bağlı değil: kayıt yapılmıyor'; }
+    else if (camOk === false) { level = 'bad'; text = wifi && wifi.onCamera ? 'Kamera bağlı ama kayıtlar okunamıyor' : 'Kamera bağlı değil: kayıt yapılmıyor'; }
     else if (srvOk === false) { level = 'bad'; text = 'Sunucuya kayıt yapılamıyor'; }
     else if (camOk == null || srvOk == null) { level = 'warn'; text = 'Kontrol ediliyor…'; }
     else if (notRecording) { level = 'bad'; text = 'Kamera yeni kayıt yazmıyor'; }

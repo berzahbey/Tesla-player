@@ -500,7 +500,7 @@ $('save').addEventListener('click', async () => {
 
 // ---- Dashcam: düğmede ve Bağlantı kartında durum (ayrıntı: /dashcam) ----
 let dc = null;
-const dcWord = () => !dc ? '' : dc.live ? 'canlı izleniyor' : dc.pausedUntil ? 'ara verildi' : dc.onCamera === false || dc.camera.ok === false ? 'bağlı değil' : dc.camera.ok || (dc.stopped && dc.onCamera) ? 'bağlı' : 'kontrol ediliyor';
+const dcWord = () => !dc ? '' : dc.live ? 'canlı izleniyor' : dc.pausedUntil ? 'ara verildi' : dc.onCamera === false || (dc.camera.ok === false && !dc.onCamera) ? 'bağlı değil' : dc.camera.ok === false ? 'bağlı, okunamıyor' : dc.camera.ok || (dc.stopped && dc.onCamera) ? 'bağlı' : 'kontrol ediliyor';
 async function loadDashcam() {
   try { const r = await fetch('/api/dashcam/sync', { cache: 'no-store' }); if (!r.ok) throw 0; dc = await r.json(); } catch { dc = null; }
   const bad = dc && dc.level === 'bad';
