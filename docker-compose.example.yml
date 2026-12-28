@@ -23,7 +23,7 @@ services:
       # Dashcam arşivi: kutu, kameranın her kaydını buraya gönderir. Aşağıdaki Dashcam klasörü bağlantısıyla birlikte açın.
       # Klasörün içinde ".dashcam-disk" adlı boş dosya olmalı (touch): USB disk takılı değilken yanlış diske yazmasın.
       # - DASHCAM_DIR=/media/Dashcam
-      # - DASHCAM_MAX_GB=500        # dolunca ilk çekilen silinir
+      # - DASHCAM_MAX_GB=500        # dolunca ilk çekilen silinir (acil kayıtlar hariç)
       # - DASHCAM_MIN_FREE_GB=81    # diskte en az bu kadar boş kalır
       # Media Player film afişleri: themoviedb.org'dan ücretsiz anahtar (yoksa Apple iTunes araması kullanılır)
       # - TMDB_API_KEY=anahtariniz

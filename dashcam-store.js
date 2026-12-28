@@ -3,7 +3,7 @@
 //  - Klasör: DASHCAM_DIR (ör. /media/Dashcam; USB diskteki klasör bağlanır). İçinde ".dashcam-disk" adlı boş bir dosya
 //    olmalı: USB disk takılı değilken Docker boş bir klasör açıp kayıtları sistem diskine yazmasın diye.
 //  - DASHCAM_MAX_GB (500): kayıtların toplamı bunu geçmez. DASHCAM_MIN_FREE_GB (81): diskte en az bu kadar boş kalır.
-//    Dolunca ilk çekilen kayıt silinir. Yalnızca kameranın adlandırdığı dosyalar (20261228130455….mp4) silinir.
+//    Dolunca ilk çekilen kayıt silinir; acil kayıtlar hiç silinmez (elle silinir). Yalnızca kameranın adlandırdığı dosyalar (20261228130455….mp4) silinir.
 //  - Düzen: <gün>/20261228130455….mp4 ve <gün>/Acil kayıtlar/…
 const fs = require('fs');
 const path = require('path');
@@ -42,13 +42,17 @@ module.exports = function createStore(opt) {
     index = m; used = sum;
   }
   const freeBytes = async () => { const s = await (opt.statfs || fs.promises.statfs)(dir); return s.bavail * s.bsize; };
-  const oldest = () => { let a = null; for (const [f, x] of index) if (STAMP.test(x.name) && (!a || x.name < a.name)) a = { f, name: x.name, size: x.size }; return a; };
+  // Acil kayıtlar kendiliğinden silinmez: yer açarken yalnızca diğerlerine bakılır
+  const kept = f => path.basename(path.dirname(f)) === FOLDERS.event;
+  const oldest = () => { let a = null; for (const [f, x] of index) if (!kept(f) && STAMP.test(x.name) && (!a || x.name < a.name)) a = { f, name: x.name, size: x.size }; return a; };
 
-  async function makeRoom(need) {
+  // newerThan: yer ancak bundan daha yeni bir kayıt silinerek açılabiliyorsa vazgeç ({ old: true } hatası)
+  async function makeRoom(need, newerThan) {
     let free = await freeBytes();
     while (used + need > maxBytes || free - need < minFree) {
       const o = oldest();
-      if (!o) throw err(507, 'Sunucudaki dashcam diskinde yer yok ve silinecek eski kayıt kalmadı');
+      if (!o) throw err(507, 'Sunucudaki dashcam diskinde yer yok ve silinebilecek eski kayıt kalmadı (acil kayıtlar silinmez)');
+      if (newerThan && o.name > newerThan) throw Object.assign(new Error('eski kayıt'), { old: true });
       try { await fs.promises.unlink(o.f); } catch (e) { if (e.code !== 'ENOENT') throw err(500, 'Eski kayıt silinemedi: ' + e.message); }
       index.delete(o.f); used -= o.size;
       console.log('Dashcam deposu: yer açmak için en eski kayıt silindi: ' + o.name);
@@ -81,7 +85,7 @@ module.exports = function createStore(opt) {
     if (index.has(t.final) && (!size || sizeOf(t.final) === size)) return { ok: true, have: true, store: await info() };
     // Disk dolu ve bu kayıt arşivdeki en eskiden de eski: yer açmak için daha yenisi silinmesin, bu kayıt alınmasın
     const o = oldest();
-    if (size && o && STAMP.test(t.name) && t.name < o.name && (used + size > maxBytes || await freeBytes() - size < minFree)) return { ok: true, have: true, old: true, store: await info() };
+    if (size && o && q.type !== 'event' && STAMP.test(t.name) && t.name < o.name && (used + size > maxBytes || await freeBytes() - size < minFree)) return { ok: true, have: true, old: true, store: await info() };
     return { ok: true, have: false, offset: Math.max(0, sizeOf(t.part)) };
   }
   // PUT ?name&type&size&offset: gövde = ham bayt. Boyut tamamlanınca dosya yerine konur
@@ -99,13 +103,22 @@ module.exports = function createStore(opt) {
       const have = Math.max(0, sizeOf(t.part));
       if (off !== 0 && off !== have) throw Object.assign(err(409, 'Parça sırası bozuk'), { offset: have });
       let others = 0; for (const a of active.values()) others += a.left;
-      await makeRoom(size - off + others);
+      try { await makeRoom(size - off + others, q.type !== 'event' && STAMP.test(t.name) ? t.name : ''); }
+      catch (e) {
+        if (!e.old) throw e;
+        try { await fs.promises.unlink(t.part); } catch {}
+        return { old: true };
+      }
       await fs.promises.mkdir(t.d, { recursive: true });
       const x = { t, left: size - off, stop() {}, end: null };
       x.done = new Promise(r => { x.end = r; });
       active.set(t.part, x);
       return x;
     });
+    if (w.old) {   // arşiv daha yeni kayıtlarla dolu: alınmış say, kutu bir daha göndermesin
+      await new Promise(r => { req.on('end', r); req.on('close', r); req.on('error', r); req.resume(); });
+      return { ok: true, done: true, old: true, size };
+    }
     const t = w.t;
     try {
       await new Promise((resolve, reject) => {
