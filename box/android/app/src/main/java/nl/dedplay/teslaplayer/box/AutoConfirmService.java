@@ -302,12 +302,17 @@ public class AutoConfirmService extends AccessibilityService {
         return false;
     }
 
-    /** Wi-Fi anahtarını bul ve istenen duruma getir (Wi-Fi paneli / ayarları) */
+    /**
+     * Wi-Fi anahtarını bul ve istenen duruma getir (Wi-Fi paneli / ayarları).
+     * Android 12+ panelinde "Mobil veri" anahtarı da var: yalnızca "Wi-Fi" yazısıyla AYNI SATIRDAKİ anahtara basılır,
+     * yoksa hiçbir şeye basılmaz (yanlışlıkla mobil veri kapanmasın).
+     */
     private boolean clickWifiSwitch(AccessibilityNodeInfo root, boolean wantOn) {
+        java.util.ArrayList<AccessibilityNodeInfo> all = new java.util.ArrayList<>();
+        collectSwitches(root, 0, all);
         for (String t : Arrays.asList("Kablosuz", "Wi-Fi", "Wi‑Fi", "WLAN", "Wi-Fi'yi kullan", "Use Wi-Fi")) {
             for (AccessibilityNodeInfo n : root.findAccessibilityNodeInfosByText(t)) {
-                AccessibilityNodeInfo sw = findSwitch(n.getParent() != null ? n.getParent() : n, 0);
-                if (sw == null && n.getParent() != null && n.getParent().getParent() != null) sw = findSwitch(n.getParent().getParent(), 0);
+                AccessibilityNodeInfo sw = sameRow(n, all);
                 if (sw == null) continue;
                 if (sw.isChecked() == wantOn) { Expect.clear(); performGlobalAction(GLOBAL_ACTION_BACK); return false; }   // zaten istenen durumda
                 AccessibilityNodeInfo c = sw.isClickable() ? sw : clickableAncestor(sw);
@@ -317,15 +322,26 @@ public class AutoConfirmService extends AccessibilityService {
         return false;
     }
 
-    private static AccessibilityNodeInfo findSwitch(AccessibilityNodeInfo n, int depth) {
-        if (n == null || depth > 4) return null;
-        CharSequence cls = n.getClassName();
-        if (n.isCheckable() && cls != null && (cls.toString().contains("Switch") || cls.toString().contains("Toggle"))) return n;
-        for (int i = 0; i < n.getChildCount(); i++) {
-            AccessibilityNodeInfo r = findSwitch(n.getChild(i), depth + 1);
-            if (r != null) return r;
+    /** Yazının dikey ortası hangi anahtarın yüksekliği içindeyse (ya da tersi) o; birden çoksa en yakını */
+    private static AccessibilityNodeInfo sameRow(AccessibilityNodeInfo text, List<AccessibilityNodeInfo> switches) {
+        android.graphics.Rect a = new android.graphics.Rect(), b = new android.graphics.Rect();
+        text.getBoundsInScreen(a);
+        AccessibilityNodeInfo best = null;
+        int bestD = Integer.MAX_VALUE;
+        for (AccessibilityNodeInfo s : switches) {
+            s.getBoundsInScreen(b);
+            boolean row = (a.centerY() >= b.top && a.centerY() <= b.bottom) || (b.centerY() >= a.top && b.centerY() <= a.bottom);
+            int d = Math.abs(a.centerY() - b.centerY());
+            if (row && d < bestD) { best = s; bestD = d; }
         }
-        return null;
+        return best;
+    }
+
+    private static void collectSwitches(AccessibilityNodeInfo n, int depth, List<AccessibilityNodeInfo> out) {
+        if (n == null || depth > 25) return;
+        CharSequence cls = n.getClassName();
+        if (n.isCheckable() && cls != null && (cls.toString().contains("Switch") || cls.toString().contains("Toggle"))) out.add(n);
+        for (int i = 0; i < n.getChildCount(); i++) collectSwitches(n.getChild(i), depth + 1, out);
     }
 
     private static AccessibilityNodeInfo clickableAncestor(AccessibilityNodeInfo n) {
