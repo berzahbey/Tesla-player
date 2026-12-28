@@ -20,6 +20,11 @@ services:
       # Uzaktan erişim: Tesla Player Box bu şifreyle dedplay'e bağlanır, box.dedplay.nl kutuyu açar
       # (Cloudflare Tunnel'da box.dedplay.nl'yi de bu konteynere yönlendirin). En az 8 karakter.
       # - BOX_TUNNEL_KEY=uzun-bir-sifre
+      # Dashcam arşivi: kutu, kameranın her kaydını buraya gönderir. Aşağıdaki Dashcam klasörü bağlantısıyla birlikte açın.
+      # Klasörün içinde ".dashcam-disk" adlı boş dosya olmalı (touch): USB disk takılı değilken yanlış diske yazmasın.
+      # - DASHCAM_DIR=/media/Dashcam
+      # - DASHCAM_MAX_GB=500        # dolunca ilk çekilen silinir
+      # - DASHCAM_MIN_FREE_GB=81    # diskte en az bu kadar boş kalır
       # Media Player film afişleri: themoviedb.org'dan ücretsiz anahtar (yoksa Apple iTunes araması kullanılır)
       # - TMDB_API_KEY=anahtariniz
     # Intel GPU: 4K/HEVC kanalları donanımla dönüştürmek için (yoksa bu iki satırı silin)
@@ -31,6 +36,7 @@ services:
       # Farklı disklerdeki klasörler de olur (ZimaOS'ta ek diskler /media/<disk-adı> altındadır).
       - /DATA/Media:/media/Filmler:ro
       # - /media/IKINCI-DISK/Muzik:/media/Muzik:ro
+      # - /media/USB-DISK/Dashcam:/media/Dashcam
       # Ayarlar ve kayıtlar (silinmez, güncellemede korunur)
       - /DATA/AppData/tesla-player/data:/app/data
 

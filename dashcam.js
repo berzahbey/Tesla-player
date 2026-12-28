@@ -106,7 +106,7 @@ class CamSession {
   }
 }
 
-// Media Player'da "📷 Dashcam" kaynağının klasörleri (sources.js kullanır)
+// Kameranın kayıt klasörleri
 const FOLDERS = [
   { name: 'Döngü kayıtları', type: 'record', dir: 'REC' },
   { name: 'Acil kayıtlar', type: 'event', dir: 'EMERGENCY' },
@@ -180,15 +180,22 @@ module.exports = function mountDashcam(app, o) {
   });
 
   let proc = null;
-  // Kayıt indirilirken canlı görüntü kapatılır: kamera ikisini aynı anda iyi kaldırmıyor (bağlantı kopuyor)
-  let downloads = 0, pausedUntil = 0;
-  const livePaused = () => downloads > 0 || Date.now() < pausedUntil;
+  // Canlı izleme yalnızca kullanıcı açınca; o sırada kayıt aktarımı bekler (kamera ikisini birlikte kaldırmıyor)
+  let pausedUntil = 0, liveCount = 0, liveEndedAt = 0;
+  const livePaused = () => Date.now() < pausedUntil;
+  const isLive = () => liveCount > 0 || Date.now() - liveEndedAt < 3000;
   const killLive = () => { if (proc) { proc.superseded = true; try { proc.kill('SIGTERM'); } catch {} const p = proc; setTimeout(() => { try { p.exitCode == null && p.kill('SIGKILL'); } catch {} }, 2000); proc = null; } };
   const pauseFor = ms => { pausedUntil = Math.max(pausedUntil, Date.now() + ms); killLive(); };
   app.get('/api/dashcam/stream', async (req, res) => {
     if (!m2()) return res.status(503).json({ error: 'Kamera anahtarı (DASHCAM_M2) ayarlı değil' });
-    if (livePaused()) return res.status(409).json({ paused: true, error: 'Kayıt indiriliyor, canlı görüntü bekliyor' });
-    try { await camReady(); } catch (e) { return res.status(503).json({ error: e.message }); }
+    if (livePaused()) return res.status(409).json({ paused: true, error: 'Kamera meşgul, birazdan açılır' });
+    liveCount++;
+    let counted = true;
+    const uncount = () => { if (counted) { counted = false; liveCount--; liveEndedAt = Date.now(); } };
+    res.on('close', uncount);
+    if (o.onLive) o.onLive();   // süren indirme hemen durur (kaldığı yerden sonra devam eder)
+    try { await camReady(); } catch (e) { uncount(); return res.status(503).json({ error: e.message }); }
+    if (res.destroyed) return uncount();
     // Tek akış: yeni izleyici öncekini kapatır (kamera az bağlantı kaldırıyor)
     if (proc) { proc.superseded = true; try { proc.kill('SIGTERM'); } catch {} proc = null; }
     viewerIn();
@@ -196,7 +203,8 @@ module.exports = function mountDashcam(app, o) {
     const url = `rtsp://${E.host}:${E.rtsp}/qhcardvrlive?m2=${encodeURIComponent(m2())}`;
     res.writeHead(200, { 'Content-Type': 'video/mp2t', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
     let closed = false, ff = null, left = false;
-    const leave = () => { if (!left) { left = true; viewerOut(); } };
+    const leave = () => { if (!left) { left = true; uncount(); viewerOut(); } };
+    let stuck = null;   // izleyen koptu ama bağlantı kapanmadıysa (tünel) aktarım sonsuza dek beklemesin
     const run = transport => {
       const args = ['-hide_banner', '-loglevel', 'warning',
         '-fflags', 'nobuffer+discardcorrupt', '-flags', 'low_delay', '-probesize', '500000', '-analyzeduration', '1000000',
@@ -207,7 +215,7 @@ module.exports = function mountDashcam(app, o) {
       ff = proc = p;
       console.log(`Dashcam: görüntü akışı başladı (RTSP ${transport})`);
       let bytes = 0;
-      p.stdout.on('data', d => { bytes += d.length; if (!closed && !res.write(d)) { p.stdout.pause(); res.once('drain', () => p.stdout.resume()); } });
+      p.stdout.on('data', d => { bytes += d.length; if (!closed && !res.write(d)) { p.stdout.pause(); clearTimeout(stuck); stuck = setTimeout(stop, 45000); res.once('drain', () => { clearTimeout(stuck); p.stdout.resume(); }); } });
       p.stderr.on('data', d => { const s = redact(d).replace(/m2=[0-9a-f]+/gi, 'm2=…').trim(); if (s) console.log('dashcam ffmpeg: ' + s.slice(0, 300)); });
       p.on('exit', code => {
         if (proc === p) proc = null;
@@ -223,10 +231,12 @@ module.exports = function mountDashcam(app, o) {
     run(String(req.query.t || '') === 'udp' && !E.relay ? 'udp' : 'tcp');
     const stop = () => {
       if (closed) return; closed = true;
+      clearTimeout(stuck);
       // SIGTERM: ffmpeg kameraya TEARDOWN gönderip kapanır; kapanmazsa 2 sn sonra zorla
       const p = ff; try { p && p.kill('SIGTERM'); } catch {}
       setTimeout(() => { try { p && p.exitCode == null && p.kill('SIGKILL'); } catch {} }, 2000);
       if (proc === p) proc = null;
+      try { res.end(); } catch {}
       leave();
     };
     req.on('close', stop);
@@ -278,7 +288,7 @@ module.exports = function mountDashcam(app, o) {
     scheduleIdle();
   });
 
-  // ---- Kamera bilgisi, fotoğraf / kısa video çekme, saat eşitleme (uygulamanın güvenli işlevleri) ----
+  // ---- Kamera bilgisi, saat eşitleme (uygulamanın güvenli işlevleri) ----
   app.get('/api/dashcam/info', async (req, res) => {
     if (!m2()) return res.status(503).json({ error: 'Kamera anahtarı (DASHCAM_M2) ayarlı değil' });
     try {
@@ -286,24 +296,7 @@ module.exports = function mountDashcam(app, o) {
       const i = c.rawInfo || {};
       let sd = null;
       try { const r = await c.send({ msg_id: 10018, type: 'cardinfo' }, 8000); const b = r.body || {}; sd = { total: Number(b.sd_volume) || 0, free: Number(b.sd_space_left) || 0 }; } catch {}
-      res.json({ brand: i.brand, product: i.product_ver, fw: i.fw_ver, chip: i.chip, sn: i.SN, mac: i.MAC, sd,
-        canPhoto: i.capture_photo === 'on', canVideo: i.capture_video === 'on' });
-    } catch (e) { res.status(503).json({ error: e.message }); }
-    scheduleIdle();
-  });
-  // Fotoğraf: msg 769 {param:0, type:'photo'} (uygulamadan kaydedildi) -> {name, prefix:/360CARDVR/DCIM}
-  // Kısa video: aynı komut type:'video' ile (uygulamada görülmedi; kamera kabul etmezse hata döner)
-  app.post('/api/dashcam/capture', async (req, res) => {
-    if (!m2()) return res.status(503).json({ error: 'Kamera anahtarı (DASHCAM_M2) ayarlı değil' });
-    const kind = (req.body || {}).kind === 'video' ? 'video' : 'photo';
-    try {
-      const c = await camReady();
-      const r = await c.send({ msg_id: 769, param: 0, type: kind }, kind === 'video' ? 30000 : 10000);
-      console.log(`Dashcam: ${kind} çekildi (rval ${r.rval}${r.name ? ', ' + r.name : ''})`);
-      if (r.rval !== 0) return res.status(400).json({ error: 'Kamera kabul etmedi (rval ' + r.rval + ')' });
-      const dir = String(r.prefix || '').split('/').filter(Boolean).pop() || (kind === 'photo' ? 'DCIM' : 'SVIDEO');
-      const folder = FOLDERS.find(f => f.dir === dir);
-      res.json({ ok: true, name: r.name || '', dir, path: folder && r.name ? '@dashcam/' + folder.name + '/' + r.name : '' });
+      res.json({ brand: i.brand, product: i.product_ver, fw: i.fw_ver, chip: i.chip, sn: i.SN, mac: i.MAC, sd });
     } catch (e) { res.status(503).json({ error: e.message }); }
     scheduleIdle();
   });
@@ -327,17 +320,18 @@ module.exports = function mountDashcam(app, o) {
     scheduleIdle();
   });
 
-  // ---- Kayıtlar (Media Player kaynağı için) ----
+  // ---- Kayıtlar (sunucuya aktarım için; dashcam-sync.js) ----
   // Kameranın listesi sayfa sayfa gelir (uygulama 10'ar istiyor); hepsi toplanır, en yeni önce.
   // Canlı yayın (RTSP) açıkken kayıt listesi (msg 1282) ya da ayar değişikliği istenirse kamera yayını kesiyor,
   // döngü kaydını durduruyor ve bir süre sonra komutlara da cevap vermiyor (2026-12-18, kutu kaydı). Uygulama da
   // listeye girmeden önce canlı görüntüyü kapatıyor. Bu yüzden: önce canlı akışı kapat, biraz bekle, sonra iste.
   async function quietLive(ms) {
     const wasLive = !!proc;
-    pauseFor(ms || 15000);
+    if (wasLive) pauseFor(ms || 5000);
     if (wasLive) await new Promise(r => setTimeout(r, 2000));
   }
-  async function listFiles(type, limit) {
+  // opt.stop(sayfa): true dönerse sonraki sayfalar istenmez; opt.noExit: ardından başka liste istenecek
+  async function listFiles(type, limit, opt = {}) {
     await quietLive();
     const c = await camReady();
     scheduleIdle();
@@ -353,9 +347,10 @@ module.exports = function mountDashcam(app, o) {
         seen.add(f.name); out.push(f); added++;
       }
       const total = Number(r.total_size) || 0;
-      if (!added || !list.length || (total && out.length >= total) || (limit && out.length >= limit)) break;
+      if (!added || !list.length || (opt.stop && opt.stop(list)) || (total && out.length >= total) || (limit && out.length >= limit)) break;
       start = String(list[list.length - 1].uid);
     }
+    if (opt.noExit) return out;
     // Uygulama listeden canlı görüntüye dönerken msg 6 {type:total} ve ayarları istiyor (2026-12-18 kaydı);
     // kameranın kayıt moduna dönmesi bununla olabilir: aynısını yap
     try {
@@ -365,54 +360,24 @@ module.exports = function mountDashcam(app, o) {
     } catch (e) { console.log('Dashcam: listeden çıkış komutu: ' + e.message); }
     return out;
   }
-  // Deneme: kameranın HTTP sunucusu klasör listesi veriyor mu? (Liste komutu kaydı durduruyor; HTTP listesi durdurmayabilir)
-  app.get('/api/dashcam/probe-dir', async (req, res) => {
-    if (!m2()) return res.status(503).json({ error: 'Kamera anahtarı ayarlı değil' });
-    const out = [];
-    try { await camReady(); } catch (e) { return res.status(503).json({ error: e.message }); }
-    const E = ep();
-    for (const p of ['/360CARDVR/REC/', '/360CARDVR/REC', '/360CARDVR/']) {
-      try {
-        const r = await fetch(`http://${E.host}:${E.http}${p}?m2=${encodeURIComponent(m2())}`, { signal: AbortSignal.timeout(8000) });
-        const raw = await r.text(), clean = raw.replace(/\u0000+/g, '');
-        out.push({ path: p, status: r.status, type: r.headers.get('content-type'), length: raw.length, textLength: clean.length, body: clean.slice(0, 1500) });
-      } catch (e) { out.push({ path: p, error: e.message }); }
-    }
-    scheduleIdle();
-    res.json(out);
-  });
   function fileUrl(dir, name, thumb) {
     const E = ep();
     return `http://${E.host}:${E.http}/360CARDVR/${dir}/${encodeURIComponent(name)}?${thumb ? 'fmt=thumb&' : ''}m2=${encodeURIComponent(m2())}`;
   }
   // Dosyayı kameradan iste (Range destekli). Önce 7878 girişi (kamera dosya sunucusunu oturumla açıyor olabilir).
-  async function fetchFile(dir, name, range, thumb) {
-    if (!range && !thumb) pauseFor(15000);   // bağlanırken de canlı akış kameraya yük olmasın
+  // Akış sürerken kamera oturumu açık kalır (kalp atışı); bitince/iptal olunca bırakılır.
+  async function fetchFile(dir, name, range, thumb, signal) {
     await camReady();
-    scheduleIdle();
-    const r = await fetch(fileUrl(dir, name, thumb), { headers: range ? { Range: range } : {} });
-    if (!r.ok && r.status !== 206) { try { await r.body.cancel(); } catch {} throw new Error('kamera dosyası: HTTP ' + r.status); }
-    if (!r.body) return r;
-    // İndirme/oynatma sürerken kamera oturumu açık kalsın (kalp atışı); akış bitince/iptal olunca bırak
     viewerIn();
-    const dl = !range && !thumb;   // dosyanın tamamı = kutuya kopyalama: bu sürede canlı görüntü kapalı
-    if (dl) { downloads++; killLive(); }
     let done = false;
-    const fin = () => { if (!done) { done = true; clearTimeout(guard); viewerOut(); if (dl) downloads = Math.max(0, downloads - 1); } };
-    const guard = setTimeout(fin, 20 * 60 * 1000);   // takılı kalan akış kamerayı sonsuza dek meşgul etmesin
-    const ts = new TransformStream({ flush: fin });
-    r.body.pipeTo(ts.writable).catch(fin);
-    return new Response(ts.readable, { status: r.status, headers: r.headers });
-  }
-  // Oto kayıt için: ayar oku / değiştir (doğrulamalı)
-  async function getSetting(key) { const c = await camReady(); scheduleIdle(); return (await readSettings(c))[key]; }
-  async function setSetting(key, value) {
-    await quietLive();
-    const c = await camReady(); scheduleIdle();
-    const r = await c.send({ msg_id: 2, type: key, param: value }, 8000);
-    const now = (await readSettings(c))[key];
-    if (r.rval !== 0 || now !== value) throw new Error(`kamera ${key}=${value} ayarını kabul etmedi`);
-    return now;
+    const fin = () => { if (!done) { done = true; viewerOut(); } };
+    try {
+      const r = await fetch(fileUrl(dir, name, thumb), { headers: range ? { Range: range } : {}, signal });
+      if (!r.ok || !r.body) { fin(); return r; }
+      const ts = new TransformStream({ flush: fin });
+      r.body.pipeTo(ts.writable).then(fin, fin);
+      return new Response(ts.readable, { status: r.status, headers: r.headers });
+    } catch (e) { fin(); throw e; }
   }
   // Kaydı başlat: msg 513 (bu protokol ailesinde 513 = kayıt başlat, 514 = durdur; uygulamada görülmedi).
   // Çözünürlük değişince kamera döngü kaydını durduruyor, app bağlıyken kendiliğinden başlatmıyor.
@@ -430,9 +395,8 @@ module.exports = function mountDashcam(app, o) {
   // Kamerayı hemen bırak (canlı akış ve oturum kapanır; inen dosyalar varsa onlar bitince)
   app.post('/api/dashcam/release', (req, res) => {
     killLive();
-    if (!downloads && cam && cam.ready) { viewers = 0; cam.close(); console.log('Dashcam: kamera bırakıldı'); }
-    res.json({ ok: true, busy: downloads > 0 });
+    if (cam && cam.ready) { viewers = 0; cam.close(); console.log('Dashcam: kamera bırakıldı'); }
+    res.json({ ok: true });
   });
-  const sessionInfo = () => ({ connected: !!(cam && cam.ready), viewers, downloads });
-  return { sessionInfo, enabled: () => !!m2(), FOLDERS, listFiles, fetchFile, pauseFor, livePaused, getSetting, setSetting, startRecord };
+  return { enabled: () => !!m2(), FOLDERS, listFiles, fetchFile, isLive };
 };

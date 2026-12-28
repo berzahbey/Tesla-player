@@ -65,10 +65,15 @@ Android'in ayarlar, Bluetooth ve kurulum pencerelerinde.
   Hotspot açık kalır (kutu Wi‑Fi istemcisi ve hotspot'u birlikte çalıştırabiliyor), Tesla/telefon kutuya aynı
   adresle bağlanmaya devam eder. Otel giriş sayfası: Ekran → Bildirimler → "Ağda oturum açın".
 
-- **Kameraya kendiliğinden bağlan (Dashcam bölümü):** kutu açılınca önce kameranın Wi-Fi'ını (75 sn) bekler, bağlanınca
-  hotspot'u da açar. Kamera yoksa hotspot açılır ve kullanan yokken arada bir kamera aranır. Bir kez elle bağlanıp
-  Android'in "internet yok" sorusunda bağlı kalmayı ve "bir daha sorma"yı seçmek gerekir; yoksa Android bu ağa
-  kendiliğinden dönmez.
+## Dashcam (`/dashcam`)
+
+- Kameranın SD kartına yazılan her yeni kayıt kendiliğinden dedplay'e gider (`dashcam-sync.js` → `dashcam-store.js`), sunucu
+  "tamam" deyince kutudan silinir. İnternet ya da kamera koparsa kaldığı yerden sürer. Sunucuda `DASHCAM_DIR` ayarlı olmalı.
+- Durum (kamera bağlı mı, kayıt gidiyor mu) Box sayfasında Bağlantı kartında ve Dashcam düğmesinde görünür.
+- **Canlı izle** yalnızca düğmeyle açılır; açıkken aktarım bekler, kapanınca sürer.
+- **Kameraya bağlan** / kendiliğinden bağlanma: kutu açılınca kameranın Wi-Fi'ını (75 sn) bekler. Kamera ve hotspot birlikte
+  çalışabiliyorsa Wi-Fi hep açık kalır ve kopunca yarım dakikada bir aranır; çalışamıyorsa yalnızca hotspot'u kullanan yokken aranır.
+  Bir kez elle bağlanıp Android'in "internet yok" sorusunda bağlı kalmayı ve "bir daha sorma"yı seçmek gerekir.
 
 ## Dosyalar (`/dosya`)
 

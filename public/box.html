@@ -173,9 +173,9 @@
     <button class="tile" data-sec="sec-jf">
       <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M10 8.5v7l6-3.5z"/></svg>
       Jellyfin<span class="s" id="t-jf">…</span></button>
-    <button class="tile" data-sec="sec-dashcam">
+    <a class="tile" href="/dashcam"><span class="badge" id="t-dc-b"></span>
       <svg viewBox="0 0 24 24"><path d="M3 8h3l2-3h8l2 3h3v11H3z"/><circle cx="12" cy="13" r="3.5"/></svg>
-      Dashcam<span class="s" id="t-dc">…</span></button>
+      Dashcam<span class="s" id="t-dc">…</span></a>
     <button class="tile" data-sec="sec-remote"><span class="badge" id="t-rm-b"></span>
       <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/></svg>
       Uzaktan erişim<span class="s" id="t-rm">…</span></button>
@@ -253,31 +253,6 @@
       İnternet yokken filmden bir kare gösterilir.</div>
     <div class="row"><button id="save">Kaydet</button></div>
     <div class="msg" id="jf-msg"></div>
-  </section>
-
-  <section id="sec-dashcam">
-    <h2>Dashcam <span class="pill" id="dc-pill">…</span></h2>
-    <label class="l" for="DASHCAM_M2">Kamera anahtarı (m2)</label>
-    <input type="text" id="DASHCAM_M2" placeholder="boş: Dashcam kapalı" autocomplete="off" autocapitalize="off" spellcheck="false">
-    <div class="row"><button id="dc-paste" class="sec">📋 Yapıştır</button></div>
-    <label class="l" for="DASHCAM_HOST">Kamera adresi</label>
-    <input type="text" id="DASHCAM_HOST" placeholder="192.168.42.1" autocomplete="off" autocapitalize="off" spellcheck="false">
-    <div class="hint">Kutu (ya da tablet) kameranın Wi-Fi'ına bağlıyken Player'daki 📷 Dashcam düğmesi canlı görüntüyü açar
-      (araç hareket hâlindeyken de görünür). Kameranın Wi-Fi'ını Android ayarlarından kaydedin; "internet yok" uyarısında bağlı kalın.</div>
-    <label class="l" for="dc-ssid">Wi-Fi ağı ekle (kamera, ev): ağ adı ve şifre</label>
-    <input type="text" id="dc-ssid" placeholder="ağ adı (SSID)" autocomplete="off" autocapitalize="off" spellcheck="false">
-    <input type="password" id="dc-pass" placeholder="şifre" autocomplete="off" autocapitalize="off" spellcheck="false" style="margin-top:8px">
-    <div class="row"><button id="dc-wsave" class="sec">Ağı kutuya kaydet</button></div>
-    <div class="hint">Şifre bu cihazın klavyesiyle yazılır ve kutuya olduğu gibi gönderilir (kutunun ekranında yazmaya gerek yok).
-      Kutu bu ağı görünce kendiliğinden bağlanır.</div>
-    <div class="row"><button id="dc-wifi" class="sec">📶 Kameranın Wi-Fi'ına bağlan</button></div>
-    <div class="hint">Hotspot 10 dakika kapatılır ve kutunun Wi-Fi ayarları Ekran sayfasında açılır: kameranın ağını seçip şifreyi girin.
-      Bağlanınca kutu Wi-Fi'da kalır; bağlanamazsa 10 dk sonra hotspot kendiliğinden geri açılır.</div>
-    <label class="l"><input type="checkbox" id="dc-auto" style="width:24px;height:24px;vertical-align:middle"> Kameraya kendiliğinden bağlan</label>
-    <div class="hint" id="dc-auto-hint">Kutu kameraya bir kez bağlandıktan sonra çalışır; bağlanınca hotspot'u da açar. Açılışta 75 sn kamerayı bekler; yoksa hotspot'u açar ve
-      hotspot'tan 10 dakikadır kimse kullanmıyorsa arada bir (3–30 dk) hotspot'u yaklaşık 1 dk kapatıp yeniden arar.</div>
-    <div class="row"><button id="dc-save">Kaydet</button><button id="dc-test" class="sec">Kamerayı dene</button><button id="dc-open" class="sec">Canlı görüntüyü aç</button></div>
-    <div class="msg" id="dc-msg"></div>
   </section>
 
   <section id="sec-remote">
@@ -507,10 +482,6 @@ async function loadConfig() {
   const r = await fetch('/api/box/config').then(r => r.json());
   $('JELLYFIN_URL').value = r.config.JELLYFIN_URL || '';
   $('TMDB_API_KEY').value = r.config.TMDB_API_KEY || '';
-  $('DASHCAM_M2').value = r.config.DASHCAM_M2 || '';
-  $('DASHCAM_HOST').value = r.config.DASHCAM_HOST || '';
-  tileSet('t-dc', r.config.DASHCAM_M2 ? 'ayarlı' : 'anahtar yok', r.config.DASHCAM_M2 ? '' : 'bad');
-  $('dc-pill').textContent = r.config.DASHCAM_M2 ? 'ayarlı' : 'kapalı';
   $('JELLYFIN_PROXY_OFF').checked = r.config.JELLYFIN_PROXY === '0';
   let jf = '';
   try { jf = r.config.JELLYFIN_URL ? new URL(r.config.JELLYFIN_URL).host : ''; } catch { jf = r.config.JELLYFIN_URL; }
@@ -527,68 +498,17 @@ $('save').addEventListener('click', async () => {
   waitServer('jf-msg', 'Hazır.', 60000);
 });
 
-// ---- Dashcam ----
-$('dc-save').addEventListener('click', async () => {
-  msg('dc-msg', 'Kaydediliyor…');
-  const j = await post('/api/box/config', { DASHCAM_M2: $('DASHCAM_M2').value, DASHCAM_HOST: $('DASHCAM_HOST').value });
-  if (j.error) return msg('dc-msg', j.error, true);
-  msg('dc-msg', 'Kaydedildi. Sunucu yeniden başlıyor…');
-  waitServer('dc-msg', 'Hazır. "Kamerayı dene" ile bağlantıyı kontrol edin.', 60000);
-});
-$('dc-test').addEventListener('click', async () => {
-  msg('dc-msg', 'Kameraya bağlanılıyor…');
-  try {
-    const j = await fetch('/api/dashcam/status', { cache: 'no-store' }).then(r => r.json());
-    if (j.ok) msg('dc-msg', 'Bağlandı ✓ ' + [j.info && j.info.product, j.info && j.info.fw].filter(Boolean).join(' · ') + ' (' + j.host + (j.relay ? ', Wi-Fi aktarıcısı' : '') + ')');
-    else msg('dc-msg', (j.error || 'Bağlanamadı') + (j.host ? ' (' + j.host + ')' : ''), true);
-  } catch (e) { msg('dc-msg', 'Sunucuya ulaşılamadı: ' + e.message, true); }
-});
-// Bazı Android tarayıcılarında/klavyelerinde kutucukta "Yapıştır" çıkmıyor: panodan oku, olmazsa sistemin
-// kendi giriş penceresini aç (orada uzun basınca Yapıştır çıkar). Yapıştırılan metinden 32 haneli anahtar ayıklanır
-// (ör. "rtsp://…?m2=…" adresi yapıştırılsa da olur).
-function dcSetKey(t) {
-  const m = String(t || '').match(/[0-9a-f]{32}/i);
-  if (!m) return msg('dc-msg', 'Yapıştırılan metinde 32 haneli anahtar bulunamadı', true);
-  $('DASHCAM_M2').value = m[0].toLowerCase();
-  msg('dc-msg', 'Anahtar yapıştırıldı. Kaydet\'e basın.');
+// ---- Dashcam: düğmede ve Bağlantı kartında durum (ayrıntı: /dashcam) ----
+let dc = null;
+const dcWord = () => !dc ? '' : dc.live ? 'canlı izleniyor' : dc.pausedUntil ? 'ara verildi' : dc.onCamera === false || dc.camera.ok === false ? 'bağlı değil' : dc.camera.ok ? 'bağlı' : 'kontrol ediliyor';
+async function loadDashcam() {
+  try { const r = await fetch('/api/dashcam/sync', { cache: 'no-store' }); if (!r.ok) throw 0; dc = await r.json(); } catch { dc = null; }
+  const bad = dc && dc.level === 'bad';
+  tileSet('t-dc', !dc ? 'bilinmiyor' : bad ? dc.text : dcWord() + (dc.level === 'ok' ? ' · kayıt sunucuya gidiyor' : ''), !dc ? '' : bad ? 'bad' : dc.level === 'ok' ? 'ok' : '');
+  renderConn();
 }
-$('dc-paste').addEventListener('click', async () => {
-  try {
-    if (navigator.clipboard && navigator.clipboard.readText) {
-      const t = await navigator.clipboard.readText();
-      if (t) return dcSetKey(t);
-    }
-  } catch {}
-  const t = window.prompt('Kamera anahtarını buraya yapıştırın (uzun basın → Yapıştır):', '');
-  if (t != null) dcSetKey(t);
-});
-$('dc-wsave').addEventListener('click', async () => {
-  const ssid = $('dc-ssid').value.trim(), password = $('dc-pass').value;
-  if (!ssid) return msg('dc-msg', 'Ağ adını yazın', true);
-  msg('dc-msg', 'Kaydediliyor…');
-  const j = await post('/api/device/wifi/save', { ssid, password });
-  if (j.error) return msg('dc-msg', j.error, true);
-  $('dc-pass').value = '';
-  msg('dc-msg', (j.message || j.result || 'Kaydedildi') + '. Hotspot kapalıyken kutu bu ağa bağlanır: "Kameranın Wi-Fi\'ına bağlan" ile deneyin.');
-});
-$('dc-wifi').addEventListener('click', async () => {
-  msg('dc-msg', 'Hotspot kapatılıyor, Wi-Fi ayarları açılıyor…');
-  const j = await post('/api/device/wifi/connect');
-  if (j.error) return msg('dc-msg', j.error, true);
-  location.href = '/ekran';
-});
-$('dc-open').addEventListener('click', () => { location.href = '/dashcam'; });
-$('dc-auto').addEventListener('change', async () => {
-  const j = await post('/api/device/wifi/camauto', { on: $('dc-auto').checked });
-  if (j.error) { $('dc-auto').checked = !$('dc-auto').checked; return msg('dc-msg', j.error, true); }
-  msg('dc-msg', j.message);
-});
-fetch('/api/device/wifi/status', { cache: 'no-store' }).then(r => r.json()).then(j => {
-  if (!j.wifi) return;
-  $('dc-auto').checked = !!j.wifi.camAuto;
-  if (j.wifi.camBoth) $('dc-auto-hint').insertAdjacentHTML('beforeend', ' Kamera ve hotspot birlikte: <b>' + (j.wifi.camBoth === 'evet' ? 'çalışıyor ✓' : 'olmadı (hotspot bandını 2.4 GHz yapıp kutuyu yeniden başlatın)') + '</b>.');
-  if (!j.wifi.camSeen) $('dc-auto-hint').insertAdjacentHTML('beforeend', ' <b>Kutu kamerayı henüz hiç görmedi: bir kez elle bağlayın.</b>');
-}).catch(() => {});
+loadDashcam();
+setInterval(() => { if (!document.hidden) loadDashcam(); }, 5000);
 
 // ---- Uzaktan erişim (box.dedplay.nl) ----
 let rmKeySet = false;
@@ -724,6 +644,11 @@ function renderConn() {
     const hsIp = st.hotspot && st.hotspot.address === a.ip;
     rows.push([hsIp ? 'Hotspot IP' : /wlan|wifi/i.test(a.iface) ? 'Wi‑Fi IP (' + a.iface + ')' : /rmnet|ccmni|wwan/i.test(a.iface) ? 'SIM IP' : a.iface, esc(a.ip)]);
   });
+  if (dc) {
+    const camUp = dc.onCamera !== false && dc.camera.ok, rec = dc.level === 'ok';
+    rows.push(['Dashcam', `<span class="dot ${camUp ? 'ok' : dc.camera.ok === false || dc.onCamera === false ? 'bad' : ''}"></span>${esc(dcWord())}`]);
+    rows.push(['Dashcam kaydı', `<span class="dot ${rec ? 'ok' : dc.level === 'bad' ? 'bad' : ''}"></span>${esc(rec ? 'sunucuya gidiyor' : dc.level === 'bad' ? 'durdu' : 'bekliyor')}`]);
+  }
   rows.push(['Bu sayfa', esc(location.host)]);
   $('conn').innerHTML = rows.map(([k, v]) => `<span>${esc(k)}</span><b>${v}</b>`).join('');
 }

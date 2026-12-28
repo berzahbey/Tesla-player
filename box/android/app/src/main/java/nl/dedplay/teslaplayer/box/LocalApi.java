@@ -226,6 +226,11 @@ final class LocalApi {
                 c.startActivity(i);
                 return ok(h + " · " + w + " · Wi-Fi ayarları açıldı (hotspot 10 dk kapalı)");
             }
+            case "/cam/connect": {
+                String why = KeeperService.connectCamera(c);
+                boolean on = Wifi.connected(c) && CamRelay.onCameraNet();
+                return ok(on ? "Kamera bağlı" : why.isEmpty() ? "Kamera aranıyor" : why).put("connected", on).put("manual", !why.isEmpty()).put("wifi", Wifi.status(c));
+            }
             case "/wifi/connect/cancel": KeeperService.hotspotPauseUntil = 0; return ok("Hotspot ~30 sn içinde açılır");
             case "/wifi/camauto": {
                 boolean v = req.optBoolean("on", true);
