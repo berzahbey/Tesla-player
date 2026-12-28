@@ -279,14 +279,14 @@ public class AutoConfirmService extends AccessibilityService {
             if ("wificam".equals(w)) {
                 if (!"com.android.settings".contentEquals(pkg)) return;
                 if (clickCamera(root)) {
-                    Log.i(TAG, "Kameranın ağına basıldı");
+                    KeeperService.note("listede kameranın ağına basıldı");
                     Expect.set("wificam-soru", 45_000);
                     main.postDelayed(this::closeSettings, 4_000);
                 }
                 return;
             }
             if ("wificam-soru".equals(w)) {
-                if (acceptNoInternet(root)) { Log.i(TAG, "\"İnternet yok\" sorusu: bağlı kal, bir daha sorma"); Expect.clear(); }
+                if (acceptNoInternet(root)) { KeeperService.note("\"internet yok\" sorusuna Evet denildi"); Expect.clear(); }
                 return;
             }
             if (clickPositive(root)) {

@@ -66,6 +66,11 @@
 </section>
 
 <details>
+  <summary>Bağlantı günlüğü</summary>
+  <pre id="clog" style="white-space:pre-wrap;font-size:14px;line-height:1.5;color:#bbb">Henüz kayıt yok</pre>
+</details>
+
+<details>
   <summary>Kurulum (anahtar, Wi-Fi ağı)</summary>
   <label class="l" for="ssid">Kameranın Wi-Fi ağını kutuya kaydet</label>
   <input type="text" id="ssid" placeholder="ağ adı (SSID)" autocomplete="off" autocapitalize="off" spellcheck="false">
@@ -147,6 +152,7 @@ function show(s) {
   if (s.store) rows.push(['Sunucudaki arşiv', gb(s.store.used) + ' / ' + gb(s.store.max) + ' · ' + s.store.count + ' kayıt' + (s.store.oldest ? ' · en eskisi ' + niceName(s.store.oldest) : '')]);
   const kv = $('kv'); kv.textContent = '';
   rows.forEach(([k, v]) => { const a = document.createElement('span'), b = document.createElement('b'); a.textContent = k; b.textContent = v; kv.append(a, b); });
+  if (w && w.camLog && w.camLog.length) $('clog').textContent = w.camLog.slice().reverse().join('\n');
   if (w && document.activeElement !== $('auto')) $('auto').checked = !!w.camAuto;
   $('connect').style.display = s.onCamera ? 'none' : '';
   $('connect').disabled = !!(w && w.camSearching);

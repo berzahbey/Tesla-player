@@ -107,6 +107,7 @@ public class KeeperService extends Service {
         bindNode();
         // Kutu ayarları sayfasının kullandığı yerel kontrol kapısı (127.0.0.1:8081)
         LocalApi.start(this);
+        holdWifi();
         handler.post(tick);
         handler.post(fastHotspot);
         BootJob.arm(this);
@@ -268,6 +269,42 @@ public class KeeperService extends Service {
 
     private long bootWaitMs() { return camAuto() ? CAM_BOOT_WAIT_MS : BOOT_WIFI_WAIT_MS; }
 
+    // ---- Kamera bağlantısının günlüğü (Dashcam sayfasında görünür) ----
+    private static final java.util.ArrayDeque<String> camLog = new java.util.ArrayDeque<>();
+
+    static void note(String text) {
+        Log.i(TAG, "Kamera: " + text);
+        String t = new java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.ROOT).format(new java.util.Date());
+        synchronized (camLog) { camLog.addLast(t + "  " + text); while (camLog.size() > 40) camLog.removeFirst(); }
+    }
+
+    static org.json.JSONArray camLog() {
+        synchronized (camLog) { return new org.json.JSONArray(new java.util.ArrayList<>(camLog)); }
+    }
+
+    /**
+     * Wi-Fi'ı açıkça iste: kameranın ağında internet yok. Android, mobil veri varken hiçbir uygulamanın istemediği
+     * internetsiz Wi-Fi'ı gereksiz sayıp kapatabiliyor. Bu istek açık kaldıkça ağ tutulur (internet yine SIM'den).
+     */
+    private android.net.ConnectivityManager.NetworkCallback wifiHold;
+
+    private void holdWifi() {
+        if (wifiHold != null || Build.VERSION.SDK_INT < 26) return;
+        try {
+            android.net.ConnectivityManager cm = (android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+            android.net.NetworkRequest req = new android.net.NetworkRequest.Builder()
+                    .addTransportType(android.net.NetworkCapabilities.TRANSPORT_WIFI)
+                    .removeCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET).build();
+            android.net.ConnectivityManager.NetworkCallback cb = new android.net.ConnectivityManager.NetworkCallback() {
+                @Override public void onAvailable(android.net.Network n) { note("Wi-Fi bağlandı (ağ " + n + ")"); }
+                @Override public void onLosing(android.net.Network n, int ms) { note("Android Wi-Fi'ı bırakmak üzere (" + ms / 1000 + " sn)"); }
+                @Override public void onLost(android.net.Network n) { note("Wi-Fi koptu (ağ " + n + ")"); }
+            };
+            cm.requestNetwork(req, cb, handler);
+            wifiHold = cb;
+        } catch (Throwable t) { note("Wi-Fi isteği kabul edilmedi: " + t.getMessage()); }
+    }
+
     // Kameranın ağına listeden basma (Wifi.tapCamera): kopunca 45 sn sonra, sonra 2 dk'da bir; uzun süre yoksa 4 dk'da bir
     static volatile long manualWifiAt = 0;   // kullanıcı Wi-Fi ayarlarını kendisi açtı: 3 dk karışma
     private long lastTap = 0, noWifiSince = 0;
@@ -285,11 +322,12 @@ public class KeeperService extends Service {
         }
         lastTap = now;
         taps++;
-        Log.i(TAG, "Kamera (" + taps + "): " + Wifi.tapCamera(this));
+        note("deneme " + taps + ": " + Wifi.tapCamera(this));
         // Listede yoksa ayarları kapat
         handler.postDelayed(() -> {
             if (!"wificam".equals(Expect.what())) return;   // basıldı: ayarları Otomatik onay kendisi kapatır
             Expect.clear();
+            note("kameranın ağı listede görünmedi");
             AutoConfirmService a = AutoConfirmService.instance;
             if (a != null) a.closeSettings();
         }, 13_000);
@@ -370,7 +408,7 @@ public class KeeperService extends Service {
                 camConflicts++;
                 camBlockedUntil = now + Math.min(6, camConflicts) * 600_000L;
                 if (camConflicts > 1) Prefs.setCamBoth(this, "hayır");
-                Log.w(TAG, "Hotspot açılınca kamera koptu (" + camConflicts + ". kez): " + Math.min(6, camConflicts) * 10 + " dk sonra yeniden denenecek");
+                note("hotspot açılınca kamera koptu (" + camConflicts + ". kez): " + Math.min(6, camConflicts) * 10 + " dk sonra yeniden denenecek");
             }
             connTries = 0;
             connTryCam = false;
@@ -519,6 +557,7 @@ public class KeeperService extends Service {
     @Override
     public void onDestroy() {
         if (self == this) self = null;
+        if (wifiHold != null) try { ((android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE)).unregisterNetworkCallback(wifiHold); } catch (Throwable ignored) {}
         handler.removeCallbacksAndMessages(null);
         thread.quitSafely();
         if (bound) try { unbindService(conn); } catch (Throwable ignored) {}
