@@ -34,6 +34,7 @@
   #lmsg { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); max-width: 80%; text-align: center; font-size: 20px; }
   #toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #333; padding: 12px 18px; border-radius: 10px; display: none; max-width: 90vw; z-index: 9; }
   @media (max-width: 520px) { .kv { grid-template-columns: 1fr; gap: 0; } .kv b { margin-bottom: 8px; } }
+  body.only main { display: none; }
 </style>
 </head>
 <body>
@@ -108,6 +109,9 @@ FetchSource.prototype.start = function () {
 };
 
 const $ = id => document.getElementById(id);
+// Player'daki 📷 düğmesi (?canli=1): yalnızca canlı görüntü, kapatınca Player'a döner
+const ONLY = /[?&]canli=1\b/.test(location.search);
+if (ONLY) document.body.classList.add('only');
 let toastTimer = null, setLoaded = false, S = null;
 // JSON olmayan cevapta (eski sürüm, tünel/Cloudflare hata sayfası) anlaşılır hata ver
 async function api(url, opt) {
@@ -150,7 +154,7 @@ function show(s) {
   $('stop').className = s.stopped ? 'main' : '';
   $('pause').style.display = s.stopped ? 'none' : '';
   $('pause').textContent = s.pausedUntil ? '▶ Aktarıma devam et' : '📱 Telefonla bağlanacağım (15 dk ara)';
-  if ((s.camera.ok || (s.stopped && s.onCamera)) && !setLoaded && !s.pausedUntil) loadSettings();
+  if ((s.camera.ok || (s.stopped && s.onCamera)) && !ONLY && !setLoaded && !s.pausedUntil) loadSettings();
 }
 let trying = 0;
 async function poll() {
@@ -203,7 +207,7 @@ let player = null, lastFrame = 0, frames = 0, tries = 0, timer = null, liveOn = 
 function lstop() { clearTimeout(timer); if (player) { try { player.destroy(); } catch {} player = null; } }
 function lretry(why) {
   lstop(); if (!liveOn) return;
-  if (++tries > 5) { $('lmsg').textContent = (why || 'Görüntü alınamadı') + '. Kapatıp yeniden dene.'; $('lst').textContent = ''; return; }
+  if (++tries > 5) { $('lmsg').textContent = (why || 'Görüntü alınamadı') + (ONLY ? '. Kamera bağlı mı diye Box > Dashcam sayfasına bak.' : '. Kapatıp yeniden dene.'); $('lst').textContent = ''; return; }
   $('lmsg').textContent = (why || 'Görüntü durdu') + ', tekrar deneniyor…'; timer = setTimeout(lstart, 2000 * tries);
 }
 function lstart() {
@@ -215,11 +219,14 @@ function lstart() {
     onEnd: e => lretry(e && e.message) });
 }
 function lclose() { liveOn = false; lstop(); $('live').classList.remove('open'); poll(); }
-$('golive').addEventListener('click', () => { liveOn = true; tries = 0; $('lmsg').textContent = 'Kameraya bağlanılıyor…'; $('lst').textContent = ''; $('live').classList.add('open'); lstart(); });
-$('lx').addEventListener('click', lclose);
+function lopen() { liveOn = true; tries = 0; $('lmsg').textContent = 'Kameraya bağlanılıyor…'; $('lst').textContent = ''; $('live').classList.add('open'); lstart(); }
+$('golive').addEventListener('click', lopen);
+$('lx').addEventListener('click', () => { lclose(); if (ONLY) location.href = '/'; });
+if (ONLY) { $('lx').textContent = '← Player'; lopen(); }
 setInterval(() => { if (player && Date.now() - lastFrame > 10000) lretry('Görüntü durdu'); }, 2000);
 window.addEventListener('pagehide', lclose);
-document.addEventListener('visibilitychange', () => { if (document.hidden && liveOn) lclose(); });
+window.addEventListener('pageshow', e => { if (e.persisted && ONLY && !liveOn) lopen(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden && liveOn) lclose(); else if (!document.hidden && ONLY && !liveOn) lopen(); });
 
 // ---- Kamera ayarları ----
 const SET_GROUPS = [
@@ -267,8 +274,14 @@ async function loadInfo() {
     });
   } catch (e) { I.textContent = '⚠ ' + e.message; }
 }
+let setBusy = false;
 async function loadSettings() {
-  setLoaded = true; loadInfo();
+  if (setBusy) return;
+  setBusy = true;
+  try { await readSettings(); } finally { setBusy = false; }
+}
+async function readSettings() {
+  setLoaded = true; await loadInfo();
   const L = $('slist'); L.textContent = 'Kameradan okunuyor…';
   let j;
   try { j = await api('/api/dashcam/settings'); if (j.error) throw new Error(j.error); }
@@ -319,6 +332,7 @@ $('stime').addEventListener('click', async () => {
   } catch (e) { toast('⚠ ' + e.message); }
 });
 $('sload').addEventListener('click', loadSettings);
+$('slist').textContent = 'Kamera bağlanınca ayarlar kendiliğinden gelir.';
 
 // ---- Kurulum ----
 fetch('/api/box/config', { cache: 'no-store' }).then(r => r.json()).then(r => { $('m2').value = r.config.DASHCAM_M2 || ''; $('host').value = r.config.DASHCAM_HOST || ''; }).catch(() => {});

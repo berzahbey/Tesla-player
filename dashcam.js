@@ -51,8 +51,12 @@ class CamSession {
     return new Promise((resolve, reject) => {
       if (!this.sock) return reject(new Error('kamera bağlı değil'));
       const i = ++this.idx;
-      const t = setTimeout(() => { this.pending.delete(i); reject(new Error('kamera cevap vermedi')); }, timeout);
-      this.pending.set(i, { resolve, t });
+      const t = setTimeout(() => {
+        this.pending.delete(i);
+        reject(new Error('kamera cevap vermedi'));
+        this.close('kamera cevap vermedi');   // ölü bağlantıda ısrar etme: sonraki istek yeni bağlantı açsın
+      }, timeout);
+      this.pending.set(i, { resolve, reject, t });
       // Kamera her komutta oturum numarasını (token) istiyor (uygulama da hep gönderiyor); yoksa cevap vermiyor
       const tok = obj.token == null && this.token != null ? { token: this.token } : {};
       this.sock.write(this._frame(Object.assign({}, obj, { msg_index: i }, tok)));
@@ -62,8 +66,10 @@ class CamSession {
   close(why) {
     if (why) this.lastError = why;
     clearInterval(this.hb); this.hb = null;
-    for (const p of this.pending.values()) clearTimeout(p.t);
+    // Cevap bekleyenler sonuçlansın (yoksa bağlantı kopunca aktarım ve ayarlar sonsuza dek bekliyordu)
+    const waiting = [...this.pending.values()];
     this.pending.clear();
+    for (const p of waiting) { clearTimeout(p.t); p.reject(new Error(why || 'kamera bağlantısı kapandı')); }
     // Oturumu kapat (msg 258): kamera "uygulama bağlı" durumundan çıkıp kendi ekranını/menüsünü açsın
     const s = this.sock;
     if (s) {
@@ -100,7 +106,7 @@ class CamSession {
       s.on('data', d => this._onData(d));
       s.on('timeout', () => fail(new Error('kameraya ulaşılamadı (' + this.host + ')')));
       s.on('error', e => fail(new Error('kamera: ' + e.message)));
-      s.on('close', () => { if (this.sock === s) this.close('kamera bağlantıyı kapattı'); });
+      s.on('close', () => { if (this.sock === s) this.close('kamera bağlantıyı kapattı'); reject(new Error('kamera bağlantıyı kapattı')); });
     }).finally(() => { this.connecting = null; });
     return this.connecting;
   }
@@ -398,5 +404,6 @@ module.exports = function mountDashcam(app, o) {
     if (cam && cam.ready) { viewers = 0; cam.close(); console.log('Dashcam: kamera bırakıldı'); }
     res.json({ ok: true });
   });
-  return { enabled: () => !!m2(), FOLDERS, listFiles, fetchFile, isLive };
+  return { enabled: () => !!m2(), FOLDERS, listFiles, fetchFile, isLive,
+    reset() { if (cam) cam.close('Wi-Fi yeniden bağlandı'); } };
 };

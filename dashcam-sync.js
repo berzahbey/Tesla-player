@@ -59,7 +59,10 @@ module.exports = function startSync(o) {
     const j = await device('/wifi/status');
     wifiBusy = false;
     const w = j && j.wifi ? j.wifi : null;
-    if (w && w.onCamera && !(wifi && wifi.onCamera)) lastList = 0;   // yeni bağlandı: hemen listele
+    if (w && w.onCamera && !(wifi && wifi.onCamera)) {   // yeni bağlandı: eski oturumu bırak, hemen listele
+      if (wifi) dashcam.reset();
+      lastList = 0; camOk = null; camErr = '';
+    }
     if (w && !w.onCamera) { camOk = false; camErr = 'Kutu kameranın Wi-Fi ağında değil'; if (abort) abort('Wi-Fi koptu'); }
     wifi = w;
   }
@@ -199,7 +202,6 @@ module.exports = function startSync(o) {
     while (!stopped) {
       await sleep(T.loop);
       if (!dashcam.enabled() || !o.target()) continue;
-      await pollWifi();
       if (st.stopped && !st.stopAt) {   // yeni durduruldu: nereye kadar gönderileceğini kameradan öğren
         try { if (wifi && !wifi.onCamera) throw 0; await list(); } catch {}
         if (st.stopped) { st.stopAt = st.newest || '0'; save(); }
@@ -249,6 +251,8 @@ module.exports = function startSync(o) {
       }
     }
   }
+  // Wi-Fi durumu ayrı izlenir: uzun süren liste/indirme sırasında da güncel kalsın
+  (async () => { while (!stopped) { if (dashcam.enabled()) await pollWifi(); await sleep(T.loop); } })();
   camLoop(); upLoop();
 
   function status() {
