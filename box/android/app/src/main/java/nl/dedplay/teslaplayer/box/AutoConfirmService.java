@@ -316,11 +316,12 @@ public class AutoConfirmService extends AccessibilityService {
                 found = findRestart(before) != null;
             }
             if (!found) {
-                String seen = labels(before);
+                String seen = describe(before);
+                boolean opened = !newRoots(before).isEmpty();
                 Log.w(TAG, "Güç menüsünde yeniden başlat yok; görünenler: " + seen);
-                if (!seen.isEmpty()) performGlobalAction(GLOBAL_ACTION_BACK);
+                if (opened) performGlobalAction(GLOBAL_ACTION_BACK);
                 throw new Exception("Kutunun güç menüsünde \"Yeniden başlat\" bulunamadı, hiçbir şeye basılmadı"
-                        + (seen.isEmpty() ? "" : " (menüde: " + seen + ")"));
+                        + (opened ? "" : " (yeni pencere görünmedi)") + "\n\n" + seen);
             }
             Thread t = new Thread(() -> pressRestart(before), "reboot");
             t.start();
@@ -401,10 +402,27 @@ public class AutoConfirmService extends AccessibilityService {
         return null;
     }
 
-    private String labels(Set<Integer> before) {
-        StringBuilder all = new StringBuilder();
-        for (AccessibilityNodeInfo r : newRoots(before)) collectText(r, 0, all);
-        return all.length() > 200 ? all.substring(0, 200) : all.toString();
+    /** Teşhis: hangi pencereler var. Yazılar yalnızca yeni açılanlardan ve sistem arayüzünden; diğerlerinin yalnızca paket adı */
+    private String describe(Set<Integer> before) {
+        StringBuilder out = new StringBuilder();
+        for (AccessibilityWindowInfo w : getWindows()) {
+            boolean fresh = !before.contains(w.getId());
+            AccessibilityNodeInfo r = w.getRoot();
+            String pkg = r == null ? "okunamıyor" : String.valueOf(r.getPackageName());
+            out.append(out.length() > 0 ? "\n" : "").append(fresh ? "YENİ " : "").append("tür ").append(w.getType()).append(' ').append(pkg);
+            if (r == null || !(fresh || "com.android.systemui".equals(pkg) || "android".equals(pkg))) continue;
+            StringBuilder t = new StringBuilder();
+            collectText(r, 0, t);
+            if (t.length() == 0) collectIds(r, 0, t);   // yazısız simgeler: düğmelerin iç adları
+            out.append(": ").append(t.length() > 250 ? t.substring(0, 250) : t.length() == 0 ? "(boş)" : t);
+        }
+        return out.length() == 0 ? "hiç pencere okunamadı" : out.toString();
+    }
+
+    private static void collectIds(AccessibilityNodeInfo n, int depth, StringBuilder out) {
+        if (n == null || depth > 25) return;
+        if (n.isClickable()) out.append(out.length() > 0 ? ", " : "").append("[").append(n.getViewIdResourceName()).append(" ").append(n.getClassName()).append("]");
+        for (int i = 0; i < n.getChildCount(); i++) collectIds(n.getChild(i), depth + 1, out);
     }
 
     private static void collectText(AccessibilityNodeInfo n, int depth, StringBuilder out) {
