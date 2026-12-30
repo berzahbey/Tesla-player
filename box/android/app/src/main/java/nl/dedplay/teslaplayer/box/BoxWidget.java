@@ -151,7 +151,7 @@ public class BoxWidget extends AppWidgetProvider {
             if (stopped) { v.camSub = "Kayıt durduruldu"; if (v.camDot == OK) v.camDot = WARN; }
             else if (off) v.camSub = "Kayıt yapılmıyor";
             else if (bad) { v.camSub = d.optString("text"); v.camDot = BAD; }
-            else v.camSub = "ok".equals(d.optString("level")) ? "Sunucuya gidiyor" : "Kayıt bekliyor";
+            else v.camSub = sending(d, g);
             JSONObject day = d.optJSONObject("day");
             String today = now.get(Calendar.YEAR) + "-" + (now.get(Calendar.MONTH) + 1) + "-" + now.get(Calendar.DAY_OF_MONTH);
             v.netSub = "Bugün " + size(day != null && today.equals(day.optString("d")) ? day.optLong("sent") : 0) + " kayıt";   // sunucuya giden dashcam verisi
@@ -177,6 +177,18 @@ public class BoxWidget extends AppWidgetProvider {
             }
         }
         return v;
+    }
+
+    /** Şu an gerçekten ne oluyor: gönderilen dosya var mı, yoksa araç durduğu için kayıtlar kutuda mı kalıyor */
+    private static String sending(JSONObject d, JSONObject g) {
+        org.json.JSONArray up = d.optJSONArray("up");
+        if (up != null && up.length() > 0) return "Sunucuya gidiyor";
+        JSONObject box = d.optJSONObject("box"), ev = box == null ? null : box.optJSONObject("event");
+        boolean event = ev != null && ev.optInt("count") > 0;   // sırada acil kayıt var: dururken de gider
+        long fix = g == null ? -1 : g.optLong("fixAgeMs", -1), mov = g == null ? -1 : g.optLong("movingAgeMs", -1);
+        boolean parked = fix >= 0 && fix < 10_000 && (mov < 0 || mov > 180_000);   // dashcam-sync.js: GRACE (3 dk)
+        if (parked && !event && d.optBoolean("skipStill")) return "Kutuda saklanıyor";
+        return event || d.optInt("onBox") > 0 || d.optInt("onCamCount") > 0 ? "Gönderim bekliyor" : "Gönderilecek yok";
     }
 
     static String size(long b) {
