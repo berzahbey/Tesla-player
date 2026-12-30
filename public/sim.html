@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SIM günlüğü</title>
+<style>
+  body { margin: 0; padding: 16px; background: #111; color: #eee; font: 16px/1.5 -apple-system, system-ui, sans-serif; }
+  h1 { font-size: 22px; margin: 0 0 8px; }
+  button { font: inherit; padding: 12px 18px; margin: 8px 8px 8px 0; border: 0; border-radius: 10px; background: #333; color: #fff; }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 14px/1.6 ui-monospace, Menlo, monospace; }
+</style>
+</head>
+<body>
+<h1>SIM günlüğü</h1>
+<div id="info">Okunuyor…</div>
+<button id="ask" hidden>Telefon iznini ver</button><button id="copy">Kopyala</button><button id="again">Yenile</button>
+<pre id="log"></pre>
+<script>
+const $ = id => document.getElementById(id);
+async function load() {
+  try {
+    const r = await fetch('/api/device/sim/log', { cache: 'no-store' }), j = await r.json();
+    if (!r.ok || j.log == null) throw new Error(j.error || 'Kutu cevap vermedi');
+    $('info').textContent = j.permission ? 'Telefon izni var: şebeke, 4G/3G ve sinyal de yazılıyor. En yeni satır üstte.'
+      : 'Telefon izni yok: yalnızca SIM verisinin gidip geldiği yazılıyor. En yeni satır üstte.';
+    $('ask').hidden = j.permission;
+    $('log').textContent = j.log.trim().split('\n').reverse().join('\n') || 'Henüz kayıt yok';
+  } catch (e) { $('info').textContent = 'Okunamadı: ' + e.message; }
+}
+$('again').onclick = load;
+$('ask').onclick = async () => {
+  $('ask').disabled = true;
+  try { const j = await (await fetch('/api/device/sim/ask', { method: 'POST' })).json(); $('info').textContent = j.error || j.message; }
+  catch (e) { $('info').textContent = e.message; }
+  setTimeout(() => { $('ask').disabled = false; load(); }, 6000);
+};
+$('copy').onclick = () => {
+  // http adreste pano API'si yok: metni seçip kopyala
+  const s = getSelection(), r = document.createRange();
+  r.selectNodeContents($('log')); s.removeAllRanges(); s.addRange(r);
+  $('copy').textContent = document.execCommand('copy') ? 'Kopyalandı' : 'Metin seçildi';
+};
+load();
+</script>
+</body>
+</html>

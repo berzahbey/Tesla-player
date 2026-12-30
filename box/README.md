@@ -69,6 +69,12 @@ Otomatik onay kutunun güç menüsünü açar ve yalnızca "Yeniden başlat" yaz
   Hotspot açık kalır (kutu Wi‑Fi istemcisi ve hotspot'u birlikte çalıştırabiliyor), Tesla/telefon kutuya aynı
   adresle bağlanmaya devam eder. Otel giriş sayfası: Ekran → Bildirimler → "Ağda oturum açın".
 
+## SIM günlüğü (`/sim.html`)
+
+SIM verisi gidip gelince saati, süresi, şebeke kaydı (ve şebekenin ret kodu), 4G/3G, sinyal ve kopmadan önceki gönderim hızı kutuda
+saklanır (`SimLog`, en çok 256 KB, kutu yeniden başlayınca silinmez). Telefon izni isteğe bağlıdır (**Telefon iznini ver** ya da
+`box-kurulum.sh`); yoksa yalnızca verinin gidip geldiği yazılır. Hiçbir ağ ayarına dokunmaz.
+
 ## Dashcam (`/dashcam`)
 
 - Kameranın SD kartına yazılan her yeni kayıt kendiliğinden dedplay'e gider (`dashcam-sync.js` → `dashcam-store.js`), sunucu

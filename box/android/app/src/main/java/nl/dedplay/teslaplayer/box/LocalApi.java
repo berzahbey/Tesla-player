@@ -232,6 +232,7 @@ final class LocalApi {
         }
         // Kayıtlı Wi-Fi ağları ve son açılış bilgisi (sayfa GET ile okur)
         if (p.equals("/gps/status")) return ok("ok").put("gps", Gps.status(c));
+        if (p.equals("/sim/log")) return SimLog.status(c);
         if (p.equals("/wifi/status")) return ok("ok").put("wifi", Wifi.status(c)).put("boot", Prefs.get(c).getString("bootInfo", ""));
         if (!method.equals("POST")) return null;
         switch (p) {
@@ -307,6 +308,7 @@ final class LocalApi {
             case "/screen/rate": ScreenVideo.rate(req.optInt("kbps", 2500), req.optInt("fps", 60)); return new JSONObject().put("ok", true);
             // Node (airplay.js) AirPlay alıcısını açmadan önce hizmetini kurdurur
             case "/airplay/ensure": return ok(AirPlayService.ensure(c));
+            case "/sim/ask": return ok(SimLog.ask(c));
             case "/gps/ask": return ok(Gps.ask(c));
             case "/hotspot/enable": return ok(Hotspot.enable(c));
             case "/car/enable": return ok(CarAddressVpn.enable(c));
