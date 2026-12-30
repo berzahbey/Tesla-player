@@ -159,7 +159,9 @@ module.exports = function startSync(o) {
   }
   // ---- Araçta izleme önce gelir: kutudan video/kanal akarken ya da SIM'den bir şey izlenirken (Tesla'nın canlı kanalı kutunun
   // sunucusundan geçmez, SIM'in indirme hızından anlaşılır) normal kayıtların aktarımı yavaşlar. Acil kayıtlar etkilenmez.
-  const TV = Object.assign({ hold: 30000, simBps: 1.2e6, camRate: 3e6, chunk: 2 * 1024 * 1024 }, o.tv);
+  const TV = Object.assign({ hold: 30000, simBps: 0.3e6, camRate: 3e6, chunk: 2 * 1024 * 1024 }, o.tv);
+  // Hotspot'taki cihazın indirmesi (ör. Tesla güncellemesi) zayıf SIM'de yavaş görünür: eşik düşük. Kendi gönderimimizin
+  // geri dönen onay paketleri indirme sayılmasın diye gönderilenin %5'i düşülür.
   let tvUntil = 0, simLast = null;
   // ---- Tatil modu: SIM kotası az (yurt dışı); normal kayıtlar kutuda bekler, yalnızca kotasız Wi-Fi ya da kabloda gider.
   // Bağlantı türü bilinmiyorsa SIM sayılır.
@@ -172,16 +174,42 @@ module.exports = function startSync(o) {
     const j = await device('/sysinfo');
     net = j && { at: Date.now(), via: j.via, internet: j.internet === true, metered: j.metered };
     if (!j || !(j.mobileRx >= 0) || !j.ts) { simLast = null; return; }
-    if (simLast && j.ts > simLast.ts && (j.mobileRx - simLast.rx) * 8000 / (j.ts - simLast.ts) > TV.simBps) tvUntil = Date.now() + TV.hold;
-    simLast = { rx: j.mobileRx, ts: j.ts };
+    const tx = j.mobileTx >= 0 ? j.mobileTx : 0;
+    if (simLast && j.ts > simLast.ts && (j.mobileRx - simLast.rx - Math.max(0, tx - simLast.tx) * 0.05) * 8000 / (j.ts - simLast.ts) > TV.simBps) tvUntil = Date.now() + TV.hold;
+    simLast = { rx: j.mobileRx, tx, ts: j.ts };
   }
   // ---- GPS (Android tarafı): hangi dakikada konum vardı, araç hareket etti mi ----
   // st.gps[dakika] = [konum görülen 5 sn'lik ölçüm sayısı, hareket 0/1]; 3 gün tutulur (geç inen kayıtlar için)
   let gps = null, gpsPruned = 0;
+  // Kutu kapalıyken (fişi çekik, araç uykuda) kamera çekmeye devam eder. Kutu kapanmadan önceki son konumla açıldığındaki ilk konum
+  // aynıysa aradaki dakikalar "duruyor" sayılır; işaret 1: araç gidip aynı yere dönmüş olabilir, görüntüye de bakılır.
+  const bootAt = Date.now(), SAME_PLACE = 100, DROVE = 0.8;
+  let gapDone = 0;
+  function fillGap(g) {
+    if (!(g.gapTo > 0) || g.gapTo === gapDone) return;
+    gapDone = g.gapTo;
+    if (!(g.gapMeters >= 0 && g.gapMeters <= SAME_PLACE) || !(g.gapFrom < g.gapTo) || g.gapTo - g.gapFrom > 3 * 86400000) return;
+    for (let m = Math.floor(g.gapFrom / 60000); m <= Math.floor(g.gapTo / 60000); m++) {
+      const x = st.gps[m];
+      if (!x || (!x[1] && x[0] < 6)) st.gps[m] = [12, 0, 1];
+    }
+    let n = 0;   // görüntüyle "gitsin" denmiş ama henüz gitmemiş olanlara yeniden bak
+    for (const [name, x] of Object.entries(st.local)) {
+      const t = stampMs(name) + st.clock;
+      if (x.type === 'record' && !x.keep && x.checked && !x.done && !ups.has(name) && t > g.gapFrom && t < g.gapTo && gpsMoved(name) === false) { x.checked = false; n++; }
+    }
+    save();
+    if (g.gapTo - g.gapFrom > 120000) console.log('Dashcam aktarım: kutu kapalıyken araç yerinden oynamamış (' + Math.round((g.gapTo - g.gapFrom) / 60000) + ' dk)' + (n ? ', ' + n + ' kayda yeniden bakılacak' : ''));
+  }
+  const inGap = name => { const t = stampMs(name) + st.clock; for (let m = Math.floor(t / 60000); m <= Math.floor((t + 75000) / 60000); m++) if (st.gps[m] && st.gps[m][2]) return true; return false; };
+  // Kutu açılmadan çekilmiş kayıt: ilk GPS konumu gelene kadar (en çok 10 dk) karar verme
+  const gapWait = name => !!(gps && gps.supported && gps.permission && gps.enabled && gps.gapTo === 0) && Date.now() - bootAt < 600000
+    && st.clock != null && stampMs(name) + st.clock < bootAt && gpsMoved(name) == null;
   async function pollGps() {
     const j = await device('/gps/status');
     gps = j && j.gps ? j.gps : null;
     if (!gps) return;
+    fillGap(gps);
     const now = Date.now(), slot = t => { const m = Math.floor(t / 60000); return st.gps[m] || (st.gps[m] = [0, 0]); };
     if (gps.fixAgeMs >= 0 && gps.fixAgeMs < 5000) slot(now)[0]++;
     if (gps.movingAgeMs >= 0 && gps.movingAgeMs < 15000) slot(now - gps.movingAgeMs)[1] = 1;
@@ -463,12 +491,16 @@ module.exports = function startSync(o) {
     while (!stopped) {
       await sleep(Math.min(T.loop, 2000));
       if (st.stopped) continue;
-      const f = order(Object.entries(st.local).filter(([name, x]) => needsCheck(x) && !ups.has(name) && !early(name) && !(tvBusy() && !x.same && gpsMoved(name) == null) && !(x.same && recentMove(name) == null)).map(([name, x]) => ({ name, type: x.type, file: x.file, size: x.size })))[0];
+      const f = order(Object.entries(st.local).filter(([name, x]) => needsCheck(x) && !ups.has(name) && !early(name) && !gapWait(name) && !(tvBusy() && !x.same && (gpsMoved(name) == null || (inGap(name) && gpsMoved(name) === false))) && !(x.same && recentMove(name) == null)).map(([name, x]) => ({ name, type: x.type, file: x.file, size: x.size })))[0];
       if (!f) continue;
       checking = f.name;
       const mv = gpsMoved(f.name);
       let r;
-      if (mv != null) r = { still: !mv, why: 'GPS' };
+      if (mv === false && inGap(f.name)) {
+        try { r = await o.isStill(f.file); } catch (e) { r = { failed: true, why: e.message }; }
+        const same = r.still || (r.worst != null && r.worst < DROVE);   // yanından geçen insan/araba sayılmaz, sürüşte görüntünün tamamı değişir
+        r = { still: same, failed: r.failed, why: same ? 'kutu kapalıyken konum aynı' : r.why };
+      } else if (mv != null) r = { still: !mv, why: 'GPS' };
       else if (st.local[f.name].same) r = { still: true, why: 'görüntü' };
       else try { r = await o.isStill(f.file); } catch (e) { r = { still: false, why: e.message, failed: true }; }
       checking = '';

@@ -38,7 +38,7 @@
     <!-- Bluetooth yönetimi (Kutu ayarları sayfasından) -->
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
-    <!-- GPS: araç hareketli mi (dashcam kayıtları yalnızca hareketliyken sunucuya gider). Konum kaydedilmez, gönderilmez -->
+    <!-- GPS: araç hareketli mi (dashcam kayıtları yalnızca hareketliyken sunucuya gider). Yalnızca son konum kutuda saklanır, gönderilmez -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />

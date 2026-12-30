@@ -57,7 +57,7 @@ function judge(raw) {
     worst = Math.max(worst, m);
   }
   const ratio = same / (count - 1);
-  return { still: last && ratio >= SAME_FRAMES, why: `aynı kare %${Math.round(ratio * 100)}, en çok değişen %${Math.round(worst * 100)}` };
+  return { worst, still: last && ratio >= SAME_FRAMES, why: `aynı kare %${Math.round(ratio * 100)}, en çok değişen %${Math.round(worst * 100)}` };
 }
 
 module.exports = function isStill(file, { ffSpawn, bin, timeout }) {

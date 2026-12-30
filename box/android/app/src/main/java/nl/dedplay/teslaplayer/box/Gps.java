@@ -21,7 +21,7 @@ import org.json.JSONObject;
 
 /**
  * Kutunun GPS'i: araç hareketli mi. Dashcam aktarımı (dashcam-sync.js) yalnızca hareketliyken çekilenleri sunucuya gönderir.
- * Konum hiçbir yere yazılmaz ve gönderilmez; yalnızca hız ve son hareketin zamanı bellekte tutulur.
+ * Konum kutudan çıkmaz. Yalnızca son konum kutuda saklanır (gps_son; kutu kapalıyken araç yerinden oynadı mı diye), konum geçmişi tutulmaz.
  */
 final class Gps {
     private static final String TAG = "TeslaPlayerBox";
@@ -60,12 +60,38 @@ final class Gps {
             if (fast >= 2) movingAt = now;
             speed = v;
             fixAt = now;
+            if (l.getAccuracy() <= 30f) place(l, now);
         }
         // Eski Android'de bunlar yazılmazsa uygulama çöküyor
         @Override public void onStatusChanged(String p, int s, Bundle b) {}
         @Override public void onProviderEnabled(String p) {}
         @Override public void onProviderDisabled(String p) {}
     };
+
+    // ---- Kutu kapalıyken araç yerinden oynadı mı: son konum kutuda saklanır, açılınca ilk konumla karşılaştırılır.
+    // Dışarıya konum değil, yalnızca aradaki uzaklık verilir.
+    private static volatile Context app;
+    private static volatile long gapFrom = 0, gapTo = 0;
+    private static volatile int gapMeters = -1;
+    private static int good = 0;
+    private static long savedAt = 0;
+
+    private static void place(Location l, long now) {
+        Context c = app;
+        if (c == null || ++good < 5) return;   // ilk konumlar oynak olabilir
+        android.content.SharedPreferences p = c.getSharedPreferences("gps_son", Context.MODE_PRIVATE);
+        long wall = System.currentTimeMillis();
+        if (good == 5 && p.contains("t")) {
+            float[] d = new float[1];
+            Location.distanceBetween(Double.longBitsToDouble(p.getLong("a", 0)), Double.longBitsToDouble(p.getLong("b", 0)), l.getLatitude(), l.getLongitude(), d);
+            gapFrom = p.getLong("t", 0);
+            gapMeters = Math.round(d[0]);
+            gapTo = wall;
+        }
+        if (savedAt != 0 && now - savedAt < 30000) return;
+        savedAt = now;
+        p.edit().putLong("a", Double.doubleToRawLongBits(l.getLatitude())).putLong("b", Double.doubleToRawLongBits(l.getLongitude())).putLong("t", wall).apply();
+    }
 
     /** Araç son ms içinde hareket etti mi (GPS yoksa false) */
     static boolean movedWithin(long ms) { return movingAt != 0 && SystemClock.elapsedRealtime() - movingAt < ms; }
@@ -96,6 +122,7 @@ final class Gps {
     @SuppressLint("MissingPermission")
     static synchronized void ensure(Context ctx) {
         Context c = ctx.getApplicationContext();
+        app = c;
         if (started || !Prefs.camSeen(c) || !hasPermission(c) || !supported(c)) return;
         try {
             if (thread == null) { thread = new HandlerThread("gps"); thread.start(); }
@@ -137,6 +164,7 @@ final class Gps {
         return new JSONObject().put("satsUsed", sats ? satsUsed : -1).put("satsSeen", sats ? satsSeen : -1).put("signal", sats ? signal : -1)
                 .put("supported", supported(c)).put("permission", hasPermission(c)).put("always", hasBackground(c)).put("enabled", enabled(c))
                 .put("fixAgeMs", fixAt == 0 ? -1 : now - fixAt).put("movingAgeMs", movingAt == 0 ? -1 : now - movingAt)
+                .put("gapFrom", gapFrom).put("gapTo", gapTo).put("gapMeters", gapMeters)
                 .put("speedKmh", Math.round(speed * 36) / 10.0);
     }
 }

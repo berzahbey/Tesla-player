@@ -79,6 +79,7 @@ Otomatik onay kutunun güç menüsünü açar ve yalnızca "Yeniden başlat" yaz
   `Gidecek` ve `Acil` (sırada; sunucuya ulaşınca silinir), `Gönderilmeyen` (kutuda saklanır).
 - **Araç 3 dakikadan uzun durunca** çekilenler gönderilmez (kısa duraklamalar gider, araç kalkınca yeniden başlar): önce kutunun GPS'ine bakılır (`Gps.java`; kayıt süresince hareket var mı). GPS o sırada
   çekmiyorsa kaydın birkaç karesi karşılaştırılır (`dashcam-still.js`), emin olunamazsa gönderilir. Duranlar `Gönderilmeyen`'e ayrılır.
+  Kutu kapalıyken çekilenler: kapanmadan önceki konumla açıldığındaki ilk konum aynıysa (100 m) ve görüntü sürüşe benzemiyorsa duruyor sayılır.
   Dashcam sayfasından kapatılabilir; konum izni oradaki **GPS izni ver** düğmesiyle ya da `box-kurulum.sh` ile verilir.
 - **Acil kayıtlar** sunucuda `<gün>/Acil kayıtlar/` klasörüne gider (klasör o günün ilk acil kaydıyla açılır); son üçünün durumu Dashcam sayfasında
   (Son acil kayıtlar) ve günlükte (`/api/box/log?q=acil`) görünür. Bu elemeye girmez, dakikada bir aranır ve gönderirken öne geçer; durdurulmuşken de gider.
