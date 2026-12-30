@@ -18,6 +18,7 @@ on:
       - 'dashcam-store.js'
       - 'dashcam-sync.js'
       - 'dashcam-still.js'
+      - 'faststart.js'
       - 'airplay.js'
       - 'public/**'
       - 'package.json'

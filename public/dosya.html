@@ -36,7 +36,7 @@
   .nav .u { position: absolute; left: 48px; right: 14px; bottom: 6px; height: 3px; background: #2c3036; border-radius: 2px; overflow: hidden; }
   .nav .u i { display: block; height: 100%; background: var(--acc); }
   .nav.c-video svg { stroke: #ff7a7a; } .nav.c-audio svg { stroke: #7bd88f; } .nav.c-image svg { stroke: #c792ea; }
-  .nav.c-doc svg { stroke: #f0b35a; } .nav.c-dl svg { stroke: #4da3ff; } .nav.loc svg { stroke: #4da3ff; } .nav.src svg { stroke: #7bd88f; }
+  .nav.c-doc svg { stroke: #f0b35a; } .nav.c-dashcam svg { stroke: #5fd3d3; } .nav.c-dl svg { stroke: #4da3ff; } .nav.loc svg { stroke: #4da3ff; } .nav.src svg { stroke: #7bd88f; }
   .nav.add { color: var(--mut); } .nav.add svg { stroke: var(--mut); }
   aside .foot { margin-top: auto; padding-top: 16px; display: flex; flex-direction: column; gap: 8px; }
   aside .foot a { justify-content: flex-start; }
@@ -55,6 +55,12 @@
   .crumbs .sep { color: #4a4f57; }
   .tools { display: flex; gap: 8px; flex: 0 0 auto; }
   .sub { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 6px 0 14px; }
+  #cam { position: fixed; inset: 0; background: #000; z-index: 60; display: none; flex-direction: column; }
+  #cam.on { display: flex; }
+  #cam video { flex: 1; min-height: 0; width: 100%; background: #000; }
+  #cam .cb { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 8px 10px; background: #15161a; }
+  #cam .cb button { min-height: 48px; padding: 0 16px; }
+  #cam-t { font-weight: 600; } #cam-s { color: var(--mut); font-size: 14px; flex: 1; text-align: right; }
   .chips { display: flex; gap: 6px; flex-wrap: wrap; }
   .chip { min-height: 38px; padding: 0 14px; border-radius: 19px; font-size: 15px; background: var(--card); color: var(--mut); }
   .chip.on { background: var(--fg); color: #111; }
@@ -259,6 +265,7 @@
 <div class="sheet" id="sheet"><div class="box" id="sheet-box"></div></div>
 <div id="drop">Bırak: buraya yüklenecek</div>
 <div id="panel"><h3><span>Aktarımlar</span><button id="p-clear">Temizle</button></h3><div id="jobs"></div></div>
+<div id="cam"><div class="cb"><button id="cam-x">✕ Kapat</button><button id="cam-old">‹ Önceki</button><button id="cam-new">Sonraki ›</button><span id="cam-t"></span><span id="cam-s"></span></div></div>
 <div id="toast"></div>
 <div class="modal" id="m-mv"><div class="box">
   <h2 id="mv-t">Nereye taşınsın?</h2>
@@ -310,6 +317,7 @@ const ICONS = {
   server: '<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   dl: '<path d="M12 4v12M7 11l5 5 5-5M4 20h16"/>',
+  cam: '<path d="M4 8h3l1.5-2h7L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.5"/>',
   grid: '<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>',
   listv: '<path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/>',
   open: '<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
@@ -325,6 +333,14 @@ const CATS = [
   { k: 'video', t: 'Videolar', ic: 'video' }, { k: 'audio', t: 'Müzik', ic: 'audio' }, { k: 'image', t: 'Resimler', ic: 'image' },
   { k: 'doc', t: 'Belgeler', ic: 'doc' }
 ];
+// Kutudaki dashcam kayıtları: yalnızca kutuda ve Dashcam klasörü varsa (loadRoots)
+const CAM = { k: 'dashcam', t: 'Dashcam', ic: 'cam' };
+const camMode = () => mode === 'find' && findKind === 'dashcam';
+// 20261230145501….mp4 -> 14:55:01 ve 30 Aralık
+const camName = n => { const m = /^(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)/.exec(n); return m ? { t: m[4] + ':' + m[5] + ':' + m[6], d: new Date(+m[1], m[2] - 1, +m[3]).toLocaleDateString('tr-TR', { day: 'numeric', month: 'short' }) + ' · ' } : { t: n, d: '' }; };
+const camDir = it => it.folder.split('/').pop();
+// Ev/araç ağındaki adresler; değilse uzaktan (box.dedplay.nl): izlemek kutunun SIM'inden gider
+const isLocalHost = /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)|\.local$/.test(location.hostname);
 const svg = (k, cls) => `<svg class="${cls || ''}" viewBox="0 0 24 24">${ICONS[k]}</svg>`;
 const DOTS = '<svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg>';
 const kind = it => {
@@ -395,6 +411,7 @@ async function loadRoots() {
   try {
     const j = await list('');
     roots = j.items;
+    if (j.dashcam && !CATS.includes(CAM)) CATS.push(CAM);
     roots.forEach(x => { if (x.type === 'source') srcNames[x.path] = x.name; });
   } catch {}
   renderNav();
@@ -436,7 +453,7 @@ async function open(p, keepSel) {
 }
 async function find(k, keepSel) {
   mode = 'find'; findKind = k; cur = ''; items = []; writable = false;
-  if (!keepSel) selected.clear();
+  if (!keepSel) { selected.clear(); chip = 'all'; }
   history.replaceState(null, '', '#~' + k);
   $('view').innerHTML = '<div class="empty">Aranıyor…</div>';
   renderHead();
@@ -464,12 +481,13 @@ function renderHead() {
   const inFolder = mode === 'folder' && parts.length;
   $('b-up').style.display = $('b-mk').style.display = inFolder ? '' : 'none';
   $('b-up').disabled = $('b-mk').disabled = !writable;
-  $('b-view').style.display = mode === 'find' || inFolder ? '' : 'none';
+  $('b-view').style.display = camMode() ? 'none' : mode === 'find' || inFolder ? '' : 'none';
   $('ro').style.display = inFolder && !writable ? 'block' : 'none';
   renderNav();
 }
 // Görünüm: kullanıcı seçtiyse o; seçmediyse klasörde resim/film/müzik çoğunluktaysa ızgara
 function viewMode() {
+  if (camMode()) return 'list';
   const v = store.get('tpfm-view');
   if (v === 'grid' || v === 'list') return v;
   const files = items.filter(x => x.type !== 'folder');
@@ -480,6 +498,7 @@ $('b-view').onclick = () => { store.set('tpfm-view', viewMode() === 'grid' ? 'li
 
 function visibleItems() {
   if (chip === 'all') return items;
+  if (camMode()) return items.filter(x => camDir(x) === chip);
   return items.filter(x => chip === 'other' ? (x.type !== 'folder' && kind(x) === 'file') : kind(x) === chip);
 }
 function render() {
@@ -509,18 +528,18 @@ function render() {
       if (it && it.writable) dropTarget(b, b.dataset.p);
     });
     $('add-src').onclick = () => srcForm();
-    document.querySelectorAll('.cats .root svg').forEach((s, i) => { s.style.stroke = ['#ff7a7a', '#7bd88f', '#c792ea', '#f0b35a'][i]; });
+    document.querySelectorAll('.cats .root svg').forEach((s, i) => { s.style.stroke = ['#ff7a7a', '#7bd88f', '#c792ea', '#f0b35a', '#5fd3d3'][i]; });
     updateBar();
     return;
   }
   // Tür süzgeci (klasörde) ve boş alan
   $('sub').style.display = 'flex';
-  const kinds = new Set(items.map(kind));
-  const chips = [['all', 'Tümü'], ['video', 'Video'], ['audio', 'Müzik'], ['image', 'Resim'], ['other', 'Diğer']]
+  const kinds = new Set(items.map(kind)), cam = camMode();
+  const chips = cam ? [['all', 'Tümü']].concat(['Acil', 'Gönderilmeyen', 'Gidecek'].map(d => [d, d + ' (' + items.filter(x => camDir(x) === d).length + ')'])) : [['all', 'Tümü'], ['video', 'Video'], ['audio', 'Müzik'], ['image', 'Resim'], ['other', 'Diğer']]
     .filter(([k]) => k === 'all' || (k === 'other' ? kinds.has('file') : kinds.has(k)));
-  $('chips').innerHTML = mode === 'folder' && chips.length > 2 ? chips.map(([k, t]) => `<button class="chip${chip === k ? ' on' : ''}" data-c="${k}">${t}</button>`).join('') : '';
+  $('chips').innerHTML = (mode === 'folder' && chips.length > 2) || (cam && items.length) ? chips.map(([k, t]) => `<button class="chip${chip === k ? ' on' : ''}" data-c="${k}">${t}</button>`).join('') : '';
   $('chips').querySelectorAll('.chip').forEach(b => { b.onclick = () => { chip = b.dataset.c; render(); }; });
-  $('space').textContent = mode === 'find' ? items.length + ' dosya' + (truncated ? ' (ilk 3000)' : '')
+  $('space').textContent = mode === 'find' ? items.length + (cam ? ' kayıt · ' + size(items.reduce((a, x) => a + (x.size || 0), 0)) : ' dosya') + (truncated ? ' (ilk 3000)' : '')
     : lastInfo.free != null ? size(lastInfo.free) + ' boş / ' + size(lastInfo.total) : '';
   const vm = viewMode();
   $('b-view').innerHTML = svg(vm === 'grid' ? 'listv' : 'grid');
@@ -528,12 +547,12 @@ function render() {
   const vis = visibleItems();
   const hidNote = mode === 'folder' && (hiddenN || showAll) ? `<div class="hid"><button id="hid-btn">${showAll ? 'Android klasörlerini gizle' : 'Android klasörleri gizli (' + hiddenN + ') · göster'}</button></div>` : '';
   if (!vis.length) {
-    $('view').innerHTML = `<div class="empty">${mode === 'find' ? 'Bu türde dosya bulunamadı.' : items.length ? 'Bu türde dosya yok.' :
+    $('view').innerHTML = `<div class="empty">${cam ? (items.length ? 'Burada kayıt yok.' : 'Kutuda dashcam kaydı yok. Sunucuya giden kayıtlar kutudan silinir.') : mode === 'find' ? 'Bu türde dosya bulunamadı.' : items.length ? 'Bu türde dosya yok.' :
       'Klasör boş.<br>Dosyaları buraya sürükleyip bırak, <b>Yükle</b>\'ye bas ya da <b>Yeni klasör</b> aç (ör. Filmler, Müzik).'}</div>` + hidNote;
     bindHid(); updateBar(); return;
   }
-  const meta = it => mode === 'find' ? esc(it.folder.split('/').slice(1).join(' › ') || it.folder) : it.type === 'folder' ? '' : size(it.size);
-  const thumb = it => hasThumb(it) ? `<img decoding="async" alt="" data-t="${esc(thumbUrl(it))}">` : '';
+  const meta = it => cam ? esc(camName(it.name).d + camDir(it)) : mode === 'find' ? esc(it.folder.split('/').slice(1).join(' › ') || it.folder) : it.type === 'folder' ? '' : size(it.size);
+  const thumb = it => !cam && hasThumb(it) ? `<img decoding="async" alt="" data-t="${esc(thumbUrl(it))}">` : '';
   const ck = `<span class="ck">${svg('check')}</span>`;
   const more = `<button class="more" title="İşlemler">${DOTS}</button>`;
   if (vm === 'grid') {
@@ -543,8 +562,13 @@ function render() {
   } else {
     $('view').innerHTML = '<div class="list">' + vis.map(it => `<div class="it row${selected.has(it.path) ? ' sel' : ''}" data-p="${esc(it.path)}" draggable="true">
       ${ck}<span class="tb">${svg(kind(it), 'ic ' + kind(it))}${thumb(it)}</span>
-      <span class="nn"><div class="n">${esc(it.name)}</div>${mode === 'find' ? `<div class="mt">${meta(it)}</div>` : ''}</span>
-      <span class="m">${it.type === 'folder' ? '' : size(it.size)}</span><span class="d">${date(it.mtime)}</span>${more}</div>`).join('') + '</div>' + hidNote;
+      <span class="nn"><div class="n">${esc(cam ? camName(it.name).t : it.name)}</div>${mode === 'find' ? `<div class="mt">${meta(it)}</div>` : ''}</span>
+      <span class="m">${it.type === 'folder' ? '' : size(it.size)}</span><span class="d">${cam ? '' : date(it.mtime)}</span>${more}</div>`).join('') + '</div>' + hidNote;
+  }
+  if (cam) $('view').insertAdjacentHTML('afterbegin', `<div class="note" style="margin:0 0 12px;text-align:left">Dokununca oynar, ⋯ ile diğer işlemler.${isLocalHost ? '' : ' <b style="color:#f0b35a">Uzaktan izlemek kutunun SIM verisini harcar:</b> kaydın boyutu kadar (sağda yazar).'}</div>`);
+  if (cam && chip === 'Gönderilmeyen') {
+    $('view').insertAdjacentHTML('afterbegin', `<button class="warn" id="cam-rm" style="margin:0 0 12px;min-height:48px">🗑 Hepsini sil (${vis.length} · ${size(sumSize(vis))})</button>`);
+    $('cam-rm').onclick = () => camClear(vis);
   }
   if (mode === 'find' && truncated) $('view').insertAdjacentHTML('beforeend', '<div class="note">İlk 3000 dosya gösteriliyor (en yeniler).</div>');
   bindHid();
@@ -571,9 +595,9 @@ function bindItem(el, it) {
     if (longFired) { longFired = false; return; }
     if (e.target.closest('.more')) { e.stopPropagation(); return sheet(it); }
     if (e.target.closest('.ck') || selected.size || e.ctrlKey || e.metaKey) return toggle(it);
-    if (it.type === 'folder') open(it.path); else sheet(it);
+    if (it.type === 'folder') open(it.path); else if (camMode() && quick(it)) camPlay(it); else if (camMode()) play(it); else sheet(it);
   });
-  el.addEventListener('dblclick', () => { if (it.type !== 'folder' && !selected.size) download([it]); });
+  el.addEventListener('dblclick', () => { if (!camMode() && it.type !== 'folder' && !selected.size) download([it]); });
   el.addEventListener('dragstart', e => {
     if (!selected.has(it.path)) { selected.clear(); selected.add(it.path); syncSel(); }
     e.dataTransfer.setData('application/x-tp-paths', JSON.stringify([...selected]));
@@ -611,7 +635,7 @@ $('b-all').onclick = () => {
 };
 $('s-x').onclick = () => { selected.clear(); syncSel(); };
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape') { if ($('sheet').classList.contains('on')) closeSheet(); else if (selected.size) { selected.clear(); syncSel(); } }
+  if (e.key === 'Escape') { if (camIt) camClose(); else if ($('sheet').classList.contains('on')) closeSheet(); else if (selected.size) { selected.clear(); syncSel(); } }
 });
 
 // Yeni sekme: bu sayfanın kendi open() fonksiyonu (klasör açar) window.open'ı eziyor, bağlantıyla açılır
@@ -620,13 +644,50 @@ function newTab(url) {
   a.href = url; a.target = '_blank'; a.rel = 'noopener';
   document.body.appendChild(a); a.click(); a.remove();
 }
+const play = it => newTab('/?oynat=' + encodeURIComponent(it.path));
+// ---- Hızlı oynatıcı: video bu sayfada açılır (yeni sekmede Player'ın tamamını yüklemeyi beklemez) ----
+const quick = it => it.type !== 'folder' && !isRemote(it.path) && /\.(mp4|m4v|mov)$/i.test(it.name);
+let camIt = null, camPing = 0, camWait = 0;
+const camV = document.createElement('video');
+camV.id = 'cam-v'; camV.controls = true; camV.playsInline = true;
+$('cam').appendChild(camV);
+function camPlay(it) {
+  camIt = it; clearTimeout(camWait);
+  const n = camName(it.name);
+  const dash = camMode();
+  $('cam-t').textContent = dash ? n.d + n.t : it.name; $('cam-s').textContent = 'Açılıyor…';
+  $('cam').classList.add('on');
+  camV.src = dash ? '/api/dashcam/play?name=' + encodeURIComponent(it.name) : '/stream?path=' + encodeURIComponent(it.path);
+  camV.play().catch(() => {});
+  const l = camList(), i = l.indexOf(it);
+  $('cam-new').disabled = i <= 0; $('cam-old').disabled = i < 0 || i >= l.length - 1;
+  clearInterval(camPing);
+  if (dash) camPing = setInterval(() => { if (!camV.paused) post('/api/dashcam/watching', { name: it.name }).catch(() => {}); }, 30000);
+}
+function camClose() {
+  clearInterval(camPing); clearTimeout(camWait); camIt = null;
+  $('cam').classList.remove('on');
+  camV.pause(); camV.removeAttribute('src'); camV.load();   // indirmeyi hemen kes: SIM harcamasın
+}
+const camList = () => visibleItems().filter(quick);
+const camStep = d => { const l = camList(), n = l[l.indexOf(camIt) + d]; if (n) camPlay(n); };
+$('cam-x').onclick = camClose;
+$('cam-old').onclick = () => camStep(1);
+$('cam-new').onclick = () => camStep(-1);
+camV.addEventListener('playing', () => { clearTimeout(camWait); $('cam-s').textContent = ''; });
+camV.addEventListener('waiting', () => {
+  clearTimeout(camWait);
+  camWait = setTimeout(() => { if (camIt) $('cam-s').textContent = isLocalHost ? 'Yükleniyor…' : 'Yükleniyor… bağlantı bu kaydın hızına yetişmiyor'; }, 1500);
+});
+camV.addEventListener('error', () => { if (camIt && camV.getAttribute('src')) $('cam-s').textContent = (camMode() ? 'Açılamadı: kayıt sunucuya gönderilip silinmiş olabilir.' : 'Burada açılamadı.') + ' ⋯ menüsünden Tesla Player\'da da dene.'; });
 // ---- Tek öğe işlem menüsü ----
 function sheet(it) {
   const k = kind(it), local = !isRemote(it.path);
   const ops = [];
   if (it.type === 'folder') ops.push(['open', 'Aç', () => open(it.path)]);
+  if (quick(it)) ops.push(['video', 'Hemen izle', () => camPlay(it)]);
   // Video/ses: Tesla Player'ın kendi oynatıcısında (MKV vb. Safari'de tarayıcının yalın oynatıcısıyla açılmıyordu)
-  else if (local && (k === 'video' || k === 'audio')) ops.push(['open', 'Oynat (Tesla Player\'da)', () => newTab('/?oynat=' + encodeURIComponent(it.path))]);
+  if (local && (k === 'video' || k === 'audio')) ops.push(['open', 'Oynat (Tesla Player\'da)', () => play(it)]);
   else if (local && (k === 'image' || /\.(pdf|txt)$/i.test(it.name))) ops.push(['open', k === 'image' ? 'Resmi aç' : 'Aç', () => newTab('/stream?path=' + encodeURIComponent(it.path))]);
   if (mode === 'find' && it.folder) ops.push(['move', 'Bulunduğu klasörü aç', () => open(it.folder)]);
   if (isDedplayBackup(it)) ops.push(['restore', "dedplay'e yükle", () => dedplayRestore(it)]);
@@ -668,9 +729,16 @@ function download(list) {
   }, i * 600));
 }
 $('b-dl').onclick = () => download(selItems());
+const sumSize = l => l.reduce((a, x) => a + (x.size || 0), 0);
+// Listede görünenler silinir: bu arada inen yeni kayıtlara dokunulmaz
+async function camClear(l) {
+  if (!confirm(`Gönderilmeyen klasöründeki ${l.length} kayıt (${size(sumSize(l))}) kutudan silinsin mi?\nAcil ve Gidecek kayıtlara dokunulmaz.\nBu geri alınamaz.`)) return;
+  try { const j = await post('/api/dashcam/delete-kept', { names: l.map(x => x.name) }); toast(j.removed + ' kayıt silindi, ' + size(j.bytes) + ' yer açıldı'); } catch (e) { toast(e.message, true); }
+  selected.clear(); refresh();
+}
 async function del(s) {
   const folders = s.filter(x => x.type === 'folder').length;
-  if (!confirm(`${s.length === 1 ? '"' + s[0].name + '"' : s.length + ' öğe'} silinsin mi?${folders ? `\n(${folders} klasör, içindekilerle birlikte)` : ''}\nBu geri alınamaz.`)) return;
+  if (!confirm(`${s.length === 1 ? '"' + s[0].name + '"' : s.length + ' öğe'}${folders ? '' : ' (' + size(sumSize(s)) + ')'} silinsin mi?${folders ? `\n(${folders} klasör, içindekilerle birlikte)` : ''}\nBu geri alınamaz.`)) return;
   let ok = 0;
   for (const it of s) {
     try { await post('/api/files/delete', { path: it.path, isDir: it.type === 'folder' }); ok++; } catch (e) { toast(it.name + ': ' + e.message, true); }

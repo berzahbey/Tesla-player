@@ -1648,13 +1648,18 @@ async function fmHasFiles(dir, depth) {
 function fmSpace(dir) {
   try { const st = fs.statfsSync(dir); return { free: st.bavail * st.bsize, total: st.blocks * st.bsize }; } catch { return {}; }
 }
+// Kutuya inen dashcam kayıtları (dashcam-sync.js): dahili hafızada Dashcam/ (Gidecek, Acil, Gönderilmeyen)
+function fmDashcam() {
+  if (!BOX || process.env.MEDIA_ROOT) return null;
+  return boxMediaRoots().slice(0, 1).map(r => ({ name: r.name, dir: path.join(r.dir, 'Dashcam') })).find(r => fs.existsSync(r.dir)) || null;
+}
 app.get('/api/fm/list', async (req, res) => {
   try {
     const rel = String(req.query.path || '');
     const parts = rel.split('/').filter(Boolean);
     if (!parts.length) {
       const roots = BOX && !process.env.MEDIA_ROOT ? boxMediaRoots() : [{ name: 'Medya', dir: MEDIA_ROOT }];
-      return res.json({ path: '', roots: true, items: roots.map(r => ({ name: r.name, type: 'root', path: r.name, writable: true, ...fmSpace(r.dir) }))
+      return res.json({ path: '', roots: true, dashcam: !!fmDashcam(), items: roots.map(r => ({ name: r.name, type: 'root', path: r.name, writable: true, ...fmSpace(r.dir) }))
         .concat(srcCtx.sourceList().map(x => ({ name: x.name, type: 'source', source: x.type, id: x.id, path: '@' + x.id, writable: x.type === 'smb' }))) });
     }
     if (srcCtx.isRemote(rel)) {
@@ -1783,6 +1788,43 @@ app.get('/api/files', async (req, res) => {
   }
 });
 
+// Kutudaki dashcam kaydı (Dosyalar > Dashcam oynatıcısı): dizin başa alınmış gibi gönderilir (faststart.js), hemen açılsın
+const faststart = require('./faststart');
+app.get('/api/dashcam/play', async (req, res) => {
+  try {
+    const name = path.basename(String(req.query.name || '')), root = fmDashcam();
+    if (!root || !/^[\w-][\w.-]*\.(mp4|mov)$/i.test(name)) throw new Error('yok');
+    // İncelenen kayıt klasör değiştirmiş olabilir: adıyla bulunur
+    const file = ['Gidecek', 'Acil', 'Gönderilmeyen'].map(d => path.join(root.dir, d, name)).find(f => fs.existsSync(f));
+    if (!file) throw new Error('yok');
+    if (dashcamSync) dashcamSync.watching(name, req.headers['x-forwarded-proto'] === 'https');
+    const st = await fs.promises.stat(file), lay = await faststart.layout(file, st) || { size: st.size, parts: [{ from: 0, to: st.size }] };
+    res.set({ 'Accept-Ranges': 'bytes', 'Content-Type': 'video/mp4', 'Cache-Control': 'private, max-age=3600', ETag: `"${st.size}-${Math.round(st.mtimeMs)}"` });
+    const m = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range || '').trim());
+    let start = 0, end = st.size - 1;
+    if (m && (m[1] || m[2])) {
+      if (m[1]) { start = Number(m[1]); if (m[2]) end = Math.min(end, Number(m[2])); } else start = Math.max(0, st.size - Number(m[2]));
+      if (start > end) return res.status(416).set('Content-Range', `bytes */${st.size}`).end();
+      res.status(206).set('Content-Range', `bytes ${start}-${end}/${st.size}`);
+    }
+    res.set('Content-Length', end - start + 1);
+    if (req.method === 'HEAD') return res.end();
+    pipeFile(faststart.read(file, lay, start, end), res);
+  } catch { if (!res.headersSent) res.status(404).send('Kayıt kutuda yok (sunucuya gönderilip silinmiş olabilir)'); else res.destroy(); }
+});
+// Gönderilmeyen klasöründen topluca sil: { names: [...] }
+app.post('/api/dashcam/delete-kept', (req, res) => {
+  if (!dashcamSync) return res.status(404).json({ error: 'Yalnızca kutuda' });
+  const names = (req.body || {}).names;
+  if (!Array.isArray(names)) return res.status(400).json({ error: 'names gerekli' });
+  res.json(dashcamSync.deleteKept(names.map(String)));
+});
+// İzlerken 30 sn'de bir: o sırada normal gönderim bekler
+app.post('/api/dashcam/watching', (req, res) => {
+  if (!dashcamSync) return res.status(404).json({ error: 'Yalnızca kutuda' });
+  dashcamSync.watching(path.basename(String((req.body || {}).name || '')), req.headers['x-forwarded-proto'] === 'https');
+  res.json({ ok: true });
+});
 app.get('/stream', async (req, res) => {
   if (srcCtx.isRemote(req.query.path)) {
     try { return await srcCtx.streamRemote(String(req.query.path), req, res); }
@@ -2830,7 +2872,8 @@ app.get('/api/fm/thumb', async (req, res) => {
 // Kategori: tüm yerel depolamada bu türdeki dosyalar (en yeniler önce). Android'in kendi klasörleri ve gizli klasörler atlanır.
 app.get('/api/fm/find', async (req, res) => {
   const kind = String(req.query.kind || '');
-  const re = FM_KIND_EXT[kind];
+  const cam = kind === 'dashcam' ? fmDashcam() : null;   // yalnızca kutudaki Dashcam klasörü
+  const re = cam ? FM_KIND_EXT.video : FM_KIND_EXT[kind];
   if (!re) return res.status(400).json({ error: 'Bilinmeyen tür' });
   const roots = BOX && !process.env.MEDIA_ROOT ? boxMediaRoots() : [{ name: 'Medya', dir: MEDIA_ROOT }];
   const out = [], t0 = Date.now();
@@ -2854,8 +2897,10 @@ app.get('/api/fm/find', async (req, res) => {
   };
   try {
     // MEDIA_ROOT'lu kurulumda yollar kökten başlar (safeResolve ile aynı)
-    for (const r of roots) if (fs.existsSync(r.dir)) await walk(r.dir, BOX && !process.env.MEDIA_ROOT ? [r.name] : [], 0);
-    out.sort((a, b) => (b.mtime || 0) - (a.mtime || 0));
+    if (cam) await walk(cam.dir, [cam.name, 'Dashcam'], 1);
+    else for (const r of roots) if (fs.existsSync(r.dir)) await walk(r.dir, BOX && !process.env.MEDIA_ROOT ? [r.name] : [], 0);
+    // Dashcam: dosya adı çekildiği an, dosya tarihi kutuya indiği an
+    out.sort(cam ? (a, b) => (a.name < b.name ? 1 : -1) : (a, b) => (b.mtime || 0) - (a.mtime || 0));
     res.json({ kind, items: out, truncated });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });

@@ -96,6 +96,10 @@ module.exports = function startSync(o) {
   const nextOf = a => order(a.filter(x => !((x.next || 0) > Date.now())))[0];
   const backoff = x => { x.tries = (x.tries || 0) + 1; if (isEvent(x)) x.next = Date.now() + Math.min(300000, x.tries * T.retry); };
   // Gönderilmeyi bekleyen (ya da gönderilen) acil kayıt varken normal kayıtlar yol verir
+  // Kutudaki bir kayıt izleniyor: izlenen dosya gönderilip silinmesin; uzaktan izleniyorsa normal gönderim SIM'i ona bıraksın
+  let watch = { name: '', until: 0, remote: false };
+  const watched = n => Date.now() < watch.until && n === watch.name;
+  const watchBusy = () => Date.now() < watch.until && watch.remote;
   const eventWaiting = () => Object.values(st.local).some(x => isEvent(x) && !((x.next || 0) > Date.now()));
   function countDay(key, n) {
     const d = new Date(), k = d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate();
@@ -332,6 +336,7 @@ module.exports = function startSync(o) {
         if (!st.local[name]) throw new Error('silindi');
         if (!isEvent(l)) {
           if (st.stopped) throw new Error('durduruldu');
+          if (watchBusy()) throw Object.assign(new Error('kayıt izleniyor'), { yielded: true });
           if (eventWaiting()) throw Object.assign(new Error('acil kayıt önce'), { yielded: true });
         }
         if (off >= size) off = 0;
@@ -445,8 +450,8 @@ module.exports = function startSync(o) {
       let cur = null;
       try {
         // Normal kayıt: önce duran görüntü mü diye bakılmış olmalı; acil kayıt sırada ya da yoldaysa bekler
-        const hold = eventWaiting();
-        cur = nextOf(Object.entries(st.local).filter(([name, x]) => !ups.has(name) && !x.keep && (isEvent(x) || (!hold && !st.stopped && !needsCheck(x)))).map(([name, x]) => ({ name, type: x.type, next: x.next })));
+        const hold = eventWaiting() || watchBusy();
+        cur = nextOf(Object.entries(st.local).filter(([name, x]) => !ups.has(name) && !watched(name) && !x.keep && (isEvent(x) || (!hold && !st.stopped && !needsCheck(x)))).map(([name, x]) => ({ name, type: x.type, next: x.next })));
         if (cur) await upload(cur.name);
         else if (!no && !ups.size && Date.now() - lastInfo > 60000) { lastInfo = Date.now(); await server('GET', {}); }
       } catch (e) {
@@ -497,6 +502,7 @@ module.exports = function startSync(o) {
   }
   return { status,
     holdForLive() { lastEvent = 0; if (abort) abort('canlı izleme'); },
+    watching(name, remote) { watch = { name, until: Date.now() + 60000, remote: !!remote }; },
     pause(min) { pauseUntil = min > 0 ? Date.now() + min * 60000 : 0; if (min > 0 && abort) abort('ara verildi'); },
     setStopped(on) {
       if (on === st.stopped) return;
@@ -516,6 +522,18 @@ module.exports = function startSync(o) {
       save();
       console.log('Dashcam aktarım: bekleyen ' + names.size + ' kayıt gönderilmeden silindi');
       return names.size;
+    },
+    // Gönderilmeyen klasöründen verilen adları sil (acil ve gidecek kayıtlara dokunmaz); kameradan yeniden inmezler
+    deleteKept(names) {
+      let n = 0, bytes = 0;
+      for (const name of new Set(names)) {
+        const l = Object.prototype.hasOwnProperty.call(st.local, name) ? st.local[name] : null;
+        if (!l || !l.keep || isEvent(l)) continue;
+        try { fs.unlinkSync(l.file); } catch (e) { if (e.code !== 'ENOENT') { console.log('Dashcam aktarım: silinemedi: ' + e.message); continue; } }
+        delete st.local[name]; st.sent[name] = 1; n++; bytes += l.size || 0;
+      }
+      if (n) { save(); console.log('Dashcam aktarım: Gönderilmeyen klasöründen ' + n + ' kayıt elle silindi'); }
+      return { removed: n, bytes };
     },
     setSkipStill(on) { st.skipStill = !!on; save(); console.log('Dashcam aktarım: duran görüntüyü eleme ' + (on ? 'açık' : 'kapalı')); },
     refresh() { lastList = 0; },
