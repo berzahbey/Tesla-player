@@ -55,6 +55,7 @@
   </div>
   <div class="hint" id="cmsg"></div>
   <label class="l"><input type="checkbox" id="auto">Kameraya kendiliğinden bağlan</label>
+  <label class="l"><input type="checkbox" id="still">Araba dururken çekilen aynı görüntüyü sunucuya gönderme (acil kayıtlar hep gider)</label>
 </section>
 
 <section>
@@ -147,17 +148,29 @@ function show(s) {
   if (s.lastAt) rows.push(['Son gönderilen', niceName(s.lastName) + ' (' + when(s.lastAt) + ')']);
   if (s.down) rows.push(['Kameradan alınıyor', prog(s.down)]);
   if (s.up && s.up.length) rows.push(['Sunucuya gidiyor', s.up.length + ' kayıt birden' + (s.upSpeed ? ' · toplam ' + (s.upSpeed / 1e6).toFixed(1) + ' MB/sn' : '')]);
-  rows.push(['Bekleyen', s.onCamCount + ' kayıt kamerada, ' + s.onBox + ' kayıt kutuda' + (s.onBoxBytes ? ' (' + gb(s.onBoxBytes) + ', sunucuya ulaşınca silinir)' : '')]);
+  const cnt = x => x.count + ' kayıt' + (x.bytes ? ', ' + gb(x.bytes) : ''), b = s.box;
+  rows.push(['Kutuya inecek', s.onCamCount + ' kayıt kamerada']);
+  if (b) {
+    rows.push(['Sunucuya gidecek', cnt(b.send) + (b.send.count ? ' (ulaşınca kutudan silinir)' : '')]);
+    if (b.event.count) rows.push(['Acil, sırada', cnt(b.event)]);
+    rows.push(['Gönderilmeyen', 'kutuda ' + (b.still.count + b.stop.count) + ' kayıt, ' + gb(b.still.bytes + b.stop.bytes) + ' (duran görüntü ' + b.still.count + ', durdurulmuşken çekilen ' + b.stop.count + ')']);
+    if (b.free != null) rows.push(['Kutuda boş yer', gb(b.free) + ' (' + gb(b.minFree) + ' kalınca en eski kayıt silinir)']);
+    if (b.dropped) rows.push(['Yer için silinen', b.dropped + ' eski kayıt' + (b.droppedUnsent ? ', ' + b.droppedUnsent + ' tanesi sunucuya gitmemişti' : '')]);
+  }
+  const today = s.day && s.day.d === (d => d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate())(new Date()) ? s.day : { sent: 0, still: 0 };
+  if (s.sentBytes != null) rows.push(['Gönderilen veri', 'bugün ' + gb(today.sent) + ' · toplam ' + gb(s.sentBytes)]);
+  if (s.still != null) rows.push(['Duran görüntü', 'bugün ' + gb(today.still) + ' · toplam ' + s.still + ' kayıt, ' + gb(s.stillBytes) + ' SIM\'den gönderilmedi']);
   if (s.missed) rows.push(['Yetişilemeyen', s.missed + ' kayıt (kamera üstüne yazmış)']);
   if (s.store) rows.push(['Sunucudaki arşiv', gb(s.store.used) + ' / ' + gb(s.store.max) + ' · ' + s.store.count + ' kayıt' + (s.store.oldest ? ' · en eskisi ' + niceName(s.store.oldest) : '')]);
   const kv = $('kv'); kv.textContent = '';
   rows.forEach(([k, v]) => { const a = document.createElement('span'), b = document.createElement('b'); a.textContent = k; b.textContent = v; kv.append(a, b); });
   if (w && w.camLog && w.camLog.length) $('clog').textContent = w.camLog.slice().reverse().join('\n');
   if (w && document.activeElement !== $('auto')) $('auto').checked = !!w.camAuto;
+  if (document.activeElement !== $('still')) $('still').checked = !!s.skipStill;
   $('connect').style.display = s.onCamera ? 'none' : '';
   $('connect').disabled = !!(w && w.camSearching);
   $('connect').textContent = w && w.camSearching ? 'Aranıyor…' : '📶 Kameraya bağlan';
-  $('discard').style.display = s.onBox + s.onCamCount ? '' : 'none';
+  $('discard').style.display = s.discardable ? '' : 'none';
   $('stop').textContent = s.stopped ? '⏺ Kayda devam et' : '⏹ Kaydı durdur';
   $('stop').className = s.stopped ? 'main' : '';
   $('pause').style.display = s.stopped ? 'none' : '';
@@ -196,14 +209,19 @@ $('auto').addEventListener('change', async () => {
   try { const j = await post('/api/device/wifi/camauto', { on: $('auto').checked }); if (j.error) throw new Error(j.error); toast(j.message); }
   catch (e) { $('auto').checked = !$('auto').checked; toast('⚠ ' + e.message); }
 });
+$('still').addEventListener('change', async () => {
+  const on = $('still').checked;
+  try { const j = await post('/api/dashcam/still', { on }); if (j.error) throw new Error(j.error); $('still').blur(); show(j); toast(on ? 'Duran görüntü gönderilmeyecek' : 'Duran görüntü de gönderilecek'); }
+  catch (e) { $('still').checked = !on; toast('⚠ ' + e.message); }
+});
 $('stop').addEventListener('click', async () => {
   const on = !(S && S.stopped);
-  if (on && !confirm('Sunucuya kayıt durdurulsun mu? Sen "Kayda devam et"e basana kadar kapalı kalır. Kamera kendi SD kartına çekmeyi sürdürür; bu arada çekilenler sunucuya gitmez.')) return;
-  try { const j = await post('/api/dashcam/stop', { on }); if (j.error) throw new Error(j.error); show(j); toast(on ? '⏹ Sunucuya kayıt durduruldu' : '⏺ Kayıt devam ediyor'); }
+  if (on && !confirm('Sunucuya kayıt durdurulsun mu? Sen "Kayda devam et"e basana kadar kapalı kalır. Kayıtlar kutuya inmeyi sürdürür; bu arada çekilen normal kayıtlar sunucuya gitmez, kutuda Gönderilmeyen klasöründe kalır. Acil kayıtlar gitmeye devam eder.')) return;
+  try { const j = await post('/api/dashcam/stop', { on }); if (j.error) throw new Error(j.error); show(j); toast(on ? '⏹ Durduruldu: yalnızca acil kayıtlar gidiyor' : '⏺ Kayıt devam ediyor'); }
   catch (e) { toast('⚠ ' + e.message); }
 });
 $('discard').addEventListener('click', async () => {
-  if (!confirm((S.onBox + S.onCamCount) + ' bekleyen kayıt sunucuya gönderilmeden silinsin mi? Kutudakiler geri alınamaz. Kameranın SD kartındaki ve sunucudaki kayıtlara dokunulmaz.')) return;
+  if (!confirm(S.discardable + ' bekleyen kayıt sunucuya gönderilmeden silinsin mi? Acil kayıtlar ve Gönderilmeyen klasörü silinmez. Kutudakiler geri alınamaz. Kameranın SD kartındaki ve sunucudaki kayıtlara dokunulmaz.')) return;
   try { const j = await post('/api/dashcam/discard'); if (j.error) throw new Error(j.error); show(j); toast('🗑 ' + j.removed + ' bekleyen kayıt silindi'); }
   catch (e) { toast('⚠ ' + e.message); }
 });

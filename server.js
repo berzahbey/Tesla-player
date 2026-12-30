@@ -1600,7 +1600,9 @@ require(path.join(__dirname, 'sources.js'))(app, srcCtx);
 
 // ---- Dashcam: kameranın SD kartındaki her kayıt sunucuya (dashcam-sync.js; sunucu tarafı dashcam-store.js) ----
 if (BOX) {
-  dashcamSync = require('./dashcam-sync')({ dashcam, dataDir: DATA_DIR, target: srcCtx.tunnelTarget, devicePort: parseInt(process.env.BOX_DEVICE_PORT || '8081', 10) });
+  dashcamSync = require('./dashcam-sync')({ dashcam, dataDir: DATA_DIR, target: srcCtx.tunnelTarget, devicePort: parseInt(process.env.BOX_DEVICE_PORT || '8081', 10),
+    boxDir: () => { const d = process.env.BOX_INTERNAL_STORAGE || '/storage/emulated/0'; return fs.existsSync(d) ? path.join(d, 'Dashcam') : ''; },
+    isStill: HAS_FFMPEG ? f => require('./dashcam-still')(f, { ffSpawn, bin: FFMPEG_BIN }) : null });
 }
 app.get('/api/dashcam/sync', (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
@@ -1611,6 +1613,12 @@ app.get('/api/dashcam/sync', (req, res) => {
 app.post('/api/dashcam/stop', (req, res) => {
   if (!dashcamSync) return res.status(404).json({ error: 'Yalnızca kutuda' });
   dashcamSync.setStopped(!!(req.body || {}).on);
+  res.json(dashcamSync.status());
+});
+// Duran görüntüyü eleme: { on }
+app.post('/api/dashcam/still', (req, res) => {
+  if (!dashcamSync) return res.status(404).json({ error: 'Yalnızca kutuda' });
+  dashcamSync.setSkipStill(!!(req.body || {}).on);
   res.json(dashcamSync.status());
 });
 app.post('/api/dashcam/discard', (req, res) => {
