@@ -9,6 +9,7 @@
 'use strict';
 const crypto = require('crypto');
 const os = require('os');
+const net = require('net');
 const http = require('http');
 const https = require('https');
 
@@ -122,7 +123,7 @@ class Mux {
     const type = m[0], id = m.readUInt32BE(1), p = m.subarray(5);
     if (this.onframe) this.onframe(type, id, p);
   }
-  closeAll() { for (const s of this.streams.values()) try { s.abort(); } catch {} this.streams.clear(); }
+  closeAll() { const l = [...this.streams.values()]; this.streams.clear(); for (const s of l) try { (s.lost || s.abort)(); } catch {} }
 }
 
 // ================= dedplay tarafı (sunucu) =================
@@ -130,9 +131,9 @@ class Mux {
 function createHub({ key, log = console.log }) {
   let mux = null, nextId = 1, connectedAt = 0, boxInfo = {}, lostAt = 0;
   // Kutu bir an koptu (ağ değiştirdi): gelen istekler hemen "503" almasın, kutu geri bağlanana kadar kısa süre beklesin
-  const WAIT_MS = 8000, waiters = new Set();
-  function waitForBox(req, res) {
-    const w = { go: () => { clearTimeout(w.t); waiters.delete(w); if (!res.destroyed) handle(req, res, true); } };
+  const WAIT_MS = 20000, waiters = new Set();
+  function waitForBox(req, res, tries = 0) {
+    const w = { go: () => { clearTimeout(w.t); waiters.delete(w); if (!res.destroyed) handle(req, res, true, tries); } };
     w.t = setTimeout(w.go, Math.max(0, lostAt + WAIT_MS - Date.now()));
     waiters.add(w);
     res.on('close', () => { clearTimeout(w.t); waiters.delete(w); });
@@ -151,7 +152,10 @@ function createHub({ key, log = console.log }) {
     }
     const accept = crypto.createHash('sha1').update(req.headers['sec-websocket-key'] + WS_GUID).digest('base64');
     socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n');
-    if (mux) { log('kutu tüneli: yeni bağlantı eskisinin yerini aldı'); try { mux.ws.close(); } catch {} mux.closeAll(); }
+    // ws.close() onclose'u hemen çağırıp mux'u boşaltır: eskisi ayrı tutulmazsa burada hata çıkıyor, yeni bağlantı kurulmuş
+    // görünüp hiç kullanılmıyordu (kutu ~1 dk sonra "yanıt yok" deyip yeniden bağlanana kadar site çevrimdışı kalıyordu)
+    const old = mux;
+    if (old) { log('kutu tüneli: yeni bağlantı eskisinin yerini aldı'); mux = null; lostAt = Date.now(); try { old.ws.close(); } catch {} old.closeAll(); }
     const m = new Mux(new WsConn(socket, false, head));
     mux = m; connectedAt = Date.now();
     boxInfo = { name: String(req.headers['x-tp-box'] || 'kutu').slice(0, 60) };
@@ -192,7 +196,7 @@ ${wrong ? '<div class="e">Şifre yanlış.</div>' : ''}</form></html>`);
   }
 
   // box.dedplay.nl'ye gelen her istek
-  function handle(req, res, waited) {
+  function handle(req, res, waited, tries = 0) {
     if (req.url.startsWith('/__tpbox_login') && req.method === 'POST') {
       let body = '';
       req.on('data', d => { body += d; if (body.length > 4096) req.destroy(); });
@@ -231,13 +235,19 @@ ${wrong ? '<div class="e">Şifre yanlış.</div>' : ''}</form></html>`);
         else res.destroy();
       }
     };
+    // Bağlantı yanıt gelmeden koptu (SIM'in adresi değişti): sayfa/okuma isteği hata vermesin, kutu dönünce yeniden sorulsun
+    s.lost = () => {
+      if (done || responded || res.headersSent || res.destroyed || tries >= 2 || !/^(GET|HEAD)$/.test(req.method) || !req.readableEnded) return s.abort();
+      done = true;
+      waitForBox(req, res, tries + 1);
+    };
     m.streams.set(id, s);
     const h = cleanHeaders(req.headers);
     h['x-forwarded-proto'] = 'https';
     // giriş çerezini kutuya iletme
     if (h.cookie) { h.cookie = String(h.cookie).split(/;\s*/).filter(x => !x.startsWith('tpbox=')).join('; '); if (!h.cookie) delete h.cookie; }
     m.json(T.OPEN, id, { m: req.method, u: req.url, h });
-    m.pump(id, req);
+    if (req.readableEnded) m.send(T.END, id); else m.pump(id, req);   // yeniden sorulan isteğin gövdesi zaten bitti
     res.on('close', () => { if (!done) { done = true; m.streams.delete(id); m.send(T.ABORT, id); } });
   }
 
@@ -275,11 +285,25 @@ function startBoxClient({ url, key, localPort, name = 'kutu', log = console.log 
       st.state = 'connected'; st.error = ''; st.since = Date.now(); delay = 2000;
       log('kutu tüneli: bağlandı → ' + target.host);
       m.onframe = (type, id, p) => { try { onFrame(m, type, id, p); } catch (e) { log('kutu tüneli: istek hatası ' + e.message); try { m.send(T.ABORT, id); } catch {} } };
+      // SIM hattı sessizce ölebiliyor (adres aynı kalır, eski bağlantıdan yanıt gelmez). 12 sn ses yoksa sunucuya yeni bir
+      // bağlantı denenir: o açılıyor ama tünel hâlâ sessizse tünel ölmüştür, hemen yenilenir. O da açılmıyorsa hat yok ya da
+      // dolu demektir; çalışan bir tüneli boşuna koparmamak için 45 sn'ye kadar beklenir.
+      let probing = false;
       const ping = setInterval(() => {
         if (m.ws.closed) return clearInterval(ping);
-        if (Date.now() - m.ws.lastSeen > 45000) { log('kutu tüneli: yanıt yok, yeniden bağlanılıyor'); return m.ws.close(); }
+        const quiet = Date.now() - m.ws.lastSeen;
+        if (quiet > 45000) { log('kutu tüneli: yanıt yok, yeniden bağlanılıyor'); return m.ws.close(); }
         m.ws.ping();
-      }, 15000);
+        if (quiet < 12000 || probing) return;
+        probing = true;
+        const seen = m.ws.lastSeen;
+        probe(ok => {
+          probing = false;
+          if (!ok || current !== m || m.ws.closed || m.ws.lastSeen !== seen) return;
+          log('kutu tüneli: eski bağlantı ' + Math.round((Date.now() - seen) / 1000) + ' sn sessiz ama internet var, yeniden bağlanılıyor');
+          reconnect();
+        });
+      }, 5000);
       m.ws.onclose = () => { clearInterval(ping); m.closeAll(); if (current === m) current = null; if (my === gen) retry('bağlantı koptu'); };
     });
     req.on('response', res => {
@@ -294,9 +318,9 @@ function startBoxClient({ url, key, localPort, name = 'kutu', log = console.log 
     req.end();
   }
   // İnternet yolu değişince (Wi-Fi koptu → SIM, ya da tersi) eski bağlantı ölü kalır ama bunu ancak sessizlikten
-  // anlayabiliyorduk (~2 dk). Ağ adreslerine 3 sn'de bir bak: bağlantının çıktığı adres kaybolduysa ya da Wi-Fi
-  // değiştiyse tüneli hemen yeniden kur. Wi-Fi'dayken SIM'in arkada adres değiştirmesi (birkaç dakikada bir oluyor)
-  // tüneli etkilemez: o zaman çalışan bağlantıya dokunma.
+  // anlayabiliyorduk (~2 dk). Ağ adreslerine 3 sn'de bir bak: bağlantının çıktığı adres kaybolduysa tüneli hemen
+  // yeniden kur. Adres duruyorsa çalışan bağlantıya dokunma: dashcam'in internetsiz Wi-Fi'ı gelip gittikçe SIM'deki
+  // sağlam tünel boşuna kopuyordu. Yeni bir Wi-Fi geldiyse internet gerçekten oraya geçti mi diye yoklanır (checkPath).
   // Hotspot arayüzü (kutunun kendi yayını) internet yolu değil: sayılmaz.
   function netNow() {
     const all = [], fixed = [], ips = new Set();
@@ -312,20 +336,53 @@ function startBoxClient({ url, key, localPort, name = 'kutu', log = console.log 
     }
     return { all: all.sort().join(','), fixed: fixed.sort().join(','), ips };
   }
-  let last = netNow();
+  const plain = a => String(a || '').replace(/^::ffff:/, '');
+  const ifaceOf = ip => { for (const [n, l] of Object.entries(os.networkInterfaces())) if ((l || []).some(a => a.address === ip)) return n.replace(/^v4-/, ''); return ''; };
+  function reconnect() {
+    delay = 2000;
+    if (timer) { clearTimeout(timer); timer = null; }
+    if (current) { const m = current; current = null; m.ws.onclose = null; try { m.ws.close(); } catch {} m.closeAll(); }
+    connect();
+  }
+  // Sunucuya kısa bir deneme bağlantısı: cb(açıldı mı, çıktığı adres)
+  function probe(cb) {
+    let done = false;
+    const end = (ok, ip) => { if (done) return; done = true; s.destroy(); cb(ok, ip); };
+    const s = net.connect({ host: target.hostname, port: target.port || (target.protocol === 'https:' ? 443 : 80) });
+    s.setTimeout(10000, () => end(false));
+    s.on('error', () => end(false));
+    s.on('connect', () => end(true, s.localAddress));
+  }
+  // Kısa bir deneme bağlantısı aç: tünelden başka bir arayüzden çıkıyorsa internet yolu değişmiştir, tüneli oraya taşı.
+  // Açılamazsa ya da aynı yerden çıkıyorsa tünel olduğu gibi kalır (ölü bağlantıyı ping yakalar).
+  function checkPath() {
+    const m = current;
+    if (stopped || !m || m.ws.closed) return;
+    probe((ok, ip) => {
+      const to = ifaceOf(plain(ip)), from = ifaceOf(plain(m.ws.socket.localAddress));
+      if (stopped || current !== m || !to || !from || to === from) return;
+      log('kutu tüneli: internet yolu değişti (' + from + ' → ' + to + '), yeniden bağlanılıyor');
+      reconnect();
+    });
+  }
+  let last = netNow(), pathTimers = [];
   const netWatch = setInterval(() => {
     if (stopped) return clearInterval(netWatch);
     const now = netNow(), old = last;
     if (now.all === old.all) return;
     last = now;
     const from = current && !current.ws.closed && current.ws.socket.localAddress;
-    if (from && now.fixed === old.fixed && now.ips.has(String(from).replace(/^::ffff:/, ''))) return;
+    if (from && now.ips.has(plain(from))) {
+      if (now.fixed === old.fixed) return;
+      log('kutu tüneli: ağ değişti (' + (old.all || 'yok') + ' → ' + (now.all || 'yok') + '), bağlantı sağlam, sürüyor');
+      // Android yeni Wi-Fi'da internet olup olmadığına birkaç saniyede karar verir: iki kez bak
+      pathTimers.forEach(clearTimeout);
+      pathTimers = now.fixed ? [5000, 25000].map(ms => { const t = setTimeout(checkPath, ms); if (t.unref) t.unref(); return t; }) : [];
+      return;
+    }
     log('kutu tüneli: ağ değişti (' + (old.all || 'yok') + ' → ' + (now.all || 'yok') + '), yeniden bağlanılıyor');
     if (!now.all) return;                   // hiç internet yolu yok: gelince tekrar denenecek
-    delay = 2000;
-    if (timer) { clearTimeout(timer); timer = null; }
-    if (current) { const m = current; current = null; m.ws.onclose = null; try { m.ws.close(); } catch {} m.closeAll(); }
-    connect();
+    reconnect();
   }, 3000);
   if (netWatch.unref) netWatch.unref();
 
@@ -374,7 +431,7 @@ function startBoxClient({ url, key, localPort, name = 'kutu', log = console.log 
   connect();
   return {
     status: () => ({ ...st, connected: st.state === 'connected' }),
-    stop: () => { stopped = true; clearTimeout(timer); if (current) current.ws.close(); }
+    stop: () => { stopped = true; clearTimeout(timer); pathTimers.forEach(clearTimeout); if (current) current.ws.close(); }
   };
 }
 
