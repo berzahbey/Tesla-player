@@ -282,6 +282,7 @@ public class AutoConfirmService extends AccessibilityService {
             "yeniden başlat", "tekrar başlat", "restart", "reboot", "restart now", "reboot now", "şimdi yeniden başlat"));
     static volatile String rebootError = "";
     private boolean rebooting;
+    private volatile AccessibilityNodeInfo menuEvent;   // güç menüsü açılırken gelen olayın kaynağı
 
     static String norm(CharSequence t) {
         return t == null ? "" : t.toString().trim().toLowerCase(new java.util.Locale("tr"));
@@ -293,7 +294,12 @@ public class AutoConfirmService extends AccessibilityService {
     static boolean asksRestart(String all) {
         String t = norm(all);
         boolean restart = t.contains("yeniden başlat") || t.contains("restart") || t.contains("reboot");
-        return restart && !t.contains("kapat") && !t.contains("power off") && !t.contains("shut down") && !t.contains("turn off");
+        return restart && !hasPowerOff(t);
+    }
+
+    static boolean hasPowerOff(String all) {
+        String t = norm(all);
+        return t.contains("kapat") || t.contains("power off") || t.contains("shut down") || t.contains("turn off");
     }
 
     /** Güç menüsünü açıp "Yeniden başlat"ı arar; bulursa cevap sayfaya ulaşsın diye biraz sonra basar. */
@@ -307,19 +313,23 @@ public class AutoConfirmService extends AccessibilityService {
         try {
             rebootError = "";
             final Set<Integer> before = new HashSet<>();
+            menuEvent = null;
+            forgetWindows();
             for (AccessibilityWindowInfo w : getWindows()) before.add(w.getId());
             Expect.set("reboot", 70_000);   // bu sırada bekçi Wi-Fi ayarlarını açıp menüyü kapatmasın
             wakeScreen();
             if (!performGlobalAction(GLOBAL_ACTION_POWER_DIALOG)) throw new Exception("Bu kutuda güç menüsü açılamadı, kutu yeniden başlatılmadı");
-            for (int i = 0; i < 25 && !found; i++) {
+            for (int i = 0; i < 40 && !found; i++) {
                 Thread.sleep(200);
+                if (i % 5 == 4) forgetWindows();
                 found = findRestart(before) != null;
             }
             if (!found) {
                 String seen = describe(before);
-                boolean opened = !newRoots(before).isEmpty();
+                boolean opened = false;
+                for (AccessibilityWindowInfo w : getWindows()) opened |= !before.contains(w.getId());
                 Log.w(TAG, "Güç menüsünde yeniden başlat yok; görünenler: " + seen);
-                if (opened) performGlobalAction(GLOBAL_ACTION_BACK);
+                performGlobalAction(GLOBAL_ACTION_BACK);   // okunamasa da ekranda açık olabilir: açık bırakma
                 throw new Exception("Kutunun güç menüsünde \"Yeniden başlat\" bulunamadı, hiçbir şeye basılmadı"
                         + (opened ? "" : " (yeni pencere görünmedi)") + "\n\n" + seen);
             }
@@ -337,6 +347,7 @@ public class AutoConfirmService extends AccessibilityService {
             Log.i(TAG, "Kutu yeniden başlatılıyor (Box sayfasından)");
             // Çoğu kutuda ilk basış yeter; bazıları ikinci kez ya da bir pencereyle sorar
             for (int i = 0; i < 3; i++) {
+                forgetWindows();
                 AccessibilityNodeInfo n = findRestart(before);
                 if (n == null) n = confirmButton(before);
                 if (n != null) press(n);
@@ -363,13 +374,32 @@ public class AutoConfirmService extends AccessibilityService {
         } catch (Throwable t) { Log.w(TAG, "Ekran uyandırılamadı", t); }
     }
 
-    /** Menü açıldıktan sonra çıkan pencereler (öncekilere ve bu uygulamanın kendi ekranlarına bakılmaz) */
+    /** Android pencere listesini hizmette önbellekte tutuyor; yeni açılan menü eski listede görünmeyebilir: baştan okut */
+    private void forgetWindows() {
+        try {
+            if (Build.VERSION.SDK_INT >= 33) clearCache();
+            else setServiceInfo(getServiceInfo());   // eski sürümlerde önbelleği bu boşaltır
+        } catch (Throwable t) { Log.w(TAG, "Pencere önbelleği", t); }
+    }
+
+    /**
+     * Güç menüsü olabilecek pencereler: pencere listesi, öndeki pencere ve menünün kendi olayı (biri okunamazsa diğeri).
+     * Yeni açılmış olmalı ya da sistemin kendisine ait olmalı (önceki denemeden açık kalmış menü); bu uygulamanınkine bakılmaz.
+     */
     private List<AccessibilityNodeInfo> newRoots(Set<Integer> before) {
-        List<AccessibilityNodeInfo> out = new java.util.ArrayList<>();
-        for (AccessibilityWindowInfo w : getWindows()) {
-            if (before.contains(w.getId())) continue;
-            AccessibilityNodeInfo r = w.getRoot();
-            if (r != null && !getPackageName().contentEquals(String.valueOf(r.getPackageName()))) out.add(r);
+        List<AccessibilityNodeInfo> all = new java.util.ArrayList<>(), out = new java.util.ArrayList<>();
+        for (AccessibilityWindowInfo w : getWindows()) all.add(w.getRoot());
+        all.add(getRootInActiveWindow());
+        AccessibilityNodeInfo e = menuEvent;
+        if (e != null && e.refresh()) {
+            for (int i = 0; i < 25 && e.getParent() != null; i++) e = e.getParent();
+            all.add(e);
+        }
+        for (AccessibilityNodeInfo r : all) {
+            if (r == null) continue;
+            String pkg = String.valueOf(r.getPackageName());
+            if (getPackageName().equals(pkg)) continue;
+            if (!before.contains(r.getWindowId()) || "com.android.systemui".equals(pkg) || "android".equals(pkg)) out.add(r);
         }
         return out;
     }
@@ -434,7 +464,10 @@ public class AutoConfirmService extends AccessibilityService {
 
     private void press(AccessibilityNodeInfo n) {
         AccessibilityNodeInfo c = clickableAncestor(n);
-        if (c != null && c.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return;
+        StringBuilder in = new StringBuilder();
+        if (c != null) collectText(c, 0, in);
+        // Basılacak satır "Kapat"ı da içeriyorsa bütün menüdür: ona basma, yazının ortasına dokun
+        if (c != null && !hasPowerOff(in.toString()) && c.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return;
         // Basılabilir görünmüyor: yazının tam ortasına dokun
         android.graphics.Rect b = new android.graphics.Rect();
         n.getBoundsInScreen(b);
@@ -451,11 +484,11 @@ public class AutoConfirmService extends AccessibilityService {
         if (pkg == null || !PACKAGES.contains(pkg.toString())) return;
         // VPN izni yalnızca Tesla adresi açılırken onaylanır (başka uygulamanın VPN isteğine basma)
         if (VPN_DIALOG.contentEquals(pkg) != "vpn".equals(Expect.what())) return;
+        if ("reboot".equals(Expect.what())) { menuEvent = event.getSource(); return; }   // güç menüsüne yalnızca reboot() basar
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null) return;
         try {
             String w = Expect.what();
-            if ("reboot".equals(w)) return;   // güç menüsüne yalnızca reboot() basar
             if ("wifioff".equals(w) || "wifion".equals(w)) {
                 if (clickWifiSwitch(root, "wifion".equals(w))) {
                     Log.i(TAG, "Wi-Fi anahtarı: " + w);
