@@ -137,9 +137,13 @@ if (PS_UPSTREAM) app.use((req, res, next) => {
 if (!BOX && LIVE_KEY) console.log(`Canlı TV kapısı açık: ${LIVE_HOST.endsWith('.') ? LIVE_HOST + '*' : LIVE_HOST} (yalnızca kutunun anahtarıyla)`);
 let boxTunnel = null;   // kutu tarafı: dedplay'e açılan bağlantı
 // Bir kanal/film oynarken (son 30 sn içinde yayın isteği geldiyse) ağır işler (kapak için filmden kare çıkarma) bekler
-let mediaBusyUntil = 0;
+let mediaBusyUntil = 0, mediaOpen = 0;   // mediaOpen: şu an açık olan yayın/video istekleri
 app.use((req, res, next) => {
-  if (/^\/(stream|api\/xtream-stream|api\/session\/|api\/drive|api\/hls)/.test(req.path)) mediaBusyUntil = Date.now() + 30000;
+  if (/^\/(stream|api\/xtream-stream|api\/session\/|api\/drive|api\/hls)/.test(req.path)) {
+    mediaBusyUntil = Date.now() + 30000;
+    mediaOpen++;
+    res.on('close', () => { mediaOpen--; });
+  }
   next();
 });
 const PORT = process.env.PORT || 3000;
@@ -1617,7 +1621,7 @@ require(path.join(__dirname, 'sources.js'))(app, srcCtx);
 
 // ---- Dashcam: kameranın SD kartındaki her kayıt sunucuya (dashcam-sync.js; sunucu tarafı dashcam-store.js) ----
 if (BOX) {
-  dashcamSync = require('./dashcam-sync')({ dashcam, dataDir: DATA_DIR, target: srcCtx.tunnelTarget, devicePort: parseInt(process.env.BOX_DEVICE_PORT || '8081', 10),
+  dashcamSync = require('./dashcam-sync')({ dashcam, mediaOpen: () => mediaOpen > 0 || Date.now() < mediaBusyUntil, dataDir: DATA_DIR, target: srcCtx.tunnelTarget, devicePort: parseInt(process.env.BOX_DEVICE_PORT || '8081', 10),
     boxDir: () => { const d = process.env.BOX_INTERNAL_STORAGE || '/storage/emulated/0'; return fs.existsSync(d) ? path.join(d, 'Dashcam') : ''; },
     isStill: HAS_FFMPEG ? f => require('./dashcam-still')(f, { ffSpawn, bin: FFMPEG_BIN }) : null });
 }

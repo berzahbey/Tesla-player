@@ -137,6 +137,18 @@ module.exports = function startSync(o) {
       r.on('timeout', () => r.destroy()); r.on('error', () => resolve(null));
     });
   }
+  // ---- Araçta izleme önce gelir: kutudan video/kanal akarken ya da SIM'den bir şey izlenirken (Tesla'nın canlı kanalı kutunun
+  // sunucusundan geçmez, SIM'in indirme hızından anlaşılır) normal kayıtların aktarımı yavaşlar. Acil kayıtlar etkilenmez.
+  const TV = Object.assign({ hold: 30000, simBps: 1.2e6, camRate: 3e6, chunk: 2 * 1024 * 1024 }, o.tv);
+  let tvUntil = 0, simLast = null;
+  const tvBusy = () => Date.now() < tvUntil;
+  async function pollTv() {
+    if (o.mediaOpen && o.mediaOpen()) tvUntil = Date.now() + TV.hold;
+    const j = await device('/sysinfo');
+    if (!j || !(j.mobileRx >= 0) || !j.ts) { simLast = null; return; }
+    if (simLast && j.ts > simLast.ts && (j.mobileRx - simLast.rx) * 8000 / (j.ts - simLast.ts) > TV.simBps) tvUntil = Date.now() + TV.hold;
+    simLast = { rx: j.mobileRx, ts: j.ts };
+  }
   // ---- GPS (Android tarafı): hangi dakikada konum vardı, araç hareket etti mi ----
   // st.gps[dakika] = [konum görülen 5 sn'lik ölçüm sayısı, hareket 0/1]; 3 gün tutulur (geç inen kayıtlar için)
   let gps = null, gpsPruned = 0;
@@ -281,8 +293,15 @@ module.exports = function startSync(o) {
       if (total) down.total = total;
       down.done = off;
       const src = Readable.fromWeb(r.body);
-      src.on('data', b => { down.done += b.length; down.moved += b.length; clearTimeout(timer); timer = setTimeout(() => abort('kamera veri göndermiyor'), T.stall); });
-      await require('stream/promises').pipeline(src, fs.createWriteStream(part, { flags: off ? 'a' : 'w' }), { signal: ac.signal });
+      await require('stream/promises').pipeline(src, async function* (s) {
+        for await (const b of s) {
+          down.done += b.length; down.moved += b.length;
+          clearTimeout(timer); timer = setTimeout(() => abort('kamera veri göndermiyor'), T.stall);
+          yield b;
+          // Kameranın Wi-Fi'ı hotspot ile aynı anteni paylaşıyor: izlerken kayıt hızının iki katıyla yetin
+          if (tvBusy() && !isEvent(f)) await sleep(b.length / TV.camRate * 1000);
+        }
+      }, fs.createWriteStream(part, { flags: off ? 'a' : 'w' }), { signal: ac.signal });
       if (st.sent[f.name]) { try { fs.unlinkSync(part); } catch {} return; }
       const got = fs.statSync(part).size;
       if (!got || (total && got !== total)) { if (total && got > total) fs.unlinkSync(part); throw new Error('kayıt eksik indi'); }
@@ -320,7 +339,7 @@ module.exports = function startSync(o) {
     st.sent[name] = 1;
   }
   let chunkNow = Math.min(T.chunk, 8 * 1024 * 1024);
-  async function upload(name) {
+  async function upload(name, no) {
     const l = st.local[name];
     const size = fs.statSync(l.file).size, q = { name, type: l.type, size: String(size) };
     const up = { name, done: 0, total: size };
@@ -336,11 +355,12 @@ module.exports = function startSync(o) {
         if (!st.local[name]) throw new Error('silindi');
         if (!isEvent(l)) {
           if (st.stopped) throw new Error('durduruldu');
+          if (tvBusy() && no) throw Object.assign(new Error('araçta izleniyor'), { yielded: true });   // tek bağlantı kalsın
           if (watchBusy()) throw Object.assign(new Error('kayıt izleniyor'), { yielded: true });
           if (eventWaiting()) throw Object.assign(new Error('acil kayıt önce'), { yielded: true });
         }
         if (off >= size) off = 0;
-        const { bytesRead } = await fh.read(buf, 0, Math.min(buf.length, chunkNow, size - off), off);
+        const { bytesRead } = await fh.read(buf, 0, Math.min(buf.length, chunkNow, size - off, tvBusy() && !isEvent(l) ? TV.chunk : Infinity), off);
         const t0 = Date.now();
         const r = await server('PUT', Object.assign({ offset: String(off) }, q), buf.subarray(0, bytesRead));
         if (r.conflict) { if (++conflicts > 5) throw new Error('Sunucudaki parça uyuşmuyor'); off = r.offset > size ? 0 : r.offset; continue; }
@@ -352,6 +372,7 @@ module.exports = function startSync(o) {
         else if (ms > 30000) chunkNow = Math.max(1024 * 1024, chunkNow >> 1);
         if (r.done) { if (r.size !== size) throw new Error('Sunucudaki boyut farklı'); ok = true; }
         off = r.done ? size : r.offset; up.done = off;
+        if (!ok && tvBusy() && !isEvent(l)) await sleep(Math.min(ms, 10000));   // SIM'in yarısı izleyene kalsın
       }
     } catch (e) { if (!e.yielded) chunkNow = Math.max(1024 * 1024, chunkNow >> 1); throw e; }
     finally { await fh.close(); ups.delete(name); }
@@ -411,7 +432,7 @@ module.exports = function startSync(o) {
     while (!stopped) {
       await sleep(Math.min(T.loop, 2000));
       if (st.stopped) continue;
-      const f = order(Object.entries(st.local).filter(([name, x]) => needsCheck(x) && !ups.has(name) && !early(name) && !(x.same && recentMove(name) == null)).map(([name, x]) => ({ name, type: x.type, file: x.file, size: x.size })))[0];
+      const f = order(Object.entries(st.local).filter(([name, x]) => needsCheck(x) && !ups.has(name) && !early(name) && !(tvBusy() && !x.same && gpsMoved(name) == null) && !(x.same && recentMove(name) == null)).map(([name, x]) => ({ name, type: x.type, file: x.file, size: x.size })))[0];
       if (!f) continue;
       checking = f.name;
       const mv = gpsMoved(f.name);
@@ -450,9 +471,9 @@ module.exports = function startSync(o) {
       let cur = null;
       try {
         // Normal kayıt: önce duran görüntü mü diye bakılmış olmalı; acil kayıt sırada ya da yoldaysa bekler
-        const hold = eventWaiting() || watchBusy();
+        const hold = eventWaiting() || watchBusy() || (tvBusy() && no > 0);
         cur = nextOf(Object.entries(st.local).filter(([name, x]) => !ups.has(name) && !watched(name) && !x.keep && (isEvent(x) || (!hold && !st.stopped && !needsCheck(x)))).map(([name, x]) => ({ name, type: x.type, next: x.next })));
-        if (cur) await upload(cur.name);
+        if (cur) await upload(cur.name, no);
         else if (!no && !ups.size && Date.now() - lastInfo > 60000) { lastInfo = Date.now(); await server('GET', {}); }
       } catch (e) {
         if (e.code === 'ENOENT') { prune(); save(); continue; }
@@ -468,6 +489,7 @@ module.exports = function startSync(o) {
   // Wi-Fi durumu ayrı izlenir: uzun süren liste/indirme sırasında da güncel kalsın
   (async () => { while (!stopped) { if (dashcam.enabled()) await pollWifi(); await sleep(T.loop); } })();
   (async () => { while (!stopped) { if (dashcam.enabled()) try { await pollGps(); } catch {} await sleep(Math.min(T.loop, 5000)); } })();
+  (async () => { while (!stopped) { if (dashcam.enabled()) try { await pollTv(); } catch {} await sleep(Math.min(T.loop, 5000)); } })();
   camLoop();
   if (o.isStill) stillLoop();
   for (let i = 0; i < T.parallel; i++) upLoop(i);   // aynı anda birkaç dosya: tek bağlantının hız sınırına takılmasın
