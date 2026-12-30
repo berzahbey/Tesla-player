@@ -117,10 +117,12 @@ tarayıcıda açar. Dokunarak (Tesla, telefon) ya da fareyle (PC, Mac) kullanıl
   doğrudan klavyeyle de yazılır; Esc = Geri)
 - **Kapat** paylaşmayı bitirir; 3 dakika kimse bakmazsa kendiliğinden kapanır
 
-Görüntü Android'in ekran paylaşma özelliğiyle alınır. https ile açılınca (box.dedplay.nl) ekran donanımla **H.264 video**
-olarak kodlanır (`ScreenVideo.java`, `/screen/video`), sayfa WebCodecs ile beklemeden çizer; ses açıkken ve 4 sn'dir
-dokunulmamışken görüntü sesle eşlenir. Video olmuyorsa (http adresi, eski tarayıcı, kodlayıcı hatası, aynı anda JPEG ile
-izleyen başka cihaz) tek tek **JPEG** yoluna dönülür (canvas'a çizilir: araç hareket hâlindeyken de görünür); **Video**
+Görüntü Android'in ekran paylaşma özelliğiyle alınır. Ekran donanımla **H.264 video**
+olarak kodlanır (`ScreenVideo.java`, `/screen/video`). https'te (box.dedplay.nl) sayfa WebCodecs ile çözer, hotspot
+adresinde (http) aynı videoyu yazılımla (`h264-worker.js`, Baseline, 30 kare/sn). Kare beklemeden çizilir; ses açıkken ve
+4 sn'dir dokunulmamışken görüntü sesle eşlenir. Hat çok darsa 50-60 karelik yayında kare
+sayısı yarıya iner ki her kare daha net olsun. **Tesla'da varsayılan JPEG yoludur**; video orada yalnızca **Video** düğmesiyle
+açılır. Video olmuyorsa (eski tarayıcı, yavaş cihaz, kodlayıcı hatası, aynı anda JPEG ile izleyen başka cihaz) tek tek **JPEG** yoluna dönülür (canvas'a çizilir: araç hareket hâlindeyken de görünür); **Video**
 düğmesi elle değiştirir. Üstteki satır gecikmeyi gösterir: `gecikme 150 ms (kutu 40, yol 110)` = çizilen kare kaç ms
 eski, bunun ne kadarı kutuda ne kadarı yolda geçti.
 Dokunmayı **Otomatik onay** erişilebilirlik hizmeti uygular. Android'in "ekranı paylaş" penceresine

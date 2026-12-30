@@ -94,7 +94,7 @@ final class LocalApi {
             if ("/screen/video".equals(uri.getPath())) {
                 sock.setSoTimeout(0);
                 OutputStream os = sock.getOutputStream();
-                try { ScreenVideo.stream(c, os, uri.getQueryParameter("audio")); } catch (java.io.IOException ignored) { /* izleyen ayrıldı */ }
+                try { ScreenVideo.stream(c, os, uri.getQueryParameter("audio"), "baseline".equals(uri.getQueryParameter("profile"))); } catch (java.io.IOException ignored) { /* izleyen ayrıldı */ }
                 return;
             }
             // Kutu ekranı karesi: JSON değil, doğrudan JPEG
@@ -304,7 +304,7 @@ final class LocalApi {
             }
             case "/camrelay": return ok(CamRelay.start(c, req.optString("host")));
             case "/screen/input": return screenInput(req);
-            case "/screen/rate": ScreenVideo.rate(req.optInt("kbps", 2500)); return new JSONObject().put("ok", true);
+            case "/screen/rate": ScreenVideo.rate(req.optInt("kbps", 2500), req.optInt("fps", 60)); return new JSONObject().put("ok", true);
             // Node (airplay.js) AirPlay alıcısını açmadan önce hizmetini kurdurur
             case "/airplay/ensure": return ok(AirPlayService.ensure(c));
             case "/gps/ask": return ok(Gps.ask(c));

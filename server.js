@@ -671,7 +671,7 @@ if (BOX) {
   // Kutu ekranı videosu: H.264 + (istenirse) ses, aynı saatin damgasıyla tek süren bağlantıdan
   app.get('/api/box/screen/video', (req, res) => {
     const audio = ['aac', 'pcm'].includes(req.query.audio) ? req.query.audio : '';
-    const up = require('http').get({ host: '127.0.0.1', port: DEVICE_PORT, path: '/screen/video?audio=' + audio, timeout: 15000 }, r => {
+    const up = require('http').get({ host: '127.0.0.1', port: DEVICE_PORT, path: '/screen/video?audio=' + audio + (req.query.profile === 'baseline' ? '&profile=baseline' : ''), timeout: 15000 }, r => {
       res.status(r.statusCode);
       for (const h of ['content-type', 'content-length', 'x-stream']) if (r.headers[h]) res.setHeader(h, r.headers[h]);
       if (res.socket) res.socket.setNoDelay(true);

@@ -29,9 +29,10 @@ import java.util.concurrent.CopyOnWriteArrayList;
  */
 final class ScreenVideo {
     private static final String TAG = "TeslaPlayerBox";
-    private static final int FPS = 60;   // dokunmaya tepki için: 30 olsaydı değişen görüntü 33 ms'ye kadar beklerdi
-    private static final int MAX_BPS = 2_500_000, MIN_BPS = 500_000;
-    private static final long MAX_LAG_US = 500_000;   // izleyen bundan çok geride kalırsa biriken atılır
+    private static final int MAX_FPS = 60;   // dokunmaya tepki için: 30 olsaydı değişen görüntü 33 ms'ye kadar beklerdi
+    private static final int SOFT_FPS = 30;  // yazılım çözücülü sayfa (hotspot, http): telefonu ve Tesla'yı yormasın
+    private static final int START_BPS = 2_500_000, MAX_BPS = 6_000_000, MIN_BPS = 500_000;
+    private static final long MAX_LAG_US = 500_000;   // izleyen bundan çok geride kalırsa biriken görüntü atılır
     private static final long LINGER_MS = 3_000;        // son izleyenden sonra kodlayıcı bu kadar açık kalır (ses aç/kapat)
     private static final long JPEG_BUSY_MS = 2_000;
 
@@ -46,9 +47,11 @@ final class ScreenVideo {
     }
 
     /** Sayfa görüntünün yolda biriktiğini ölçünce veri hızını düşürür (kutu yoldaki birikmeyi göremez). */
-    static void rate(int kbps) {
+    static void rate(int kbps, int fps) {
         Encoder e = cur;
-        if (e != null) e.wantBps = Math.max(MIN_BPS, Math.min(MAX_BPS, kbps * 1000));
+        if (e == null) return;
+        e.wantBps = Math.max(MIN_BPS, Math.min(MAX_BPS, kbps * 1000));
+        e.wantFps = fps <= 30 ? 30 : MAX_FPS;
     }
 
     private static final class Packet {
@@ -61,14 +64,17 @@ final class ScreenVideo {
         private final ArrayDeque<Packet> q = new ArrayDeque<>();
         private boolean needKey = true;
         volatile boolean closed = false;
+        final boolean baseline;   // sayfa yazılımla çözüyor: yalnızca Baseline profil
+        Client(boolean baseline) { this.baseline = baseline; }
 
         /** false: izleyen geride kaldı, biriken atıldı, yeni anahtar kare gerekli */
         synchronized boolean video(Packet p) {
             if (closed) return true;
             if (needKey && !p.key) return true;
-            Packet first = q.peekFirst();
+            Packet first = null;
+            for (Packet x : q) if (x.type == 1) { first = x; break; }
             if (!needKey && first != null && p.pts - first.pts > MAX_LAG_US) {
-                q.clear();
+                q.removeIf(x -> x.type == 1);   // ses kesilmesin, yalnızca görüntü atlasın
                 needKey = true;
                 if (!p.key) { notifyAll(); return false; }
             }
@@ -120,12 +126,15 @@ final class ScreenVideo {
         final Encoder prev;
         volatile boolean stop = false, wantKey = false;
         volatile String error = "";
-        volatile int wantBps = MAX_BPS;
+        volatile int wantBps = START_BPS;
         private MediaCodec codec;
         private Surface surface;
+        volatile int wantFps = MAX_FPS;
+        private boolean baseline;
+        private int fps;
         private int w, h, srcW, srcH;
         private byte[] csd;
-        private int bps = MAX_BPS;
+        private int bps = START_BPS;
         private long lastDrop = 0, lastRaise = 0;
 
         Encoder(Encoder prev) { super("tp-video"); this.prev = prev; }
@@ -147,12 +156,21 @@ final class ScreenVideo {
             }
         }
 
+        private boolean needBaseline() {
+            for (Client c : clients) if (c.baseline) return true;
+            return false;
+        }
+
+        private int needFps(boolean base) { return base ? Math.min(SOFT_FPS, wantFps) : wantFps; }
+
         private void open() throws Exception {
+            baseline = needBaseline();
+            fps = needFps(baseline);
             int[] sz = Screen.frameSize();
             srcW = sz[0];
             srcH = sz[1];
             Exception last = null;
-            // Önce High profil (aynı veriyle daha temiz görüntü); kabul etmeyen kodlayıcıda varsayılan
+            // Önce High profil (aynı veriyle daha temiz görüntü; yazılım çözücü için Baseline); kabul etmeyen kodlayıcıda varsayılan
             for (int attempt = 0; attempt < 2; attempt++) {
                 MediaCodec m = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC);
                 try {
@@ -163,15 +181,16 @@ final class ScreenVideo {
                     MediaFormat f = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h);
                     f.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
                     f.setInteger(MediaFormat.KEY_BIT_RATE, bps);
-                    f.setInteger(MediaFormat.KEY_FRAME_RATE, FPS);
+                    f.setInteger(MediaFormat.KEY_FRAME_RATE, fps);
                     f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 20);
                     f.setInteger("max-bframes", 0);
-                    f.setFloat("max-fps-to-encoder", FPS);
+                    f.setFloat("max-fps-to-encoder", fps);
                     f.setInteger("latency", 1);
                     f.setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 100_000);   // duran ekranda da son hâli netleşsin
                     if (Build.VERSION.SDK_INT >= 23) f.setInteger(MediaFormat.KEY_PRIORITY, 0);
                     if (attempt == 0) {
-                        f.setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileHigh);
+                        f.setInteger(MediaFormat.KEY_PROFILE, baseline
+                                ? MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline : MediaCodecInfo.CodecProfileLevel.AVCProfileHigh);
                         f.setInteger(MediaFormat.KEY_LEVEL, MediaCodecInfo.CodecProfileLevel.AVCLevel4);
                     }
                     m.configure(f, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
@@ -225,6 +244,13 @@ final class ScreenVideo {
                         open();
                         continue;
                     }
+                }
+                boolean nb = needBaseline();
+                if (!clients.isEmpty() && (nb != baseline || needFps(nb) != fps)) {   // izleyen değişti ya da sayfa daha az kare istedi
+                    for (Client c : clients) c.needKey();
+                    close();
+                    open();
+                    continue;
                 }
                 if (wantKey) { wantKey = false; set(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0); }
                 if (bps > wantBps) { bps = wantBps; lastRaise = now; set(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, bps); }
@@ -382,17 +408,17 @@ final class ScreenVideo {
     }
 
     /**
-     * GET /screen/video?audio=aac|pcm : süren video (ve istenirse ses) akışı.
+     * GET /screen/video?audio=aac|pcm&profile=baseline : süren video (ve istenirse ses) akışı.
      * 503: ekran kapalı. 409: başka bir cihaz JPEG ile izliyor (ekran aynı anda tek yola verilir). 500: video açılamadı.
      */
-    static void stream(Context ctx, OutputStream os, String audio) throws Exception {
+    static void stream(Context ctx, OutputStream os, String audio, boolean baseline) throws Exception {
         if (!Screen.running()) { refuse(os, "503 Service Unavailable", "Ekran kapalı", false); return; }
         if (System.currentTimeMillis() - Screen.lastJpegRequest() < JPEG_BUSY_MS) {
             refuse(os, "409 Conflict", "Ekranı başka bir cihaz izliyor", true);
             return;
         }
         Screen.touch();
-        Client c = new Client();
+        Client c = new Client(baseline);
         Encoder e = join(c);
         Thread at = null;
         try {
