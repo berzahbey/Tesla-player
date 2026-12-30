@@ -1638,6 +1638,12 @@ app.post('/api/dashcam/stop', (req, res) => {
   dashcamSync.setStopped(!!(req.body || {}).on);
   res.json(dashcamSync.status());
 });
+// Tatil modu: { on } = SIM'den yalnızca acil kayıtlar gider
+app.post('/api/dashcam/holiday', (req, res) => {
+  if (!dashcamSync) return res.status(404).json({ error: 'Yalnızca kutuda' });
+  dashcamSync.setHoliday(!!(req.body || {}).on);
+  res.json(dashcamSync.status());
+});
 // Duran görüntüyü eleme: { on }
 app.post('/api/dashcam/still', (req, res) => {
   if (!dashcamSync) return res.status(404).json({ error: 'Yalnızca kutuda' });

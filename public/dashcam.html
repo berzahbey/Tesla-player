@@ -56,6 +56,7 @@
   </div>
   <div class="hint" id="cmsg"></div>
   <label class="l"><input type="checkbox" id="auto">Kameraya kendiliğinden bağlan</label>
+  <label class="l"><input type="checkbox" id="holiday">Tatil modu: SIM'den yalnızca acil kayıtlar gitsin, diğerleri kutuda beklesin (kotasız Wi-Fi'da gider)</label>
   <label class="l"><input type="checkbox" id="still">Araç 3 dakikadan uzun durunca çekilenleri sunucuya gönderme (acil kayıtlar hep gider)</label>
 </section>
 
@@ -136,6 +137,7 @@ function niceName(n) {
 }
 const post = (url, b) => api(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b || {}) });
 const gb = b => (b / 1e9).toFixed(b < 1e10 ? 1 : 0) + ' GB';
+const cntGb = x => x.count + ' kayıt (' + gb(x.bytes) + ')';
 const when = t => new Date(t).toLocaleString('tr-TR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 
 // ---- Durum ----
@@ -152,7 +154,7 @@ function show(s) {
   const cnt = x => x.count + ' kayıt' + (x.bytes ? ', ' + gb(x.bytes) : ''), b = s.box;
   rows.push(['Kutuya inecek', s.onCamCount + ' kayıt kamerada']);
   if (b) {
-    rows.push(['Sunucuya gidecek', cnt(b.send) + (b.send.count ? ' (ulaşınca kutudan silinir)' : '')]);
+    rows.push(['Sunucuya gidecek', cnt(b.send) + (b.send.count && s.holidayWait ? ' (tatil modu: Wi-Fi bekliyor)' : b.send.count ? ' (ulaşınca kutudan silinir)' : '')]);
     if (b.event.count) rows.push(['Acil, sırada', cnt(b.event)]);
     rows.push(['Gönderilmeyen', 'kutuda ' + (b.still.count + b.stop.count) + ' kayıt, ' + gb(b.still.bytes + b.stop.bytes) + ' (duran görüntü ' + b.still.count + ', durdurulmuşken çekilen ' + b.stop.count + ')']);
     if (b.free != null) rows.push(['Kutuda boş yer', gb(b.free) + ' (' + gb(b.minFree) + ' kalınca en eski kayıt silinir)']);
@@ -172,6 +174,7 @@ function show(s) {
   if (w && w.camLog && w.camLog.length) $('clog').textContent = w.camLog.slice().reverse().join('\n');
   if (w && document.activeElement !== $('auto')) $('auto').checked = !!w.camAuto;
   if (document.activeElement !== $('still')) $('still').checked = !!s.skipStill;
+  if (document.activeElement !== $('holiday')) $('holiday').checked = !!s.holiday;
   $('connect').style.display = s.onCamera ? 'none' : '';
   $('connect').disabled = !!(w && w.camSearching);
   $('connect').textContent = w && w.camSearching ? 'Aranıyor…' : '📶 Kameraya bağlan';
@@ -217,6 +220,12 @@ $('wset').addEventListener('click', async () => {
 $('auto').addEventListener('change', async () => {
   try { const j = await post('/api/device/wifi/camauto', { on: $('auto').checked }); if (j.error) throw new Error(j.error); toast(j.message); }
   catch (e) { $('auto').checked = !$('auto').checked; toast('⚠ ' + e.message); }
+});
+$('holiday').addEventListener('change', async () => {
+  const on = $('holiday').checked, w = S && S.box && S.box.send;
+  if (!on && w && w.count && !confirm('Tatil modu kapatılsın mı? Kutuda bekleyen ' + cntGb(w) + ' SIM\'den gitmeye başlar. İstemiyorsan önce "Bekleyenleri sil"e bas.')) { $('holiday').checked = true; return; }
+  try { const j = await post('/api/dashcam/holiday', { on }); if (j.error) throw new Error(j.error); $('holiday').blur(); show(j); toast(on ? 'Tatil modu açık: SIM\'den yalnızca acil kayıtlar gidiyor' : 'Tatil modu kapalı: kayıtlar gidiyor'); }
+  catch (e) { $('holiday').checked = !on; toast('⚠ ' + e.message); }
 });
 $('still').addEventListener('change', async () => {
   const on = $('still').checked;

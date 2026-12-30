@@ -34,7 +34,8 @@ import java.util.Locale;
 public class BoxWidget extends AppWidgetProvider {
     private static final String TAG = "TeslaPlayerBox";
     private static final long EVERY_MS = 15_000;
-    private static final String STOP = "nl.dedplay.teslaplayer.box.WIDGET_STOP", START = "nl.dedplay.teslaplayer.box.WIDGET_START";
+    private static final String STOP = "nl.dedplay.teslaplayer.box.WIDGET_STOP", START = "nl.dedplay.teslaplayer.box.WIDGET_START",
+            HOL_ON = "nl.dedplay.teslaplayer.box.WIDGET_HOLIDAY_ON", HOL_OFF = "nl.dedplay.teslaplayer.box.WIDGET_HOLIDAY_OFF";
     static final int OK = Color.rgb(123, 216, 143), BAD = Color.rgb(255, 107, 107), WARN = Color.rgb(255, 190, 70), DIM = Color.rgb(119, 119, 119);
 
     private static Handler handler;
@@ -46,9 +47,10 @@ public class BoxWidget extends AppWidgetProvider {
         String cam = "…", camSub = "", net = "…", netSub = "", car = "…", carSub = "";
         int camDot = DIM, netDot = DIM, carDot = DIM;
         Boolean stopped = null;   // null: bilinmiyor, kayıt düğmesi çalışmaz
+        Boolean holiday = null;   // Tatil modu; null: bilinmiyor
         boolean busy = false;
         String sig() {
-            return cam + '|' + camSub + '|' + camDot + '|' + net + '|' + netSub + '|' + netDot + '|' + car + '|' + carSub + '|' + carDot + '|' + stopped + '|' + busy;
+            return cam + '|' + camSub + '|' + camDot + '|' + net + '|' + netSub + '|' + netDot + '|' + car + '|' + carSub + '|' + carDot + '|' + stopped + '|' + holiday + '|' + busy;
         }
     }
 
@@ -84,7 +86,8 @@ public class BoxWidget extends AppWidgetProvider {
 
     @Override public void onReceive(Context ctx, Intent i) {
         String a = i.getAction();
-        if (!STOP.equals(a) && !START.equals(a)) { super.onReceive(ctx, i); return; }
+        final boolean hol = HOL_ON.equals(a) || HOL_OFF.equals(a);
+        if (!hol && !STOP.equals(a) && !START.equals(a)) { super.onReceive(ctx, i); return; }
         final Context c = ctx.getApplicationContext();
         final PendingResult done = goAsync();
         start(c);
@@ -93,10 +96,16 @@ public class BoxWidget extends AppWidgetProvider {
                 View v = read(c);
                 v.busy = true;
                 draw(c, v, true);
-                call("/api/dashcam/stop", new JSONObject().put("on", STOP.equals(a)));
+                if (hol) {
+                    JSONObject j = call("/api/dashcam/holiday", new JSONObject().put("on", HOL_ON.equals(a)));
+                    JSONObject box = j.optJSONObject("box"), w = box == null ? null : box.optJSONObject("send");
+                    String text = HOL_ON.equals(a) ? "Tatil modu açık: SIM'den yalnızca acil kayıtlar gidiyor"
+                            : "Tatil modu kapalı" + (w != null && w.optInt("count") > 0 ? ": bekleyen " + size(w.optLong("bytes")) + " kayıt SIM'den gidiyor" : "");
+                    new Handler(Looper.getMainLooper()).post(() -> Toast.makeText(c, text, Toast.LENGTH_LONG).show());
+                } else call("/api/dashcam/stop", new JSONObject().put("on", STOP.equals(a)));
             } catch (Throwable t) {
                 Log.w(TAG, "Widget: kayıt değiştirilemedi", t);
-                new Handler(Looper.getMainLooper()).post(() -> Toast.makeText(c, "Dashcam kaydı değiştirilemedi", Toast.LENGTH_LONG).show());
+                new Handler(Looper.getMainLooper()).post(() -> Toast.makeText(c, hol ? "Tatil modu değiştirilemedi" : "Dashcam kaydı değiştirilemedi", Toast.LENGTH_LONG).show());
             }
             tick(c, true);
             done.finish();
@@ -142,6 +151,7 @@ public class BoxWidget extends AppWidgetProvider {
             boolean stopped = d.optBoolean("stopped"), bad = "bad".equals(d.optString("level"));
             boolean off = Boolean.FALSE.equals(on) || (Boolean.FALSE.equals(ok) && !Boolean.TRUE.equals(on));
             v.stopped = stopped;
+            v.holiday = d.isNull("holiday") ? null : d.optBoolean("holiday");
             if (d.optBoolean("live")) { v.cam = "Canlı izleniyor"; v.camDot = OK; }
             else if (d.optLong("pausedUntil") > 0) { v.cam = "Ara verildi"; v.camDot = WARN; }
             else if (off) { v.cam = "Bağlı değil"; v.camDot = BAD; }
@@ -185,6 +195,7 @@ public class BoxWidget extends AppWidgetProvider {
         if (up != null && up.length() > 0) return "Sunucuya gidiyor";
         JSONObject box = d.optJSONObject("box"), ev = box == null ? null : box.optJSONObject("event");
         boolean event = ev != null && ev.optInt("count") > 0;   // sırada acil kayıt var: dururken de gider
+        if (d.optBoolean("holidayWait") && !event) return "Tatil modu: kutuda";
         long fix = g == null ? -1 : g.optLong("fixAgeMs", -1), mov = g == null ? -1 : g.optLong("movingAgeMs", -1);
         boolean parked = fix >= 0 && fix < 10_000 && (mov < 0 || mov > 180_000);   // dashcam-sync.js: GRACE (3 dk)
         if (parked && !event && d.optBoolean("skipStill")) return "Kutuda saklanıyor";
@@ -216,13 +227,19 @@ public class BoxWidget extends AppWidgetProvider {
         cell(r, k, R.id.w_cam_t, R.id.w_cam_dot, R.id.w_cam, R.id.w_cam_s, v.cam, v.camSub, v.camDot);
         cell(r, k, R.id.w_net_t, R.id.w_net_dot, R.id.w_net, R.id.w_net_s, v.net, v.netSub, v.netDot);
         cell(r, k, R.id.w_gps_t, R.id.w_gps_dot, R.id.w_gps, R.id.w_gps_s, v.car, v.carSub, v.carDot);
-        for (int id : new int[]{R.id.w_rec_l, R.id.w_player_l, R.id.w_files_l, R.id.w_dash_l}) size(r, id, 14 * k);
+        // Alt sırada beş düğme var: yazıları genişliğe göre biraz daha küçük, dar widget'ta kısa
+        boolean narrow = w > 0 && w < 440;
+        float kb = w > 0 ? Math.max(0.75f, Math.min(k, w / (narrow ? 430f : 580f))) : k;
+        for (int id : new int[]{R.id.w_rec_l, R.id.w_hol_l, R.id.w_player_l, R.id.w_files_l, R.id.w_dash_l}) size(r, id, 14 * kb);
 
         boolean stopped = Boolean.TRUE.equals(v.stopped), can = v.stopped != null && !v.busy;
-        r.setTextViewText(R.id.w_rec_l, v.busy ? "Bekleyin…" : v.stopped == null ? "Kayıt" : stopped ? "Kaydı başlat" : "Kaydı durdur");
+        r.setTextViewText(R.id.w_rec_l, v.busy ? "Bekleyin…" : v.stopped == null ? "Kayıt" : stopped ? (narrow ? "Başlat" : "Kaydı başlat") : narrow ? "Durdur" : "Kaydı durdur");
+        boolean hol = Boolean.TRUE.equals(v.holiday), canHol = v.holiday != null && !v.busy;
+        r.setTextViewText(R.id.w_hol_l, narrow || v.holiday == null ? "Tatil" : hol ? "Tatil: açık" : "Tatil: kapalı");
         // Dar widget'ta yazı sığsın diye simgeler çizilmez
-        boolean icons = w <= 0 || w >= 440;
+        boolean icons = w <= 0 || w >= 500;
         icon(r, R.id.w_rec_l, icons, stopped || v.stopped == null ? R.drawable.widget_ic_rec : R.drawable.widget_ic_stop);
+        icon(r, R.id.w_hol_l, icons, R.drawable.widget_ic_holiday);
         icon(r, R.id.w_player_l, icons, R.drawable.widget_ic_play);
         icon(r, R.id.w_files_l, icons, R.drawable.widget_ic_files);
         icon(r, R.id.w_dash_l, icons, R.drawable.widget_ic_cam);
@@ -231,6 +248,9 @@ public class BoxWidget extends AppWidgetProvider {
         int f = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
         r.setOnClickPendingIntent(R.id.w_rec, !can ? null : PendingIntent.getBroadcast(c, 0,
                 new Intent(c, BoxWidget.class).setAction(stopped ? START : STOP).addFlags(Intent.FLAG_RECEIVER_FOREGROUND), f));
+        r.setInt(R.id.w_hol, "setBackgroundResource", hol ? R.drawable.widget_btn_start : R.drawable.widget_btn);
+        r.setOnClickPendingIntent(R.id.w_hol, !canHol ? null : PendingIntent.getBroadcast(c, 0,
+                new Intent(c, BoxWidget.class).setAction(hol ? HOL_OFF : HOL_ON).addFlags(Intent.FLAG_RECEIVER_FOREGROUND), f));
         r.setOnClickPendingIntent(R.id.w_root, PendingIntent.getActivity(c, 10, new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), f));
         page(c, r, R.id.w_player, "/", f);
         page(c, r, R.id.w_files, "/dosya", f);

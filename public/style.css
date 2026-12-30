@@ -1221,5 +1221,15 @@ body.platform-tesla #books .mq-open .mu-main, body.platform-tesla #books .mu-lay
 .ph-cap { position: absolute; left: 0; right: 0; bottom: 14px; text-align: center; color: #fff; font-size: 17px; text-shadow: 0 1px 4px #000; pointer-events: none; }
 
 /* Dashcam kaydı durdurulmuşken Player'daki düğme */
+/* Dar araç ekranında düğmeler sağdan taşıp kaybolmasın: yazılar iki satıra iner, yetmezse çubuk ikinci satıra geçer */
+@media (max-width: 1500px) {
+  body.box-mode:not(.platform-mobile) .tab-bar #dashcam-btn, body.box-mode:not(.platform-mobile) .tab-bar #dashcam-rec-btn,
+  body.box-mode:not(.platform-mobile) .tab-bar #dashcam-holiday-btn, body.box-mode:not(.platform-mobile) .tab-bar #box-iphone-btn { width: min-content; white-space: normal; }
+}
+body.platform-tv.box-mode .tab-bar #dashcam-btn, body.platform-tv.box-mode .tab-bar #dashcam-rec-btn, body.platform-tv.box-mode .tab-bar #dashcam-holiday-btn, body.platform-tv.box-mode .tab-bar #box-iphone-btn { width: min-content; white-space: normal; }
+@media (max-width: 1250px) { body.platform-tesla.box-mode:not(.platform-tv) .tab-bar .tab-btn:not(#box-settings-btn) { padding: 20px 5px; } body.platform-tesla.box-mode:not(.platform-tv) .tab-bar #box-settings-btn { min-width: 76px; padding: 4px 12px; } }
+@media (max-width: 1100px) { body.box-mode:not(.platform-mobile) .tab-bar { flex-wrap: wrap; } }
+#dashcam-holiday-btn[hidden] { display: none !important; }
+#dashcam-holiday-btn.on { color: #ffcc66 !important; }
 #dashcam-rec-btn[hidden] { display: none !important; }
 #dashcam-rec-btn.rec-off { color: #ff8a8a !important; }

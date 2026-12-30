@@ -43,7 +43,7 @@ module.exports = function startSync(o) {
   const dirFor = f => path.join(base(), DIRS[kindOf(f)]);
   const partFor = f => path.join(dirFor(f), '.' + f.name + '.part');
 
-  const st = { sent: {}, local: {}, count: 0, lastAt: 0, lastName: '', missed: 0, since: '', newest: '', stopped: false, stopAt: '', skips: [], pending: {},
+  const st = { sent: {}, local: {}, count: 0, lastAt: 0, lastName: '', missed: 0, since: '', newest: '', stopped: false, holiday: false, stopAt: '', skips: [], pending: {},
     skipStill: true, still: 0, stillBytes: 0, sentBytes: 0, day: {}, dropped: 0, droppedUnsent: 0, clock: null, gps: {}, moved: {} };
   try { Object.assign(st, JSON.parse(fs.readFileSync(FILE, 'utf-8'))); } catch {}
   function save() {
@@ -141,10 +141,16 @@ module.exports = function startSync(o) {
   // sunucusundan geçmez, SIM'in indirme hızından anlaşılır) normal kayıtların aktarımı yavaşlar. Acil kayıtlar etkilenmez.
   const TV = Object.assign({ hold: 30000, simBps: 1.2e6, camRate: 3e6, chunk: 2 * 1024 * 1024 }, o.tv);
   let tvUntil = 0, simLast = null;
+  // ---- Tatil modu: SIM kotası az (yurt dışı); normal kayıtlar kutuda bekler, yalnızca kotasız Wi-Fi ya da kabloda gider.
+  // Bağlantı türü bilinmiyorsa SIM sayılır.
+  let net = null;
+  const offSim = () => !!net && Date.now() - net.at < 20000 && net.internet && (net.via === 'wifi' || net.via === 'kablo') && net.metered === false;
+  const waitWifi = () => st.holiday && !offSim();
   const tvBusy = () => Date.now() < tvUntil;
   async function pollTv() {
     if (o.mediaOpen && o.mediaOpen()) tvUntil = Date.now() + TV.hold;
     const j = await device('/sysinfo');
+    net = j && { at: Date.now(), via: j.via, internet: j.internet === true, metered: j.metered };
     if (!j || !(j.mobileRx >= 0) || !j.ts) { simLast = null; return; }
     if (simLast && j.ts > simLast.ts && (j.mobileRx - simLast.rx) * 8000 / (j.ts - simLast.ts) > TV.simBps) tvUntil = Date.now() + TV.hold;
     simLast = { rx: j.mobileRx, ts: j.ts };
@@ -355,6 +361,7 @@ module.exports = function startSync(o) {
         if (!st.local[name]) throw new Error('silindi');
         if (!isEvent(l)) {
           if (st.stopped) throw new Error('durduruldu');
+          if (waitWifi()) throw Object.assign(new Error('tatil modu'), { yielded: true });
           if (tvBusy() && no) throw Object.assign(new Error('araçta izleniyor'), { yielded: true });   // tek bağlantı kalsın
           if (watchBusy()) throw Object.assign(new Error('kayıt izleniyor'), { yielded: true });
           if (eventWaiting()) throw Object.assign(new Error('acil kayıt önce'), { yielded: true });
@@ -471,7 +478,7 @@ module.exports = function startSync(o) {
       let cur = null;
       try {
         // Normal kayıt: önce duran görüntü mü diye bakılmış olmalı; acil kayıt sırada ya da yoldaysa bekler
-        const hold = eventWaiting() || watchBusy() || (tvBusy() && no > 0);
+        const hold = waitWifi() || eventWaiting() || watchBusy() || (tvBusy() && no > 0);
         cur = nextOf(Object.entries(st.local).filter(([name, x]) => !ups.has(name) && !watched(name) && !x.keep && (isEvent(x) || (!hold && !st.stopped && !needsCheck(x)))).map(([name, x]) => ({ name, type: x.type, next: x.next })));
         if (cur) await upload(cur.name, no);
         else if (!no && !ups.size && Date.now() - lastInfo > 60000) { lastInfo = Date.now(); await server('GET', {}); }
@@ -513,9 +520,10 @@ module.exports = function startSync(o) {
     else if (camOk == null || srvOk == null) { level = 'warn'; text = 'Kontrol ediliyor…'; }
     else if (notRecording) { level = 'bad'; text = 'Kamera yeni kayıt yazmıyor'; }
     else if (bufferFull) { level = 'warn'; text = 'Kutuda yer doldu: yeni kayıt alınamıyor'; }
+    else if (st.holiday) text = offSim() ? "Tatil modu: Wi-Fi var, bekleyen kayıtlar da gidiyor" : "Tatil modu: SIM'den yalnızca acil kayıtlar gidiyor";
     else text = [...queue.values()].some(x => !x.keep) || local.length ? 'Kayıtlar sunucuya gidiyor' : 'Bütün kayıtlar sunucuda';
     const prog = x => x && { name: x.name, done: x.done, total: x.total, speed: speed(x) };
-    return { level, text, live, stopped: st.stopped, pausedUntil: paused ? pauseUntil : 0, camera: { ok: camOk, error: camErr, at: camAt }, server: { ok: srvOk, error: srvErr },
+    return { level, text, live, stopped: st.stopped, holiday: st.holiday, holidayWait: waitWifi(), pausedUntil: paused ? pauseUntil : 0, camera: { ok: camOk, error: camErr, at: camAt }, server: { ok: srvOk, error: srvErr },
       onCamera: wifi ? !!wifi.onCamera : null, wifi, gps, onCamCount: queue.size, onBox: local.length, onBoxBytes: local.reduce((a, x) => a + x.size, 0),
       discardable: [...queue.values(), ...local].filter(x => !isEvent(x) && !x.keep).length,
       box: { dir: boxDir, free: boxFree, minFree: MIN_FREE, send: sum(local.filter(x => !isEvent(x))), event: sum(local.filter(isEvent)),
@@ -557,6 +565,7 @@ module.exports = function startSync(o) {
       if (n) { save(); console.log('Dashcam aktarım: Gönderilmeyen klasöründen ' + n + ' kayıt elle silindi'); }
       return { removed: n, bytes };
     },
+    setHoliday(on) { st.holiday = !!on; save(); console.log('Dashcam aktarım: tatil modu ' + (on ? 'açık' : 'kapalı')); },
     setSkipStill(on) { st.skipStill = !!on; save(); console.log('Dashcam aktarım: duran görüntüyü eleme ' + (on ? 'açık' : 'kapalı')); },
     refresh() { lastList = 0; },
     stop() { stopped = true; if (abort) abort('kapanıyor'); } };

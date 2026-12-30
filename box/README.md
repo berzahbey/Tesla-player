@@ -78,6 +78,9 @@ Android'in ayarlar, Bluetooth ve kurulum pencerelerinde.
   Dashcam sayfasından kapatılabilir; konum izni oradaki **GPS izni ver** düğmesiyle ya da `box-kurulum.sh` ile verilir.
 - **Acil kayıtlar** bu elemeye girmez, dakikada bir aranır ve gönderirken öne geçer; durdurulmuşken de gider.
 - **Kaydı durdur**: devam edilene kadar normal kayıtlar sunucuya gitmez; o arada çekilenler kutuda `Gönderilmeyen`'de kalır.
+- **Tatil modu** (Player'ın üst menüsünde, Box sayfasında ve ana ekran widget'ında düğme, Dashcam sayfasında onay kutusu; SIM kotası azken): SIM'den yalnızca acil kayıtlar gider,
+  diğerleri kutuda bekler. Kutu kotasız bir Wi-Fi'a ya da kabloya bağlanınca bekleyenler de gider (telefon hotspot'u kotalı
+  sayılır). Kapatılınca bekleyenler SIM'den gitmeye başlar. Kutu yeniden açılınca hatırlanır.
 - **Kaydı durdur / başlat** Player'ın üst menüsünde (Dashcam'in yanında) ve canlı görüntüde de var; canlı izlemeden bağımsızdır.
 - **Canlı izle** yalnızca düğmeyle açılır; açıkken aktarım bekler, kapanınca sürer.
 - **Kameraya bağlan** / kendiliğinden bağlanma: kutu açılınca kameranın Wi-Fi'ını (75 sn) bekler. Kamera ve hotspot birlikte
@@ -87,7 +90,7 @@ Android'in ayarlar, Bluetooth ve kurulum pencerelerinde.
 ## Ana ekran widget'ı (`BoxWidget`)
 
 Kutunun ana ekranında boş yere uzun bas → **Widget'lar** → **Tesla Player Box**. Dashcam, internet (bugün sunucuya giden
-kayıt) ve araç durumu; **Kaydı durdur / başlat** (Player'daki düğmeyle aynı, acil kayıtlar hep gider); Player, Dosyalar ve
+kayıt) ve araç durumu; **Kaydı durdur / başlat** (Player'daki düğmeyle aynı, acil kayıtlar hep gider), **Tatil modu**; Player, Dosyalar ve
 Dashcam kayıtları kısayolları. Durumu kutunun içinden 15 sn'de bir okur; widget yoksa ya da ekran kapalıysa hiç okumaz.
 
 ## Dosyalar (`/dosya`)

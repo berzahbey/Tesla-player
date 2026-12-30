@@ -42,6 +42,7 @@ final class SysInfo {
                 else if (nc.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) via = "kablo";
                 else via = "diğer";
                 o.put("internet", nc.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED));
+                o.put("metered", !nc.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED));   // telefon hotspot'u gibi kotalı ağ
                 o.put("downKbps", nc.getLinkDownstreamBandwidthKbps()).put("upKbps", nc.getLinkUpstreamBandwidthKbps());
             } else {
                 o.put("internet", false);

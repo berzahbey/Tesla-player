@@ -232,6 +232,36 @@
 
         <!-- Simge yazıyla birlikte ortada dursun diye düğme bir kutu, içinde yazı -->
         <LinearLayout
+            android:id="@+id/w_hol"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1.25"
+            android:layout_marginEnd="8dp"
+            android:background="@drawable/widget_btn"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:orientation="horizontal"
+            android:paddingStart="4dp"
+            android:paddingEnd="4dp">
+
+            <TextView
+                android:id="@+id/w_hol_l"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:drawableStart="@drawable/widget_ic_holiday"
+                android:drawablePadding="6dp"
+                android:duplicateParentState="true"
+                android:ellipsize="end"
+                android:gravity="center_vertical"
+                android:maxLines="1"
+                android:text="Tatil modu"
+                android:textColor="@color/widget_btn"
+                android:textSize="14sp" />
+        </LinearLayout>
+
+        <!-- Simge yazıyla birlikte ortada dursun diye düğme bir kutu, içinde yazı -->
+        <LinearLayout
             android:id="@+id/w_player"
             android:layout_width="0dp"
             android:layout_height="match_parent"

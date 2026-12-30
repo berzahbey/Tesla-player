@@ -3933,17 +3933,47 @@ function setupDashcamRecButton(bar, after) {
   b.hidden = true;   // durum gelene kadar (kutu dışındaki sunucuda hiç) görünmez
   const phone = currentPlatform === 'mobile' && document.body.classList.contains('box-mode');
   let stopped = null, busy = false;
+  // Tatil modu: SIM'den yalnızca acil kayıtlar gider, diğerleri kutuda bekler (soru penceresi yok: oynayan yayını dondurur)
+  const h = document.createElement('button');
+  h.id = 'dashcam-holiday-btn';
+  h.className = 'tab-btn';
+  h.style.flex = '0 0 auto';
+  h.hidden = true;
+  let holiday = null, hBusy = false;
+  const paintH = j => {
+    if (typeof j.holiday !== 'boolean') return;
+    holiday = j.holiday;
+    h.hidden = false;
+    h.textContent = '🏖\u00a0Tatil modu:\u00a0' + (holiday ? 'açık' : 'kapalı');
+    h.title = holiday ? "SIM'den yalnızca acil dashcam kayıtları gidiyor, diğerleri kutuda bekliyor" : 'Dashcam kayıtları her zamanki gibi gidiyor';
+    h.classList.toggle('on', holiday);
+    if (phone) boxRowBtn(h, '🏖', holiday ? 'Tatil açık' : 'Tatil');
+  };
+  h.addEventListener('click', async () => {
+    if (hBusy || holiday == null) return;
+    hBusy = true; h.disabled = true;
+    try {
+      const r = await fetch('/api/dashcam/holiday', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on: !holiday }) });
+      const j = await r.json();
+      if (!r.ok || j.error) throw new Error(j.error || 'HTTP ' + r.status);
+      paintH(j);
+      const w = j.box && j.box.send;
+      showToast(j.holiday ? "🏖 Tatil modu açık: SIM'den yalnızca acil kayıtlar gidiyor"
+        : 'Tatil modu kapalı' + (w && w.count ? ': bekleyen ' + w.count + ' kayıt (' + (w.bytes / 1e9).toFixed(1) + " GB) SIM'den gidiyor. Durdurmak için yeniden bas" : ''));
+    } catch (e) { showToast('Tatil modu değiştirilemedi: ' + e.message); }
+    hBusy = false; h.disabled = false;
+  });
   const paint = on => {
     stopped = on;
     b.hidden = false;
-    b.textContent = on ? '⏺ Kaydı başlat' : '⏹ Kaydı durdur';
+    b.textContent = on ? '⏺\u00a0Kaydı başlat' : '⏹\u00a0Kaydı durdur';
     b.title = on ? 'Dashcam kaydı durduruldu: sunucuya yalnızca acil kayıtlar gidiyor' : 'Dashcam kayıtları sunucuya gidiyor';
     b.classList.toggle('rec-off', on);
     if (phone) boxRowBtn(b, on ? '⏺' : '⏹', on ? 'Başlat' : 'Durdur');
   };
   const load = async () => {
     if (busy || document.hidden) return;
-    try { const r = await fetch('/api/dashcam/sync', { cache: 'no-store' }); if (!r.ok) return; const j = await r.json(); if (!busy) paint(!!j.stopped); } catch {}
+    try { const r = await fetch('/api/dashcam/sync', { cache: 'no-store' }); if (!r.ok) return; const j = await r.json(); if (!busy) paint(!!j.stopped); if (!hBusy) paintH(j); } catch {}
   };
   b.addEventListener('click', async () => {
     if (busy || stopped == null) return;
@@ -3958,6 +3988,7 @@ function setupDashcamRecButton(bar, after) {
     busy = false; b.disabled = false;
   });
   bar.insertBefore(b, after.nextSibling);
+  bar.insertBefore(h, b.nextSibling);
   load();
   setInterval(load, 10000);
   document.addEventListener('visibilitychange', load);
