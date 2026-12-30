@@ -664,12 +664,29 @@ if (BOX) {
     up.on('error', e => { if (!res.headersSent) res.status(502).json({ error: 'Kutu uygulamasına ulaşılamadı (' + e.message + ')' }); else res.end(); });
     req.on('close', () => up.destroy());
   });
+  // Kutu ekranı videosu: H.264 + (istenirse) ses, aynı saatin damgasıyla tek süren bağlantıdan
+  app.get('/api/box/screen/video', (req, res) => {
+    const audio = ['aac', 'pcm'].includes(req.query.audio) ? req.query.audio : '';
+    const up = require('http').get({ host: '127.0.0.1', port: DEVICE_PORT, path: '/screen/video?audio=' + audio, timeout: 15000 }, r => {
+      res.status(r.statusCode);
+      for (const h of ['content-type', 'content-length', 'x-stream']) if (r.headers[h]) res.setHeader(h, r.headers[h]);
+      if (res.socket) res.socket.setNoDelay(true);
+      r.on('close', () => { if (!r.complete) res.destroy(); });   // kutu akışı yarıda kesti: sayfa hemen yeniden bağlansın
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('X-Accel-Buffering', 'no');
+      if (res.flushHeaders) res.flushHeaders();
+      r.pipe(res);
+    });
+    up.on('timeout', () => up.destroy(new Error('zaman aşımı')));
+    up.on('error', e => { if (!res.headersSent) res.status(502).json({ error: 'Kutu uygulamasına ulaşılamadı (' + e.message + ')' }); else res.end(); });
+    req.on('close', () => up.destroy());
+  });
   // Son ekran karesi (JPEG); ?since=N: daha yenisi gelene kadar kısa süre bekler
   app.get('/api/box/screen/frame', (req, res) => {
     const since = parseInt(req.query.since, 10) || 0;
     const up = require('http').get({ host: '127.0.0.1', port: DEVICE_PORT, path: '/screen/frame?since=' + since, timeout: 10000 }, r => {
       res.status(r.statusCode);
-      for (const h of ['content-type', 'content-length', 'x-seq', 'x-w', 'x-h']) if (r.headers[h]) res.setHeader(h, r.headers[h]);
+      for (const h of ['content-type', 'content-length', 'x-seq', 'x-w', 'x-h', 'x-pts', 'x-box-ms']) if (r.headers[h]) res.setHeader(h, r.headers[h]);
       res.setHeader('Cache-Control', 'no-store');
       r.pipe(res);
     });

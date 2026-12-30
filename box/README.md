@@ -111,8 +111,13 @@ tarayıcıda açar. Dokunarak (Tesla, telefon) ya da fareyle (PC, Mac) kullanıl
   doğrudan klavyeyle de yazılır; Esc = Geri)
 - **Kapat** paylaşmayı bitirir; 3 dakika kimse bakmazsa kendiliğinden kapanır
 
-Görüntü Android'in ekran paylaşma özelliğiyle alınır (JPEG kareler, canvas'a çizilir: araç hareket hâlindeyken de
-görünür). Dokunmayı **Otomatik onay** erişilebilirlik hizmeti uygular. Android'in "ekranı paylaş" penceresine
+Görüntü Android'in ekran paylaşma özelliğiyle alınır. https ile açılınca (box.dedplay.nl) ekran donanımla **H.264 video**
+olarak kodlanır (`ScreenVideo.java`, `/screen/video`), sayfa WebCodecs ile beklemeden çizer; ses açıkken ve 4 sn'dir
+dokunulmamışken görüntü sesle eşlenir. Video olmuyorsa (http adresi, eski tarayıcı, kodlayıcı hatası, aynı anda JPEG ile
+izleyen başka cihaz) tek tek **JPEG** yoluna dönülür (canvas'a çizilir: araç hareket hâlindeyken de görünür); **Video**
+düğmesi elle değiştirir. Üstteki satır gecikmeyi gösterir: `gecikme 150 ms (kutu 40, yol 110)` = çizilen kare kaç ms
+eski, bunun ne kadarı kutuda ne kadarı yolda geçti.
+Dokunmayı **Otomatik onay** erişilebilirlik hizmeti uygular. Android'in "ekranı paylaş" penceresine
 Otomatik onay basar; `box-kurulum.sh` ile verilen **PROJECT_MEDIA** izniyle pencere hiç çıkmaz (Android 13 ve öncesi).
 Kopya korumalı uygulamalarda (Netflix vb.) görüntü siyah gelir.
 

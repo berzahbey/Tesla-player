@@ -8,6 +8,7 @@ import android.media.AudioAttributes;
 import android.media.AudioFormat;
 import android.media.AudioPlaybackCaptureConfiguration;
 import android.media.AudioRecord;
+import android.media.AudioTimestamp;
 import android.media.projection.MediaProjection;
 import android.os.Build;
 import android.util.Log;
@@ -32,7 +33,13 @@ final class AudioCap {
     private static final String TAG = "TeslaPlayerBox";
     static final int RATE = 48000;
     private static final int CHUNK = 3840; // 20 ms
-    private static final List<BlockingQueue<byte[]>> subs = new CopyOnWriteArrayList<>();
+    /** Yakalanan ses parçası; ptsUs: ilk örneğin zamanı (ekran videosunun damgalarıyla aynı saat, System.nanoTime) */
+    static final class Chunk {
+        final byte[] data; final long ptsUs;
+        Chunk(byte[] data, long ptsUs) { this.data = data; this.ptsUs = ptsUs; }
+    }
+    static final class Sub { final BlockingQueue<Chunk> q = new ArrayBlockingQueue<>(50); }
+    private static final List<Sub> subs = new CopyOnWriteArrayList<>();
     private static Thread thread;
     private static volatile AudioRecord rec;
 
@@ -41,6 +48,17 @@ final class AudioCap {
     static boolean hasPermission(Context c) {
         return Build.VERSION.SDK_INT < 23 || c.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
     }
+
+    static boolean running() { return rec != null; }
+
+    static Sub subscribe(Context c) throws Exception {
+        Sub s = new Sub();
+        subs.add(s);
+        try { ensure(c); } catch (Exception e) { subs.remove(s); throw e; }
+        return s;
+    }
+
+    static void unsubscribe(Sub s) { subs.remove(s); }
 
     private static synchronized void ensure(Context c) throws Exception {
         if (Build.VERSION.SDK_INT < 29) throw new Exception("Kutunun sesi için Android 10 veya üstü gerekli");
@@ -81,11 +99,22 @@ final class AudioCap {
         Log.i(TAG, "Kutunun sesi yakalanıyor");
         thread = new Thread(() -> {
             byte[] buf = new byte[CHUNK];
-            long idleSince = 0;
+            long idleSince = 0, frames = 0, baseUs = Long.MIN_VALUE;
+            AudioTimestamp ts = new AudioTimestamp();
             try {
                 while (rec == r && Screen.running()) {
                     int n = r.read(buf, 0, buf.length);
                     if (n <= 0) { try { Thread.sleep(10); } catch (InterruptedException e) { break; } continue; }
+                    // Damga: örnek sayısıyla düzgün ilerler; gerçek saatten 60 ms'den çok ayrılırsa yeniden ayarlanır
+                    long posUs = frames * 1_000_000L / RATE;
+                    frames += n / 4;
+                    long realUs;
+                    if (r.getTimestamp(ts, AudioTimestamp.TIMEBASE_MONOTONIC) == AudioRecord.SUCCESS && ts.nanoTime > 0) {
+                        realUs = ts.nanoTime / 1000 - ts.framePosition * 1_000_000L / RATE;
+                    } else {
+                        realUs = System.nanoTime() / 1000 - frames * 1_000_000L / RATE;
+                    }
+                    if (baseUs == Long.MIN_VALUE || Math.abs(realUs - baseUs) > 60_000) baseUs = realUs;
                     if (subs.isEmpty()) {
                         long now = System.currentTimeMillis();
                         if (idleSince == 0) idleSince = now;
@@ -93,9 +122,9 @@ final class AudioCap {
                         continue;
                     }
                     idleSince = 0;
-                    byte[] copy = Arrays.copyOf(buf, n);
-                    for (BlockingQueue<byte[]> q : subs) {
-                        if (!q.offer(copy)) { q.clear(); q.offer(copy); }
+                    Chunk copy = new Chunk(Arrays.copyOf(buf, n), baseUs + posUs);
+                    for (Sub s : subs) {
+                        if (!s.q.offer(copy)) { s.q.clear(); s.q.offer(copy); }
                     }
                 }
             } finally {
@@ -110,8 +139,9 @@ final class AudioCap {
 
     /** GET /screen/audio : süren ham PCM akışı (bağlantı kapanana kadar). */
     static void stream(Context c, OutputStream os) throws Exception {
+        Sub sub;
         try {
-            ensure(c);
+            sub = subscribe(c);
         } catch (Exception e) {
             boolean perm = "perm".equals(e.getMessage());
             byte[] b = new JSONObject().put("error", perm ? "Ses izni isteniyor, birkaç saniye içinde açılacak" : e.getMessage())
@@ -121,21 +151,19 @@ final class AudioCap {
             os.write(b);
             return;
         }
-        BlockingQueue<byte[]> q = new ArrayBlockingQueue<>(50);
-        subs.add(q);
         try {
             os.write(("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nX-Rate: " + RATE
                     + "\r\nX-Channels: 2\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.UTF_8));
             os.flush();
             byte[] silence = new byte[CHUNK];
             while (Screen.running()) {
-                byte[] b = q.poll(1, TimeUnit.SECONDS);
-                os.write(b != null ? b : silence); // sessizlik: bağlantı canlı kalsın
+                Chunk b = sub.q.poll(1, TimeUnit.SECONDS);
+                os.write(b != null ? b.data : silence); // sessizlik: bağlantı canlı kalsın
                 os.flush();
                 Screen.touch();
             }
         } finally {
-            subs.remove(q);
+            unsubscribe(sub);
         }
     }
 }

@@ -15,6 +15,7 @@ import android.os.PowerManager;
 import android.util.DisplayMetrics;
 import android.util.Log;
 import android.view.Display;
+import android.view.Surface;
 import android.view.WindowManager;
 
 import org.json.JSONObject;
@@ -46,6 +47,7 @@ final class Screen {
     private static Context app;
 
     private static volatile byte[] jpeg;
+    private static volatile long jpegNs = 0;   // karenin yakalandığı an (System.nanoTime)
     private static volatile int seq = 0;
     private static volatile int frameW = 0, frameH = 0;
     private static volatile long lastClient = 0, lastEncode = 0;
@@ -57,7 +59,69 @@ final class Screen {
     private static volatile boolean encodeScheduled = false;
     private static Bitmap scratch;
 
+    // Gerçek video (ScreenVideo) açıkken ekran kodlayıcıya verilir, JPEG yolu durur. Aynı anda yalnızca biri çalışır:
+    // Android 14+ bir izinle tek bir sanal ekrana izin veriyor.
+    private static final Object outLock = new Object();
+    private static volatile Surface videoOut;
+    private static volatile long lastJpegReq = 0;
+
     private Screen() {}
+
+    static long lastJpegRequest() { return lastJpegReq; }
+
+    /** Ekran görüntüsünü video kodlayıcının yüzeyine çevirir. false: ekran kapalı */
+    static boolean videoAttach(Surface s, int w, int h, int dpi) {
+        synchronized (outLock) {
+            VirtualDisplay d = display;
+            if (projection == null || d == null) return false;
+            videoOut = s;
+            d.resize(w, h, dpi);
+            d.setSurface(s);
+            frameW = w;
+            frameH = h;
+            synchronized (lock) { jpeg = null; }   // JPEG'e dönülünce eski görüntü gösterilmesin
+            return true;
+        }
+    }
+
+    /** Video bitti: ekran yine JPEG yoluna. */
+    static void videoDetach(Surface s) {
+        synchronized (outLock) {
+            if (videoOut != s) return;
+            videoOut = null;
+            VirtualDisplay d = display;
+            if (d != null) try { d.setSurface(null); } catch (Throwable ignored) {}
+        }
+        Handler h = handler;
+        if (h != null) h.post(Screen::backToJpeg);
+    }
+
+    private static void backToJpeg() {
+        synchronized (outLock) {
+            if (videoOut != null || projection == null || display == null || reader == null) return;
+            try {
+                int[] sz = frameSize();
+                if (reader.getWidth() != sz[0] || reader.getHeight() != sz[1]) newReader(sz);
+                else {
+                    display.resize(sz[0], sz[1], sz[2]);
+                    display.setSurface(reader.getSurface());
+                }
+                frameW = sz[0];
+                frameH = sz[1];
+            } catch (Throwable e) { Log.w(TAG, "Ekran JPEG'e dönemedi", e); }
+        }
+    }
+
+    /** Yeni boyutta okuyucu açar, display'i ona geçirir, sonra eskisini kapatır. */
+    private static void newReader(int[] sz) {
+        ImageReader old = reader;
+        if (held != null) { held.close(); held = null; }
+        reader = ImageReader.newInstance(sz[0], sz[1], PixelFormat.RGBA_8888, 3);
+        reader.setOnImageAvailableListener(Screen::onImage, handler);
+        display.resize(sz[0], sz[1], sz[2]);
+        display.setSurface(reader.getSurface());
+        if (old != null) old.close();
+    }
 
     static boolean running() { return projection != null; }
 
@@ -113,6 +177,7 @@ final class Screen {
                 .put("error", error)
                 .put("w", frameW).put("h", frameH).put("seq", seq)
                 .put("touch", AutoConfirmService.instance != null)
+                .put("now", System.nanoTime() / 1000)   // sayfa gecikmeyi ölçmek için saatini buna göre ayarlar
                 .put("live", android.os.Build.VERSION.SDK_INT >= 26);   // canlı dokunma (parmağı takip eden)
     }
 
@@ -154,6 +219,8 @@ final class Screen {
     static synchronized void end() {
         MediaProjection p = projection;
         projection = null;
+        videoOut = null;
+        ScreenVideo.kick();
         try { if (display != null) display.release(); } catch (Throwable ignored) {}
         display = null;
         try { if (p != null) p.stop(); } catch (Throwable ignored) {}
@@ -181,7 +248,7 @@ final class Screen {
     }
 
     /** Ekranın gerçek boyutu, uzun kenar en fazla MAX_SIDE olacak şekilde küçültülmüş: {w, h, dpi} */
-    private static int[] frameSize() {
+    static int[] frameSize() {
         WindowManager wm = (WindowManager) app.getSystemService(Context.WINDOW_SERVICE);
         DisplayMetrics m = new DisplayMetrics();
         //noinspection deprecation
@@ -210,21 +277,17 @@ final class Screen {
             stop(app);
             return;
         }
-        try {
-            int[] sz = frameSize();
-            if (sz[0] != frameW || sz[1] != frameH) {
-                ImageReader old = reader;
-                if (held != null) { held.close(); held = null; }
-                reader = ImageReader.newInstance(sz[0], sz[1], PixelFormat.RGBA_8888, 3);
-                reader.setOnImageAvailableListener(Screen::onImage, handler);
-                display.resize(sz[0], sz[1], sz[2]);
-                display.setSurface(reader.getSurface());
-                frameW = sz[0];
-                frameH = sz[1];
-                if (old != null) old.close();
-                Log.i(TAG, "Ekran döndü: " + frameW + "x" + frameH);
-            }
-        } catch (Throwable e) { Log.w(TAG, "Ekran boyutu", e); }
+        synchronized (outLock) {
+            try {
+                int[] sz = frameSize();
+                if (videoOut == null && (sz[0] != frameW || sz[1] != frameH)) {   // videoda boyutu ScreenVideo izler
+                    newReader(sz);
+                    frameW = sz[0];
+                    frameH = sz[1];
+                    Log.i(TAG, "Ekran döndü: " + frameW + "x" + frameH);
+                }
+            } catch (Throwable e) { Log.w(TAG, "Ekran boyutu", e); }
+        }
         h.postDelayed(Screen::watch, 2000);
     }
 
@@ -267,6 +330,7 @@ final class Screen {
             if (out != scratch) out.recycle();
             synchronized (lock) {
                 jpeg = bo.toByteArray();
+                jpegNs = img.getTimestamp();
                 frameW = w;
                 frameH = h;
                 seq++;
@@ -282,7 +346,8 @@ final class Screen {
 
     /** GET /screen/frame?since=N : N'den yeni kare gelene kadar en fazla 1,5 sn bekler, JPEG döner. */
     static void writeFrame(OutputStream os, int since) throws Exception {
-        lastClient = System.currentTimeMillis();
+        lastClient = lastJpegReq = System.currentTimeMillis();
+        if (videoOut != null) ScreenVideo.kick();   // bu cihaz video oynatamıyor: ekran herkes için JPEG'e döner
         if (projection == null) {
             byte[] b = new JSONObject().put("error", "Ekran kapalı").put("running", false).toString().getBytes(StandardCharsets.UTF_8);
             os.write(("HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: "
@@ -292,6 +357,7 @@ final class Screen {
         }
         byte[] img;
         int s;
+        long ns;
         synchronized (lock) {
             long end = System.currentTimeMillis() + 1500;
             while (seq <= since && projection != null) {
@@ -301,6 +367,7 @@ final class Screen {
             }
             img = jpeg;
             s = seq;
+            ns = jpegNs;
         }
         if (img == null || s <= since) {
             os.write(("HTTP/1.1 204 No Content\r\nX-Seq: " + s + "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n")
@@ -308,7 +375,7 @@ final class Screen {
             return;
         }
         os.write(("HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\nContent-Length: " + img.length + "\r\nX-Seq: " + s
-                + "\r\nX-W: " + frameW + "\r\nX-H: " + frameH + "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n")
+                + "\r\nX-Pts: " + ns / 1000 + "\r\nX-Box-Ms: " + (System.nanoTime() - ns) / 1_000_000 + "\r\nX-W: " + frameW + "\r\nX-H: " + frameH + "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n")
                 .getBytes(StandardCharsets.UTF_8));
         os.write(img);
     }
@@ -319,7 +386,8 @@ final class Screen {
      * ardından o uzunlukta JPEG. Yeni kare 1 sn gelmezse uzunluk 0'lı başlık (canlı tutma) yollanır, bağlantı kopmasın.
      */
     static void writeStream(OutputStream os) throws Exception {
-        lastClient = System.currentTimeMillis();
+        lastClient = lastJpegReq = System.currentTimeMillis();
+        if (videoOut != null) ScreenVideo.kick();
         if (projection == null) {
             byte[] b = new JSONObject().put("error", "Ekran kapalı").put("running", false).toString().getBytes(StandardCharsets.UTF_8);
             os.write(("HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: "
@@ -347,7 +415,7 @@ final class Screen {
                 w = frameW;
                 h = frameH;
             }
-            lastClient = System.currentTimeMillis();
+            lastClient = lastJpegReq = System.currentTimeMillis();
             int len = (img != null && s > sent) ? img.length : 0;
             if (len > 0) sent = s;
             hdr[0] = (byte) (len >>> 24); hdr[1] = (byte) (len >>> 16); hdr[2] = (byte) (len >>> 8); hdr[3] = (byte) len;

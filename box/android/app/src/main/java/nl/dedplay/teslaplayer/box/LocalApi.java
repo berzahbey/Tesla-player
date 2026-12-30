@@ -67,6 +67,7 @@ final class LocalApi {
     private static void handle(Context c, Socket s) {
         try (Socket sock = s) {
             sock.setSoTimeout(15000);
+            sock.setTcpNoDelay(true);   // küçük paketler (kare başlığı, dokunma cevabı) bekletilmesin
             InputStream in = new BufferedInputStream(sock.getInputStream());
             String reqLine = readLine(in);
             String[] parts = reqLine.split(" ");
@@ -86,6 +87,13 @@ final class LocalApi {
                 sock.setSoTimeout(0);
                 OutputStream os = sock.getOutputStream();
                 try { AudioCap.stream(c, os); } catch (java.io.IOException ignored) { /* dinleyen ayrıldı */ }
+                return;
+            }
+            // Kutu ekranı videosu: H.264 + ses, tek süren akış
+            if ("/screen/video".equals(uri.getPath())) {
+                sock.setSoTimeout(0);
+                OutputStream os = sock.getOutputStream();
+                try { ScreenVideo.stream(c, os, uri.getQueryParameter("audio")); } catch (java.io.IOException ignored) { /* izleyen ayrıldı */ }
                 return;
             }
             // Kutu ekranı karesi: JSON değil, doğrudan JPEG
@@ -137,21 +145,74 @@ final class LocalApi {
     private static JSONObject screenInput(JSONObject r) throws Exception {
         AutoConfirmService s = AutoConfirmService.instance;
         if (s == null) throw new Exception("Dokunma için kutuda \"Otomatik onay\" (erişilebilirlik) açık olmalı");
+        if (r.has("ev")) return inputs.run(s, r);
+        String res = inputOne(s, r, false);
+        if (!"ok".equals(res)) throw new Exception(res);
+        return new JSONObject().put("ok", true);
+    }
+
+    /**
+     * Ekran sayfasının komut kuyruğu: sayfa öncekinin cevabını beklemeden yollar {sid, n, ev:[...]}. İstekler yolda
+     * birbirini geçebilir; burada n sırasına göre uygulanır. Eksik olan 400 ms içinde gelmezse beklenmez.
+     */
+    private static final class Inputs {
+        private final java.util.LinkedHashMap<String, Integer> next = new java.util.LinkedHashMap<>();
+
+        synchronized JSONObject run(AutoConfirmService s, JSONObject r) throws Exception {
+            String sid = r.getString("sid");
+            int n = r.getInt("n");
+            if (!next.containsKey(sid)) {
+                if (next.size() >= 8) next.remove(next.keySet().iterator().next());
+                next.put(sid, 1);
+            }
+            long end = System.currentTimeMillis() + 400;
+            while (n > want(sid)) {
+                long left = end - System.currentTimeMillis();
+                if (left <= 0) break;
+                wait(left);
+            }
+            boolean late = n < want(sid);   // beklenmeden geçilmiş: eski hareketi uygulama, ama "bırak" kaybolmasın
+            if (!late) next.put(sid, n + 1);
+            String err = null;
+            try {
+                org.json.JSONArray ev = r.getJSONArray("ev");
+                for (int i = 0; i < ev.length(); i++) {
+                    JSONObject e = ev.getJSONObject(i);
+                    if (late && "live".equals(e.optString("type")) && !"up".equals(e.optString("phase"))) continue;
+                    String res = inputOne(s, e, true);
+                    if (!"ok".equals(res)) err = res;
+                }
+            } finally { notifyAll(); }
+            if (err != null) throw new Exception(err);
+            return new JSONObject().put("ok", true);
+        }
+
+        private int want(String sid) { Integer v = next.get(sid); return v == null ? 0 : v; }
+    }
+    private static final Inputs inputs = new Inputs();
+
+    // Android yeni bir dokunma hareketi başlayınca sürmekte olanı iptal eder: kuyrukta (q) her hareketin bitmesi beklenir
+    private static String inputOne(AutoConfirmService s, JSONObject r, boolean q) throws Exception {
         String t = r.optString("type");
+        boolean live = "live".equals(t);
+        if (q && (!live || "down".equals(r.optString("phase")))) {
+            for (int i = 0; i < 20 && !s.liveIdle(); i++) Thread.sleep(10);
+        }
         String res;
+        long busy = 0;
         switch (t) {
-            case "tap": res = s.tap(r.getDouble("x"), r.getDouble("y"), 90); break;
-            case "double": res = s.doubleTap(r.getDouble("x"), r.getDouble("y")); break;
-            case "long": res = s.tap(r.getDouble("x"), r.getDouble("y"), 800); break;
-            case "live": res = s.live(r.optString("phase"), r.getDouble("x"), r.getDouble("y")); break;
+            case "tap": res = s.tap(r.getDouble("x"), r.getDouble("y"), q ? 60 : 90); busy = 60; break;
+            case "double": res = s.doubleTap(r.getDouble("x"), r.getDouble("y")); busy = 240; break;
+            case "long": res = s.tap(r.getDouble("x"), r.getDouble("y"), 800); busy = 800; break;
+            case "live": res = s.live(r.optString("phase"), r.getDouble("x"), r.getDouble("y"), r.optLong("t")); break;
             case "drag": res = s.drag(r.getDouble("x1"), r.getDouble("y1"), r.getDouble("x2"), r.getDouble("y2"), r.optLong("hold", 700), r.optLong("ms", 600)); break;
-            case "swipe": res = s.swipe(r.getDouble("x1"), r.getDouble("y1"), r.getDouble("x2"), r.getDouble("y2"), r.optLong("ms", 300)); break;
+            case "swipe": res = s.swipe(r.getDouble("x1"), r.getDouble("y1"), r.getDouble("x2"), r.getDouble("y2"), r.optLong("ms", 300)); busy = Math.min(r.optLong("ms", 300), 1500); break;
             case "key": res = s.key(r.optString("key")); break;
             case "text": res = s.text(r.has("text") ? r.optString("text") : null, r.optBoolean("back"), r.optBoolean("enter")); break;
             default: throw new Exception("Bilinmeyen komut");
         }
-        if (!"ok".equals(res)) throw new Exception(res);
-        return new JSONObject().put("ok", true);
+        if (q && busy > 0 && "ok".equals(res)) Thread.sleep(busy + 15);
+        return res;
     }
 
     private static JSONObject ok(String msg) throws Exception {
@@ -242,6 +303,7 @@ final class LocalApi {
             }
             case "/camrelay": return ok(CamRelay.start(c, req.optString("host")));
             case "/screen/input": return screenInput(req);
+            case "/screen/rate": ScreenVideo.rate(req.optInt("kbps", 2500)); return new JSONObject().put("ok", true);
             // Node (airplay.js) AirPlay alıcısını açmadan önce hizmetini kurdurur
             case "/airplay/ensure": return ok(AirPlayService.ensure(c));
             case "/gps/ask": return ok(Gps.ask(c));

@@ -13,7 +13,7 @@
   .bar button.on { background: #2d6cdf; }
   .bar .stop { background: #6a2424; }
   .bar .sp { flex: 1; }
-  #st { font-size: 15px; color: #aaa; padding: 0 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40vw; }
+  #st { font-size: 15px; color: #aaa; padding: 0 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 60vw; }
   #kb { display: none; gap: 8px; padding: 0 8px 8px; background: #161616; }
   #kb.on { display: flex; }
   #kb input { flex: 1; font-size: 20px; padding: 0 14px; min-height: 52px; border-radius: 10px; border: 1px solid #333; background: #0b0b0b; color: #fff; }
@@ -38,6 +38,7 @@
   <button data-key="notifications">Bildirimler</button>
   <button id="kb-btn">Klavye</button>
   <button id="snd-btn" title="Kutuda çalan sesi bu cihazdan çal">Ses</button>
+  <button id="vid-btn" title="Açık: akıcı gerçek video. Kapalı: tek tek resim (eski yöntem)" style="display:none">Video</button>
   <span id="st"></span>
   <span class="sp"></span>
   <button class="stop" id="stop-btn">Kapat</button>
@@ -55,12 +56,14 @@
 </div>
 <script>
 'use strict';
+const sleep = ms => new Promise(r => setTimeout(r, ms));
 const cv = document.getElementById('cv');
 const ctx = cv.getContext('2d');
 const msgEl = document.getElementById('msg');
 const stEl = document.getElementById('st');
 const warnEl = document.getElementById('warn');
-let errUntil = 0;
+let errUntil = 0, lastInputAt = 0;
+let audio = null;   // açık ses: { ac, inVideo } video akışının içinde, { ac, ctrl, … } ayrı akış
 let seq = 0, imgW = 0, imgH = 0, live = true, gotFrame = false, frames = 0, lastFpsAt = Date.now();
 let rect = { x: 0, y: 0, w: 1, h: 1 }; // görüntünün kanvastaki yeri (CSS pikseli)
 
@@ -114,82 +117,400 @@ function decode(blob) {
   });
 }
 
-// ---- Görüntü akışı (tek bağlantı) ----
-// Kutu /screen/stream'i destekliyorsa kareler tek bir süren bağlantıdan ardı ardına gelir: her kare için
-// ayrı istek yoktur, bu yüzden hotspot üzerinden belirgin biçimde daha akıcıdır. Kutu eski sürümse ya da
-// akış koparsa, tek tek kare isteyen eski yola (frameLoop) düşülür.
-async function videoLoop() {
-  if (await streamLoop()) return;
-  frameLoop();
+// ---- Gecikme ölçümü ----
+// Kutu her karenin yakalandığı anı kendi saatiyle yazar. Kutunun saati /screen/status ile bu sayfanınkine eşlenir (en kısa
+// gidiş-dönüşlü ölçüm sayılır); böylece çizilen karenin kaç ms eski olduğu ve bunun ne kadarının kutuda geçtiği bilinir.
+let clockOff = null, clockRtt = 1e9, ages = [], boxes = [];   // clockOff: kutu saati - sayfa saati (sn)
+async function syncClock() {
+  try {
+    const t0 = performance.now(), s = await api('/screen/status'), t1 = performance.now();
+    if (!s.now) return;
+    clockRtt += 2;                                   // eski ölçüm yavaşça geçersizleşsin
+    if (t1 - t0 <= clockRtt) { clockRtt = t1 - t0; clockOff = s.now / 1e6 - (t0 + t1) / 2000; }
+  } catch (e) {}
+}
+(async () => { for (let i = 0; live; i++) { if (gotFrame && !document.hidden) await syncClock(); await sleep(i < 8 ? 700 : 10000); } })();
+function measured(pts, boxMs) {                        // pts sn; kare az önce çizildi
+  if (clockOff === null) return;
+  const age = (performance.now() / 1000 + clockOff - pts) * 1000;
+  if (age > -50 && age < 5000) { ages.push(Math.max(0, age)); boxes.push(boxMs); }
+}
+const median = a => a.slice().sort((x, y) => x - y)[a.length >> 1];
+let delayText = '';
+function delayInfo() {
+  if (ages.length) {
+    const g = Math.round(median(ages)), k = Math.min(g, Math.round(median(boxes)));
+    delayText = ` · gecikme ${g} ms (kutu ${k}, yol ${g - k})`;
+    ages = []; boxes = [];
+  }
+  return delayText;
 }
 
-// true: frameLoop'a DÜŞME (akış yeniden başlatıldı ya da sayfa kapanıyor). false: frameLoop'a düş.
-async function streamLoop() {
-  let r;
-  try {
-    r = await fetch('/api/box/screen/stream', { cache: 'no-store' });
-  } catch (e) { return false; }
-  if (r.status === 503) { gotFrame = false; msg('Kutunun ekranı yeniden açılıyor…'); await start(true); return true; }
-  if (!r.ok || !r.body || !r.body.getReader) return false;
-  const reader = r.body.getReader();
-  let buf = new Uint8Array(0);
-  async function pull() {
-    const { done, value } = await reader.read();
-    if (done || !value) return false;
-    const z = new Uint8Array(buf.length + value.length);
-    z.set(buf); z.set(value, buf.length);
-    buf = z;
-    return true;
-  }
-  try {
-    while (live) {
-      if (document.hidden) { await sleep(300); }
-      // Başlık 12 bayt: uzunluk(4) seq(4) en(2) boy(2), ardından o uzunlukta JPEG. uzunluk 0 = canlı tutma.
-      while (buf.length < 12) { if (!await pull()) return false; }
-      const dv = new DataView(buf.buffer, buf.byteOffset, 12);
-      const len = dv.getUint32(0), s = dv.getUint32(4), w = dv.getUint16(8), h = dv.getUint16(10);
-      while (buf.length < 12 + len) { if (!await pull()) return false; }
-      const payload = buf.slice(12, 12 + len);
-      buf = buf.slice(12 + len);
-      if (len > 0 && !document.hidden) {
-        seq = s; imgW = w; imgH = h;
-        const img = await decode(new Blob([payload], { type: 'image/jpeg' }));
-        if (lastImg && lastImg.close && lastImg !== img) { try { lastImg.close(); } catch (e) {} }
-        draw(img);
-        frames++;
-        if (!gotFrame) { gotFrame = true; msg(''); }
-      }
-      tickFps();
+// ---- Gerçek video ----
+// Kutu ekranı donanımla H.264'e kodlar, ses de aynı bağlantıdan aynı saatin damgasıyla gelir (/screen/video).
+// Burada WebCodecs ile çözülür. Öncelik çabuk tepki: kare çözülür çözülmez çizilir, tampon yoktur. Yalnızca ses açıkken
+// ve birkaç saniyedir dokunulmamışken (film izlerken) görüntü sesle eşlenir; ilk dokunuşta yine beklemeden çizilir.
+// WebCodecs yalnızca https'te var (box.dedplay.nl). Yoksa, kapalıysa ya da kutu videoyu açamazsa frameLoop (tek tek JPEG).
+const vidBtn = document.getElementById('vid-btn');
+const canVideo = !!(window.VideoDecoder && window.EncodedVideoChunk && window.ReadableStream);
+let videoPref = true;
+try { videoPref = localStorage.getItem('ekranVideo') !== '0'; } catch (e) {}
+let vs = null;             // açık video akışı
+let videoWorked = false;   // bu sayfada video en az bir kez göründü: kopunca JPEG'e düşme, yeniden bağlan
+let videoMode = false;     // video döngüsü çalışıyor (ses onun içinden gelir)
+let loopGen = 0;           // aynı anda tek görüntü döngüsü çalışsın
+
+function showVidBtn() {
+  vidBtn.style.display = canVideo ? '' : 'none';
+  vidBtn.classList.toggle('on', videoPref);
+}
+showVidBtn();
+vidBtn.addEventListener('click', () => {
+  videoPref = !videoPref;
+  try { localStorage.setItem('ekranVideo', videoPref ? '1' : '0'); } catch (e) {}
+  showVidBtn();
+  runScreen();
+});
+
+// Görüntü döngüsünü (yeniden) başlatır: önce video, olmazsa JPEG
+function runScreen() {
+  const gen = ++loopGen;
+  if (vs) vs.stop();
+  if (canVideo && videoPref) videoLoop(gen); else jpegLoop(gen);
+}
+function jpegLoop(gen) {
+  videoMode = false;
+  // Ses açıksa eski ayrı ses akışına geç
+  if (audio && audio.inVideo) { const ac = audio.ac; audio = null; audioOn(ac); }
+  frameLoop(gen);
+}
+
+async function videoLoop(gen) {
+  videoMode = true;
+  // Ses eski yolla açıksa (JPEG'den dönüş) video akışına taşı
+  if (audio && !audio.inVideo) { try { audio.ctrl.abort(); } catch (e) {} audio = { ac: audio.ac, inVideo: true }; }
+  let bad = 0, busy = 0, quick = 0;
+  while (live && gen === loopGen) {
+    if (document.hidden && !audio) { await sleep(300); continue; }   // arka planda SIM harcanmasın
+    const t0 = Date.now();
+    const why = await videoStream();
+    if (!live || gen !== loopGen) return;
+    if (why === 'again') {
+      quick = Date.now() - t0 < 1500 ? quick + 1 : 0;
+      if (quick >= 6) break;                         // hemen hemen her açılışta hata: video bu tarayıcıda yürümüyor
+      continue;
     }
-  } catch (e) {
-    if (!live) return true;
-    return false;   // akış koptu: frameLoop devralsın (gerekirse yeniden açar)
+    if (why === 'closed') { gotFrame = false; msg('Kutunun ekranı yeniden açılıyor…'); await start(true); return; }
+    if (why === 'busy' && ++busy < 2) { await sleep(2200); continue; }
+    if (why === 'busy' || why === 'no') break;
+    // Bağlantı koptu
+    if (Date.now() - t0 > 20000) bad = 0;
+    bad++;
+    if (!videoWorked && bad >= 3) break;
+    if (bad >= 4) msg('Kutuya ulaşılamıyor, yeniden deneniyor…');
+    await sleep(Math.min(3000, 400 * bad));
   }
-  return true;
+  if (live && gen === loopGen) jpegLoop(gen);
 }
 
-// Durum çubuğundaki kare/sn sayacı (hem akış hem frameLoop kullanır)
+// H.264 kodlayıcının profil/seviyesi SPS'ten okunur: "avc1.PPCCLL"
+function h264Codec(u) {
+  for (let i = 0; i + 6 < u.length && i < 512; i++) {
+    if (u[i] === 0 && u[i + 1] === 0 && u[i + 2] === 1 && (u[i + 3] & 31) === 7) {
+      return 'avc1.' + [u[i + 4], u[i + 5], u[i + 6]].map(x => x.toString(16).padStart(2, '0')).join('');
+    }
+  }
+  return null;
+}
+// Kodlayıcı B-kare üretmiyor ama çoğu Android kodlayıcısı bunu SPS'e yazmıyor. Yazmayınca tarayıcı "sırası değişen kare
+// gelebilir" deyip birkaç kareyi elinde tutuyor: ekranda her dokunuş birkaç kare geç görünür. Burada SPS'in sonuna
+// "yeniden sıralama yok" (VUI bitstream_restriction, max_num_reorder_frames = 0) yazılır.
+function spsNoReorder(nal) {                           // nal: başlangıç kodu olmadan SPS; değişmiş halini döner
+  const src = [];
+  for (let i = 0; i < nal.length; i++) { if (i > 2 && nal[i] === 3 && !nal[i - 1] && !nal[i - 2]) continue; src.push(nal[i]); }
+  let pos = 0;
+  const out = [];                                      // bitler
+  const bit = () => { const b = (src[pos >> 3] >> (7 - (pos & 7))) & 1; if (pos++ >= src.length * 8) throw new Error('SPS kısa'); return b; };
+  const u = n => { let v = 0; while (n--) { const b = bit(); out.push(b); v = v * 2 + b; } return v; };
+  const ue = () => { let z = 0; while (!u(1)) if (++z > 31) throw new Error('SPS bozuk'); return z ? 2 ** z - 1 + u(z) : 0; };
+  const putUe = v => { const b = (v + 1).toString(2); out.push(...'0'.repeat(b.length - 1) + b); };
+  u(8);
+  const profile = u(8); u(16); ue();
+  if ([100, 110, 122, 244, 44, 83, 86, 118, 128].includes(profile)) {
+    const chroma = ue();
+    if (chroma === 3) u(1);
+    ue(); ue(); u(1);
+    if (u(1)) for (let i = 0; i < (chroma === 3 ? 12 : 8); i++) if (u(1)) {
+      let last = 8, nx = 8;
+      for (let j = 0; j < (i < 6 ? 16 : 64); j++) {
+        if (nx) { const k = ue(); nx = (last + (k & 1 ? (k + 1) / 2 : -k / 2) + 256) % 256; }
+        last = nx || last;
+      }
+    }
+  }
+  ue();
+  const poc = ue();
+  if (poc === 0) ue(); else if (poc === 1) { u(1); ue(); ue(); const n = ue(); for (let i = 0; i < n; i++) ue(); }
+  const refs = ue(); u(1); ue(); ue();
+  if (!u(1)) u(1);
+  u(1);
+  if (u(1)) { ue(); ue(); ue(); ue(); }
+  const vui = bit();
+  out.push(1);
+  if (vui) {
+    if (u(1) && u(8) === 255) u(32);
+    if (u(1)) u(1);
+    if (u(1)) { u(4); if (u(1)) u(24); }
+    if (u(1)) { ue(); ue(); }
+    if (u(1)) u(65);
+    const hrd = () => { const n = ue(); u(8); for (let i = 0; i <= n; i++) { ue(); ue(); u(1); } u(20); };
+    const a = u(1); if (a) hrd();
+    const b = u(1); if (b) hrd();
+    if (a || b) u(1);
+    u(1);
+  } else for (let i = 0; i < 8; i++) out.push(0);      // hiçbir VUI alanı yok
+  // bitstream_restriction: 1, vektörler sınır dışına taşabilir, bayt/bit sınırı yok, vektör 2^16, sıralama 0, bekleyen = referans sayısı
+  out.push(1, 1); putUe(0); putUe(0); putUe(16); putUe(16); putUe(0); putUe(Math.max(1, refs));
+  out.push(1); while (out.length & 7) out.push(0);
+  const res = [];
+  for (let i = 0; i < out.length; i += 8) {
+    const v = parseInt(out.slice(i, i + 8).join(''), 2), n = res.length;
+    if (n > 2 && v <= 3 && !res[n - 1] && !res[n - 2]) res.push(3);
+    res.push(v);
+  }
+  return new Uint8Array(res);
+}
+// Anahtar karenin başındaki SPS'i değiştirir; anlaşılmayan SPS'e dokunmaz
+function fixKeyFrame(d) {
+  try {
+    for (let i = 0; i + 4 < d.length && i < 512; i++) {
+      if (d[i] || d[i + 1] || d[i + 2] !== 1 || (d[i + 3] & 31) !== 7) continue;
+      const a = i + 3;
+      let e = a + 1;
+      while (e < d.length && !(d[e] === 0 && d[e + 1] === 0 && d[e + 2] <= 1)) e++;
+      const n = spsNoReorder(d.subarray(a, e)), z = new Uint8Array(a + n.length + d.length - e);
+      z.set(d.subarray(0, a)); z.set(n, a); z.set(d.subarray(e), a + n.length);
+      return z;
+    }
+  } catch (e) { console.warn('SPS', e); }
+  return d;
+}
+let aacOk = null;
+async function audioMode() {
+  if (aacOk === null) {
+    try {
+      aacOk = !!window.AudioDecoder && (await AudioDecoder.isConfigSupported({ codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 2 })).supported;
+    } catch (e) { aacOk = false; }
+  }
+  return aacOk ? 'aac' : 'pcm';
+}
+
+// Dönüş: 'again' hemen yeniden bağlan, 'drop' koptu, 'closed' kutuda ekran kapalı, 'busy' başka cihaz izliyor, 'no' video olmuyor
+async function videoStream() {
+  const ctrl = new AbortController();
+  const a = audio && audio.inVideo ? audio : null;   // ses açıksa { ac, inVideo }
+  const S = vs = { stop() { S.ended = S.ended || 'again'; ctrl.abort(); }, ended: '' };
+  const q = [];                                      // çözülmeyi bekleyen kareler
+  const ready = [];                                  // çözülmüş, gösterilmeyi bekleyenler
+  const nodes = new Set();                           // çalması planlanmış ses parçaları
+  let dec = null, adec = null, base = null, tgt = 0.15, late = 0, next = 0, bytes = 0, bytesAt = Date.now();
+  let kbps = 2500, lagMin = 1e9, lagMinAt = 0, lagSince = 0, rateAt = 0, sentKbps = 0;
+  const boxMs = new Map();                           // damga -> karenin kutuda geçirdiği ms
+  const quickNow = () => !a || base === null || Date.now() - lastInputAt < 4000;
+  const now = () => a ? a.ac.currentTime - (a.ac.outputLatency || a.ac.baseLatency || 0) : performance.now() / 1000;
+  const fail = why => { if (!S.ended) { S.ended = why; ctrl.abort(); } };
+
+  function show(f) {
+    imgW = f.displayWidth; imgH = f.displayHeight;
+    const old = lastImg;
+    draw(f);
+    if (old && old !== f && old.close) { try { old.close(); } catch (e) {} }
+    measured(f.timestamp / 1e6, boxMs.get(f.timestamp) || 0);
+    for (const k of boxMs.keys()) { if (k <= f.timestamp) boxMs.delete(k); else break; }
+    frames++;
+    videoWorked = true;
+    if (!gotFrame) { gotFrame = true; msg(''); }
+  }
+  function pump() {
+    if (S.ended) return;
+    const quick = quickNow(), t = now();
+    // Eşlemede: çözücü az kare tutabildiği için kareler gösterilmelerinden hemen önce çözülür
+    while (q.length && dec && dec.state === 'configured' && (quick || q[0].t + base - t < 0.1 || q.length > 90)) {
+      const f = q.shift();
+      try { dec.decode(new EncodedVideoChunk({ type: f.key ? 'key' : 'delta', timestamp: Math.round(f.t * 1e6), data: f.d })); }
+      catch (e) { fail('again'); return; }
+    }
+    let f = null;
+    while (ready.length && (quick || ready.length > 6 || ready[0].timestamp / 1e6 + base <= t + 0.004)) { if (f) f.close(); f = ready.shift(); }
+    if (f) show(f);
+  }
+  // Görüntü yolda birikiyorsa (kareler en hızlı halinden 250 ms geç geliyor) kutudan daha az veri istenir
+  function watchLag(t) {
+    const n = performance.now() / 1000, lag = n - t;
+    if (lag < lagMin || n - lagMinAt > 30) { lagMin = lag; lagMinAt = n; }
+    if (lag - lagMin < 0.25) lagSince = 0; else if (!lagSince) lagSince = n;
+    if (lagSince && n - lagSince > 0.4 && n - rateAt > 2) { kbps = Math.max(500, Math.round(kbps * 0.6)); rateAt = n; }
+    else if (!lagSince && kbps < 2500 && n - rateAt > 8) { kbps = Math.min(2500, Math.round(kbps * 1.25)); rateAt = n; }
+    if (kbps !== (sentKbps || 2500)) { sentKbps = kbps; api('/screen/rate', { kbps }).catch(() => {}); }
+  }
+  function onVideo(t, key, d, ms) {
+    if (key) d = fixKeyFrame(d);
+    boxMs.set(Math.round(t * 1e6), ms);
+    watchLag(t);
+    if (!dec) {
+      if (!key) return;
+      const codec = h264Codec(d);
+      if (!codec) return fail('no');
+      dec = new VideoDecoder({
+        output: f => { if (S.ended) f.close(); else { ready.push(f); if (quickNow()) pump(); } },
+        error: () => { S.decErr = true; fail(videoWorked ? 'again' : 'no'); }
+      });
+      dec.configure({ codec, optimizeForLatency: true });
+    }
+    // Eşlemede görüntü sesten sürekli geç kalıyorsa ses tamponu büyütülür
+    if (!quickNow() && t + base < now()) { if (++late >= 5) { late = 0; tgt = Math.min(1, tgt + 0.08); base = a.ac.currentTime + tgt - t; } } else late = 0;
+    q.push({ t, key, d });
+    pump();
+  }
+  function playPcm(t, buf) {                          // buf: AudioBuffer
+    const ac = a.ac, n = ac.currentTime;
+    // now() "şu an duyulan" saattir (currentTime - çıkış gecikmesi): t + base anına planlanan ses, o damgalı kareyle birlikte duyulur
+    if (!S.sound || base === null) { base = n + tgt - t; S.sound = true; next = 0; }
+    let at = t + base;
+    if (at < n + 0.01) {                             // ses yetişmedi: tamponu büyüt
+      tgt = Math.min(1, tgt + 0.05); base = n + tgt - t; next = 0; at = t + base;
+    } else if (at > n + tgt + 0.8) {                  // fazla birikti: planlananları bırak, güncele atla
+      for (const x of nodes) { try { x.stop(); } catch (e) {} }
+      base = n + tgt - t; next = 0; at = t + base;
+    }
+    if (next && Math.abs(next - at) < 0.03) at = next;   // parçalar arasında çıtırtı olmasın
+    const src = ac.createBufferSource();
+    src.buffer = buf;
+    src.connect(ac.destination);
+    src.onended = () => nodes.delete(src);
+    nodes.add(src);
+    src.start(at);
+    next = at + buf.duration;
+  }
+  function onAac(t, d) {
+    if (!a) return;
+    if (!adec) {
+      adec = new AudioDecoder({
+        output: x => {
+          if (!S.ended) {
+            const b = a.ac.createBuffer(x.numberOfChannels, x.numberOfFrames, x.sampleRate);
+            for (let c = 0; c < x.numberOfChannels; c++) x.copyTo(b.getChannelData(c), { planeIndex: c, format: 'f32-planar' });
+            playPcm(x.timestamp / 1e6, b);
+          }
+          x.close();
+        },
+        error: () => { aacOk = false; fail('again'); }    // bundan sonra ham ses iste
+      });
+      adec.configure({ codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 2 });
+    }
+    adec.decode(new EncodedAudioChunk({ type: 'key', timestamp: Math.round(t * 1e6), data: d }));
+  }
+  function onPcm(t, d) {
+    if (!a) return;
+    const n = d.length >> 2, b = a.ac.createBuffer(2, n, 48000), L = b.getChannelData(0), R = b.getChannelData(1);
+    const dv = new DataView(d.buffer, d.byteOffset, n * 4);
+    for (let i = 0; i < n; i++) { L[i] = dv.getInt16(i * 4, true) / 32768; R[i] = dv.getInt16(i * 4 + 2, true) / 32768; }
+    playPcm(t, b);
+  }
+  const raf = () => { if (S.ended) return; pump(); requestAnimationFrame(raf); };
+  const iv = setInterval(() => {
+    pump();                                          // arka planda rAF durur, çözme sürsün
+    if (document.hidden && !audio) fail('again');    // bakan yok, dinleyen yok: akışı bırak
+    const t = Date.now();
+    if (t - bytesAt > 2000) { S.mbit = bytes * 8 / 1000 / (t - bytesAt); bytes = 0; bytesAt = t; }
+    tickFps();
+  }, 100);
+  try {
+    let r;
+    try {
+      r = await fetch('/api/box/screen/video?audio=' + (a ? await audioMode() : ''), { signal: ctrl.signal, cache: 'no-store' });
+    } catch (e) { return S.ended || 'drop'; }
+    if (!r.ok) {
+      const json = /json/.test(r.headers.get('content-type') || '');   // değilse cevap kutudan değil, aradaki sunucudan
+      if (!json || r.status === 502) return 'drop';
+      return r.status === 503 ? 'closed' : r.status === 409 ? 'busy' : 'no';
+    }
+    requestAnimationFrame(raf);
+    const reader = r.body.getReader();
+    // Gelen parçalar bir kerede birleştirilir (her parçada baştan kopyalamamak için)
+    let parts = [], have = 0, lastRx = Date.now();
+    const read = async n => {
+      while (have < n) {
+        const { done, value } = await reader.read();
+        if (done) return null;
+        parts.push(value); have += value.length; bytes += value.length; lastRx = Date.now();
+      }
+      const out = new Uint8Array(n);
+      let o = 0;
+      while (o < n) {
+        const p = parts[0], k = Math.min(p.length, n - o);
+        out.set(k === p.length ? p : p.subarray(0, k), o);
+        o += k;
+        if (k === p.length) parts.shift(); else parts[0] = p.subarray(k);
+      }
+      have -= n;
+      return out;
+    };
+    // Kutu en az saniyede bir şey yollar; 10 sn sessizlik = ölü bağlantı
+    S.dead = setInterval(() => { if (Date.now() - lastRx > 10000) fail('drop'); }, 1000);
+    while (live && !S.ended) {
+      const h = await read(16);
+      if (!h) return S.ended || 'drop';
+      const dv = new DataView(h.buffer), len = dv.getUint32(0), type = h[4], key = !!(h[5] & 1);
+      const t = (dv.getUint32(8) * 4294967296 + dv.getUint32(12)) / 1e6;
+      const d = len ? await read(len) : null;
+      if (len && !d) return S.ended || 'drop';
+      if (type === 1) onVideo(t, key, d, dv.getUint16(6));
+      else if (type === 2) onAac(t, d);
+      else if (type === 3) onPcm(t, d);
+      else if (type === 4) { errUntil = Date.now() + 4000; stEl.textContent = new TextDecoder().decode(d); }
+    }
+    return S.ended || 'again';
+  } catch (e) {
+    return S.ended || 'drop';
+  } finally {
+    S.ended = S.ended || 'drop';
+    ctrl.abort();
+    clearInterval(iv); clearInterval(S.dead);
+    for (const f of ready) f.close();
+    for (const n of nodes) { try { n.stop(); } catch (e) {} }
+    try { if (dec && dec.state !== 'closed') dec.close(); } catch (e) {}
+    try { if (adec && adec.state !== 'closed') adec.close(); } catch (e) {}
+    if (vs === S) vs = null;
+  }
+}
+
+// Durum çubuğundaki kare/sn sayacı (hem video hem frameLoop kullanır)
 function tickFps() {
   const now = Date.now();
   if (now > errUntil && stEl.style.color) stEl.style.color = '';
   if (now - lastFpsAt > 2000 && now > errUntil) {
-    stEl.textContent = imgW ? `${imgW}×${imgH} · ${Math.round(frames * 1000 / (now - lastFpsAt))} kare/sn` : '';
+    stEl.textContent = imgW ? `${imgW}×${imgH} · ${Math.round(frames * 1000 / (now - lastFpsAt))} kare/sn`
+      + (vs ? ` · video ${(vs.mbit || 0).toFixed(1).replace('.', ',')} Mbit/sn` : ' · resim') + delayInfo() : '';
     frames = 0; lastFpsAt = now;
   }
 }
 
-async function frameLoop() {
+async function frameLoop(gen) {
   let fails = 0;
-  while (live) {
+  while (live && gen === loopGen) {
     if (document.hidden) { await sleep(500); continue; }
     try {
       const r = await fetch('/api/box/screen/frame?since=' + seq, { cache: 'no-store' });
       if (r.status === 200) {
         seq = parseInt(r.headers.get('x-seq'), 10) || seq + 1;
+        const pts = parseInt(r.headers.get('x-pts'), 10), bms = parseInt(r.headers.get('x-box-ms'), 10) || 0;
         const img = await decode(await r.blob());
+        if (gen !== loopGen) { if (img.close) img.close(); return; }
         if (lastImg && lastImg.close && lastImg !== img) { try { lastImg.close(); } catch (e) {} }
         imgW = img.width; imgH = img.height;
         draw(img);
+        if (pts) measured(pts / 1e6, bms);
         frames++;
         if (!gotFrame) { gotFrame = true; msg(''); }
         fails = 0;
@@ -212,7 +533,6 @@ async function frameLoop() {
     tickFps();
   }
 }
-const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 let startTries = 0;
 async function start(fromLoop) {
@@ -230,7 +550,7 @@ async function start(fromLoop) {
     liveTouch = !!s.live;
     warnEl.style.display = s.touch ? 'none' : 'block';
     warnEl.textContent = s.touch ? '' : 'Görüntü var ama dokunma kapalı: kutuda Android ayarları → Erişilebilirlik → "Tesla Player Box – Otomatik onay" açık olmalı.';
-    if (s.running) { startTries = 0; frameLoop(); return; }
+    if (s.running) { startTries = 0; runScreen(); return; }
     if (s.error) { msg(esc(s.error), true); return; }
     if (i === 8) msg('Kutunun ekranı açılıyor…<br><small>İlk seferde Android "ekranı paylaş" iznini soruyor; Otomatik onay basacak.</small>');
     await sleep(700);
@@ -254,46 +574,59 @@ function dot(cx, cy) {
   setTimeout(() => d.remove(), 400);
 }
 const clamp = v => Math.max(0, Math.min(1, v));
-function send(body) {
-  return api('/screen/input', body).catch(e => {
-    // Hata görünür kalsın (kare sayacı 2 sn'de bir üzerine yazıyordu)
-    errUntil = Date.now() + 10000;
-    stEl.textContent = '⚠ ' + e.message;
-    stEl.style.color = '#ffb4a8';
-  });
+function inputError(e) {
+  // Hata görünür kalsın (kare sayacı 2 sn'de bir üzerine yazıyordu)
+  errUntil = Date.now() + 10000;
+  stEl.textContent = '⚠ ' + e.message;
+  stEl.style.color = '#ffb4a8';
+}
+// Komutlar (dokunma, tuş, yazı) sıra numarasıyla ve öncekinin cevabı BEKLENMEDEN gider; kutu numaraya göre sıraya dizer.
+// Eskiden her istek bir öncekinin cevabını bekliyordu: SIM üzerinden her hareket bir gidiş-dönüş kadar gecikiyordu.
+const iq = { sid: Math.random().toString(36).slice(2), n: 0, fly: 0, pend: [], timer: null, last: 0 };
+const isMove = e => e.type === 'live' && e.phase === 'move';
+function send(ev) {
+  lastInputAt = Date.now();
+  const l = iq.pend[iq.pend.length - 1];
+  if (isMove(ev) && l && isMove(l)) Object.assign(l, ev);   // bekleyen hareketin yerine en yenisi
+  else iq.pend.push(ev);
+  flushInput();
+}
+async function flushInput() {
+  if (!iq.pend.length) return;
+  const urgent = iq.pend.some(e => !isMove(e));
+  if (iq.fly >= (urgent ? 4 : 3)) return;                   // cevap gelince sürer
+  const wait = urgent ? 0 : 25 - (performance.now() - iq.last);
+  if (wait > 0) { if (!iq.timer) iq.timer = setTimeout(() => { iq.timer = null; flushInput(); }, wait); return; }
+  const ev = iq.pend.splice(0);
+  iq.last = performance.now();
+  iq.fly++;
+  const ctrl = new AbortController(), to = setTimeout(() => ctrl.abort(), 8000);   // cevapsız istek kuyruğu tıkamasın
+  try {
+    const r = await fetch('/api/device/screen/input', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sid: iq.sid, n: ++iq.n, ev }), signal: ctrl.signal });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) inputError(new Error(j.error || ('Hata ' + r.status)));
+  } catch (e) {
+    inputError(new Error(ctrl.signal.aborted ? 'Kutu dokunmaya cevap vermedi' : 'Kutuya ulaşılamadı'));
+    // Kaybolan "bırak" parmağı basılı bırakmasın (iki kez gelmesi zararsız)
+    const up = ev.find(x => x.phase === 'up');
+    if (up && !up.again && !liveDown) iq.pend.push({ ...up, again: true });
+  }
+  clearTimeout(to);
+  iq.fly--;
+  flushInput();
 }
 let down = null, tapTimer = null, lastTap = null;
 
 // ---- Canlı dokunma (kutu destekliyorsa): parmak/fare hareketi anlık olarak kutuya akar, kutu da ekranda
 // parmağı gerçek zamanlı yürütür. Dokunma, kaydırma, basılı tutma, basılı tutup taşıma tablette olduğu gibi.
-// İstekler sırayla gider (araya giren hareketler birleştirilir), böylece yavaş bağlantıda da sıra bozulmaz.
-// Kısa dokunma ve hızlı kaydırma TEK istekle gider: "bas" ve "bırak" ayrı isteklerken internet üzerinden
-// (box.dedplay.nl) "bırak" yarım saniyeyi geçince Android bunu uzun basma sayıyordu, hiçbir şey açılmıyordu.
-let liveTouch = false, liveDown = null, liveMoveAt = 0;
-let inputMs = location.protocol === 'https:' ? 400 : 30;   // bir komutun gidiş-dönüş süresi (ölçüldükçe güncellenir)
-const slowLink = () => inputMs > 120;
-const lq = { busy: false, pending: [] };
-function liveQueue(m) {
-  const last = lq.pending[lq.pending.length - 1];
-  if (m.phase === 'move' && last && last.phase === 'move') { last.x = m.x; last.y = m.y; }
-  else lq.pending.push(m);
-  livePump();
-}
-const livePart = (phase, p) => liveQueue({ type: 'live', phase, x: clamp(p.x), y: clamp(p.y) });
-async function livePump() {
-  if (lq.busy) return;
-  const m = lq.pending.shift();
-  if (!m) return;
-  lq.busy = true;
-  const t0 = Date.now();
-  try {
-    // Cevabı hiç gelmeyen bir istek sonraki bütün dokunmaları kilitlemesin
-    await Promise.race([api('/screen/input', m), sleep(8000).then(() => { throw new Error('Kutu dokunmaya cevap vermedi'); })]);
-    inputMs = inputMs * 0.6 + (Date.now() - t0) * 0.4;
-  } catch (e) { errUntil = Date.now() + 10000; stEl.textContent = '⚠ ' + e.message; stEl.style.color = '#ffb4a8'; }
-  lq.busy = false;
-  livePump();
-}
+// Kısa dokunma TEK olayla gider: "bas" ve "bırak" ayrı isteklerken internet üzerinden (box.dedplay.nl) "bırak"
+// gecikince Android bunu uzun basma sayıyordu. Sürükleme ise parmak kıpırdar kıpırdamaz başlar.
+let liveTouch = false, liveDown = null;
+const clock = () => Math.round(performance.now()) + 1;
+const livePart = (phase, p) => send({ type: 'live', phase, x: clamp(p.x), y: clamp(p.y), t: clock() });
+// Parmak basılıyken yarım saniyede bir haber: bağlantı koparsa kutu parmağı kaldırır
+setInterval(() => { if (liveDown && liveDown.sent) livePart('move', liveDown.last); }, 500);
 // Parmak hâlâ ekranda: bundan sonrası anlık aksın (basılı tutma, sürükleme)
 function liveBegin() {
   const d = liveDown;
@@ -311,7 +644,10 @@ cv.addEventListener('pointerdown', ev => {
   cv.focus();
   try { cv.setPointerCapture(ev.pointerId); } catch (e) {}
   liveDown = { id: ev.pointerId, p, last: p, t: Date.now(), sent: false, moved: false };
-  liveDown.timer = setTimeout(liveBegin, slowLink() ? 450 : 250);
+  // Hotspot / ev ağı: parmak değer değmez basılır (düğme hemen tepki verir). İnternet üzerinden "bırak" gecikip uzun basma
+  // sayılmasın diye kısa dokunuş bekletilip tek olayla gönderilir; parmak kıpırdarsa ya da basılı kalırsa akış başlar.
+  if (clockRtt < 50) liveBegin();
+  else liveDown.timer = setTimeout(liveBegin, clockRtt < 120 ? 250 : 350);
   dot(p.cx, p.cy);
   ev.preventDefault();
 }, true);
@@ -321,15 +657,9 @@ cv.addEventListener('pointermove', ev => {
   ev.stopImmediatePropagation();
   const p = d.last = norm(ev);
   if (!d.sent) {
-    if (!d.moved && Math.hypot(p.cx - d.p.cx, p.cy - d.p.cy) >= 10) {
-      d.moved = true;
-      if (!slowLink()) liveBegin();   // hızlı bağlantı: kaydırma parmağı hemen izlesin
-    }
+    if (Math.hypot(p.cx - d.p.cx, p.cy - d.p.cy) >= 8) { d.moved = true; liveBegin(); }
     return;
   }
-  const now = Date.now();
-  if (now - liveMoveAt < 40) return;   // saniyede ~25 hareket yeter
-  liveMoveAt = now;
   livePart('move', p);
 }, true);
 function liveEnd(ev) {
@@ -342,8 +672,7 @@ function liveEnd(ev) {
   const p = norm(ev);
   if (d.sent) livePart('up', ev.type === 'pointercancel' ? d.last : p);
   else if (ev.type === 'pointercancel') return;
-  else if (d.moved) liveQueue({ type: 'swipe', x1: d.p.x, y1: d.p.y, x2: clamp(p.x), y2: clamp(p.y), ms: Math.max(80, Date.now() - d.t) });
-  else liveQueue({ type: 'tap', x: d.p.x, y: d.p.y });
+  else send({ type: 'tap', x: d.p.x, y: d.p.y });
 }
 cv.addEventListener('pointerup', liveEnd, true);
 cv.addEventListener('pointercancel', liveEnd, true);
@@ -414,22 +743,47 @@ cv.addEventListener('pointerup', ev => {
 });
 cv.addEventListener('pointercancel', () => { down = null; });
 cv.addEventListener('contextmenu', ev => ev.preventDefault());
-// Fare tekerleği (PC/Mac): kaydırma
-let wheelAt = 0;
+// Fare tekerleği / iki parmakla kaydırma (PC/Mac): sayfa tekerleği anında izlesin diye canlı dokunuş olarak gider
+let wheelAt = 0, wh = null;
+function wheelEnd() {
+  if (!wh) return;
+  clearTimeout(wh.timer);
+  if (wh.on) livePart('up', { x: wh.x, y: wh.y });
+  wh = null;
+}
 cv.addEventListener('wheel', ev => {
   ev.preventDefault();
-  if (!gotFrame || Date.now() - wheelAt < 350) return;
-  wheelAt = Date.now();
+  if (!gotFrame || liveDown) return;
   const p = norm(ev);
-  if (!p.inside) return;
-  const dy = ev.deltaY > 0 ? -0.3 : 0.3;
-  send({ type: 'swipe', x1: p.x, y1: p.y, x2: p.x, y2: clamp(p.y + dy), ms: 250 });
+  const px = ev.deltaY * (ev.deltaMode === 1 ? 18 : ev.deltaMode === 2 ? rect.h : 1);
+  if (!liveTouch) {
+    if (Date.now() - wheelAt < 350 || !p.inside) return;
+    wheelAt = Date.now();
+    send({ type: 'swipe', x1: p.x, y1: p.y, x2: p.x, y2: clamp(p.y + (px > 0 ? -0.3 : 0.3)), ms: 250 });
+    return;
+  }
+  if (!wh) {
+    if (!p.inside) return;
+    wh = { x: p.x, y: p.y, x0: p.x, y0: p.y, on: false, acc: 0, timer: 0 };
+  }
+  const w = wh;
+  clearTimeout(w.timer);
+  w.timer = setTimeout(wheelEnd, 150);
+  w.acc -= px / rect.h;
+  if (!w.on && Math.abs(w.acc) < 0.03) return;          // çok küçük: kutuda dokunma sayılmasın diye başlatma
+  if (!w.on) { w.on = true; livePart('down', w); }
+  w.y += w.acc; w.acc = 0;
+  const edge = w.y < 0.04 || w.y > 0.96;
+  w.y = Math.max(0.04, Math.min(0.96, w.y));
+  livePart('move', w);
+  if (edge) wheelEnd();                                 // parmak kenara geldi: kaldır, sonraki harekette baştan başla
 }, { passive: false });
 
 // ---- Tuşlar ----
 document.querySelectorAll('[data-key]').forEach(b => b.addEventListener('click', () => send({ type: 'key', key: b.dataset.key })));
 document.getElementById('stop-btn').addEventListener('click', async () => {
   live = false;
+  if (vs) vs.stop();
   audioOff();
   try { await api('/screen/stop', {}); } catch (e) {}
   location.href = '/';
@@ -460,22 +814,24 @@ cv.addEventListener('keydown', ev => {
   if (ev.key.length === 1) {
     typed += ev.key;
     clearTimeout(typeTimer);
-    typeTimer = setTimeout(() => { const t = typed; typed = ''; send({ type: 'text', text: t }); }, 200);
-  } else if (ev.key === 'Backspace') send({ type: 'text', back: true });
-  else if (ev.key === 'Enter') send({ type: 'text', enter: true });
+    typeTimer = setTimeout(() => { const t = typed; typed = ''; send({ type: 'text', text: t }); }, 120);
+  } else if (ev.key === 'Backspace' || ev.key === 'Enter') {
+    if (typed) { clearTimeout(typeTimer); send({ type: 'text', text: typed }); typed = ''; }   // sıra bozulmasın
+    send(ev.key === 'Enter' ? { type: 'text', enter: true } : { type: 'text', back: true });
+  }
   else if (ev.key === 'Escape') send({ type: 'key', key: 'back' });
   else return;
   ev.preventDefault();
 });
 
 // ---- Kutunun sesi: ham PCM (48 kHz stereo 16 bit) Web Audio ile, küçük tamponla (~0,15–0,3 sn) ----
-let audio = null;
 const sndBtn = document.getElementById('snd-btn');
 function audioOff() {
   if (!audio) return;
-  try { audio.ctrl.abort(); } catch (e) {}
-  try { audio.ac.close(); } catch (e) {}
+  const a = audio;
   audio = null;
+  if (a.inVideo) { if (vs) vs.stop(); } else try { a.ctrl.abort(); } catch (e) {}   // video sessiz sürer
+  try { a.ac.close(); } catch (e) {}
   sndBtn.classList.remove('on');
   sndBtn.textContent = 'Ses';
 }
@@ -503,15 +859,16 @@ function audioPlay(a, bytes, rate) {
   a.next += ab.duration;
 }
 function concat(x, y) { const z = new Uint8Array(x.length + y.length); z.set(x, 0); z.set(y, x.length); return z; }
-async function audioOn() {
+async function audioOn(oldAc) {
   const AC = window.AudioContext || window.webkitAudioContext;
   if (!AC) { stEl.textContent = 'Bu tarayıcı sesi çalamıyor'; return; }
-  const ac = new AC({ latencyHint: 'interactive' });  // dokunuşun içinde oluşturulmalı (tarayıcı kuralı)
+  const ac = oldAc || new AC({ latencyHint: 'interactive', sampleRate: 48000 });  // dokunuşun içinde oluşturulmalı (tarayıcı kuralı)
   try { ac.resume(); } catch (e) {}
-  const ctrl = new AbortController();
-  const a = audio = { ac, ctrl, next: 0, pend: null };
   sndBtn.classList.add('on');
   sndBtn.textContent = 'Ses açık';
+  if (videoMode) { audio = { ac, inVideo: true }; if (vs) vs.stop(); return; }   // video akışı sesle birlikte yeniden açılır
+  const ctrl = new AbortController();
+  const a = audio = { ac, ctrl, next: 0, pend: null };
   while (audio === a) {
     try {
       const r = await fetch('/api/box/screen/audio', { signal: ctrl.signal, cache: 'no-store' });
@@ -535,7 +892,7 @@ async function audioOn() {
     }
   }
 }
-sndBtn.addEventListener('click', () => { if (audio) audioOff(); else audioOn(); });
+sndBtn.addEventListener('click', () => { if (audio) audioOff(); else audioOn(null); });
 
 start();
 </script>

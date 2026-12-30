@@ -120,29 +120,43 @@ public class AutoConfirmService extends AccessibilityService {
     private boolean liveBusy, liveUp;
     private int liveJitter = 1;
     private long liveDownAt, liveGen;
+    private long liveSeenAt, liveT;       // son olayın geliş zamanı; son gidilen noktanın tarayıcıdaki zamanı (ms)
+    private long liveTargetT;
+    private boolean liveBeat;             // tarayıcı parmak basılıyken yarım saniyede bir haber verir (komut kuyruğu)
+    private static final long LIVE_SILENT_MS = 2_500;   // haber kesildi (bağlantı koptu): parmak kaldırılır
     private static final long LIVE_MAX_MS = 60_000;   // "up" hiç gelmezse (bağlantı koptu) en fazla 1 dk basılı kalır
 
+    String live(String phase, double x, double y) { return live(phase, x, y, 0); }
+
+    /** Süren canlı dokunuş bitti mi (yeni bir dokunma onu iptal etmesin) */
+    boolean liveIdle() { synchronized (liveLock) { return liveStroke == null && !liveBusy; } }
+
+    /** t: olayın tarayıcıdaki zamanı (ms); parçaların süresi buna göre, fırlatma hızı parmağınki gibi olur. 0: bilinmiyor */
     @android.annotation.TargetApi(26)
-    String live(String phase, double x, double y) {
+    String live(String phase, double x, double y, long t) {
         if (Build.VERSION.SDK_INT < 26) return "Bu Android sürümünde canlı dokunma yok";
         int[] s = Screen.realSize(this);
         float fx = px(x, s[0]), fy = px(y, s[1]);
         synchronized (liveLock) {
+            liveSeenAt = System.currentTimeMillis();
             switch (phase) {
                 case "down": {
                     liveGen++;
                     liveTarget = null; liveUp = false; liveX = fx; liveY = fy; liveDownAt = System.currentTimeMillis();
+                    liveT = liveTargetT = t; liveBeat = t > 0;
                     Path p = new Path(); p.moveTo(fx, fy); p.lineTo(fx + 1, fy); liveX = fx + 1;
-                    return liveSend(new GestureDescription.StrokeDescription(p, 0, 40, true)) ? "ok" : "Dokunma uygulanamadı";
+                    return liveSend(new GestureDescription.StrokeDescription(p, 0, t > 0 ? 10 : 40, true)) ? "ok" : "Dokunma uygulanamadı";
                 }
                 case "move":
                     if (liveStroke == null) return "ok";
                     liveTarget = new float[]{fx, fy};
+                    liveTargetT = t;
                     if (!liveBusy) livePump();
                     return "ok";
                 case "up":
                     if (liveStroke == null) return "ok";
                     liveTarget = new float[]{fx, fy};
+                    liveTargetT = t;
                     liveUp = true;
                     if (!liveBusy) livePump();
                     return "ok";
@@ -173,7 +187,8 @@ public class AutoConfirmService extends AccessibilityService {
     @android.annotation.TargetApi(26)
     private void livePump() {
         if (liveStroke == null || liveBusy) return;
-        boolean timeout = System.currentTimeMillis() - liveDownAt > LIVE_MAX_MS;
+        long now = System.currentTimeMillis();
+        boolean timeout = now - liveDownAt > LIVE_MAX_MS || (liveBeat && now - liveSeenAt > LIVE_SILENT_MS);
         float[] t = liveTarget;
         liveTarget = null;
         Path p = new Path();
@@ -182,14 +197,15 @@ public class AutoConfirmService extends AccessibilityService {
         if (t != null && Math.hypot(t[0] - liveX, t[1] - liveY) >= 1) {
             p.lineTo(t[0], t[1]);
             liveX = t[0]; liveY = t[1];
-            ms = 35;
+            ms = liveTargetT > 0 && liveT > 0 ? Math.max(12, Math.min(60, liveTargetT - liveT)) : 35;
         } else {
             // Parmak yerinde: kıpırdamadan bekle (1 piksel ileri-geri)
             liveJitter = -liveJitter;
             liveX += liveJitter;
             p.lineTo(liveX, liveY);
-            ms = 60;
+            ms = liveBeat ? 16 : 60;   // kısa parça: parmak yeniden kıpırdayınca beklenmesin
         }
+        liveT = liveTargetT;
         boolean end = liveUp || timeout;
         if (end) liveUp = false;
         liveSend(liveStroke.continueStroke(p, 0, ms, !end));
