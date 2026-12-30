@@ -8,6 +8,7 @@ import android.os.Bundle;
 import android.util.Log;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
 
 import java.util.Arrays;
 import java.util.HashSet;
@@ -273,6 +274,158 @@ public class AutoConfirmService extends AccessibilityService {
         return "ok";
     }
 
+    // ---- Kutuyu yeniden başlat (Box sayfasındaki düğme) ----
+    // Sıradan bir uygulama cihazı yeniden başlatamaz (sistem izni gerekir). Elle yapılan taklit edilir: Android'in güç
+    // menüsü açılır, yalnızca yazısı TAM OLARAK "Yeniden başlat" olan düğmeye basılır. Kutu uzaktan kullanıldığı için
+    // "Kapat"a asla basılmamalı (açacak kimse yok): düğme bulunamazsa menü kapatılır, hiçbir şeye basılmaz.
+    private static final Set<String> RESTART = new HashSet<>(Arrays.asList(
+            "yeniden başlat", "tekrar başlat", "restart", "reboot", "restart now", "reboot now", "şimdi yeniden başlat"));
+    static volatile String rebootError = "";
+    private boolean rebooting;
+
+    static String norm(CharSequence t) {
+        return t == null ? "" : t.toString().trim().toLowerCase(new java.util.Locale("tr"));
+    }
+
+    static boolean isRestart(CharSequence t) { return RESTART.contains(norm(t)); }
+
+    /** Onay penceresinin yazısı yeniden başlatmayı soruyor ve kapatmadan hiç söz etmiyor mu */
+    static boolean asksRestart(String all) {
+        String t = norm(all);
+        boolean restart = t.contains("yeniden başlat") || t.contains("restart") || t.contains("reboot");
+        return restart && !t.contains("kapat") && !t.contains("power off") && !t.contains("shut down") && !t.contains("turn off");
+    }
+
+    /** Güç menüsünü açıp "Yeniden başlat"ı arar; bulursa cevap sayfaya ulaşsın diye biraz sonra basar. */
+    String reboot() throws Exception {
+        synchronized (this) {
+            if (rebooting) return "Kutu yeniden başlatılıyor";
+            if ("install".equals(Expect.what())) throw new Exception("Güncelleme kuruluyor, bitince yeniden dene");
+            rebooting = true;
+        }
+        boolean found = false;
+        try {
+            rebootError = "";
+            final Set<Integer> before = new HashSet<>();
+            for (AccessibilityWindowInfo w : getWindows()) before.add(w.getId());
+            Expect.set("reboot", 70_000);   // bu sırada bekçi Wi-Fi ayarlarını açıp menüyü kapatmasın
+            wakeScreen();
+            if (!performGlobalAction(GLOBAL_ACTION_POWER_DIALOG)) throw new Exception("Bu kutuda güç menüsü açılamadı, kutu yeniden başlatılmadı");
+            for (int i = 0; i < 25 && !found; i++) {
+                Thread.sleep(200);
+                found = findRestart(before) != null;
+            }
+            if (!found) {
+                String seen = labels(before);
+                Log.w(TAG, "Güç menüsünde yeniden başlat yok; görünenler: " + seen);
+                if (!seen.isEmpty()) performGlobalAction(GLOBAL_ACTION_BACK);
+                throw new Exception("Kutunun güç menüsünde \"Yeniden başlat\" bulunamadı, hiçbir şeye basılmadı"
+                        + (seen.isEmpty() ? "" : " (menüde: " + seen + ")"));
+            }
+            Thread t = new Thread(() -> pressRestart(before), "reboot");
+            t.start();
+            return "Kutu yeniden başlatılıyor";
+        } finally {
+            if (!found) { Expect.clear(); synchronized (this) { rebooting = false; } }
+        }
+    }
+
+    private void pressRestart(Set<Integer> before) {
+        try {
+            Thread.sleep(1200);
+            Log.i(TAG, "Kutu yeniden başlatılıyor (Box sayfasından)");
+            // Çoğu kutuda ilk basış yeter; bazıları ikinci kez ya da bir pencereyle sorar
+            for (int i = 0; i < 3; i++) {
+                AccessibilityNodeInfo n = findRestart(before);
+                if (n == null) n = confirmButton(before);
+                if (n != null) press(n);
+                Thread.sleep(4000);
+            }
+            Thread.sleep(35_000);   // Android kapanırken bu süreç de ölür; buraya gelindiyse kutu kapanmadı
+            rebootError = "\"Yeniden başlat\"a basıldı ama kutu yeniden başlamadı";
+            Log.w(TAG, rebootError);
+            if (findRestart(before) != null) performGlobalAction(GLOBAL_ACTION_BACK);
+        } catch (Throwable t) {
+            rebootError = "Yeniden başlatılamadı: " + t.getMessage();
+            Log.w(TAG, "Yeniden başlatma", t);
+        } finally {
+            Expect.clear();
+            synchronized (this) { rebooting = false; }
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void wakeScreen() {
+        try {
+            android.os.PowerManager pm = (android.os.PowerManager) getSystemService(POWER_SERVICE);
+            pm.newWakeLock(android.os.PowerManager.SCREEN_BRIGHT_WAKE_LOCK | android.os.PowerManager.ACQUIRE_CAUSES_WAKEUP, "tp:guc").acquire(20_000);
+        } catch (Throwable t) { Log.w(TAG, "Ekran uyandırılamadı", t); }
+    }
+
+    /** Menü açıldıktan sonra çıkan pencereler (öncekilere ve bu uygulamanın kendi ekranlarına bakılmaz) */
+    private List<AccessibilityNodeInfo> newRoots(Set<Integer> before) {
+        List<AccessibilityNodeInfo> out = new java.util.ArrayList<>();
+        for (AccessibilityWindowInfo w : getWindows()) {
+            if (before.contains(w.getId())) continue;
+            AccessibilityNodeInfo r = w.getRoot();
+            if (r != null && !getPackageName().contentEquals(String.valueOf(r.getPackageName()))) out.add(r);
+        }
+        return out;
+    }
+
+    private AccessibilityNodeInfo findRestart(Set<Integer> before) {
+        for (AccessibilityNodeInfo r : newRoots(before)) {
+            AccessibilityNodeInfo n = findRestart(r, 0);
+            if (n != null) return n;
+        }
+        return null;
+    }
+
+    private static AccessibilityNodeInfo findRestart(AccessibilityNodeInfo n, int depth) {
+        if (n == null || depth > 25) return null;
+        if (n.isVisibleToUser() && (isRestart(n.getText()) || isRestart(n.getContentDescription()))) return n;
+        for (int i = 0; i < n.getChildCount(); i++) {
+            AccessibilityNodeInfo r = findRestart(n.getChild(i), depth + 1);
+            if (r != null) return r;
+        }
+        return null;
+    }
+
+    private AccessibilityNodeInfo confirmButton(Set<Integer> before) {
+        for (AccessibilityNodeInfo r : newRoots(before)) {
+            List<AccessibilityNodeInfo> b = r.findAccessibilityNodeInfosByViewId("android:id/button1");
+            StringBuilder all = new StringBuilder();
+            collectText(r, 0, all);
+            if (!b.isEmpty() && asksRestart(all.toString())) return b.get(0);
+        }
+        return null;
+    }
+
+    private String labels(Set<Integer> before) {
+        StringBuilder all = new StringBuilder();
+        for (AccessibilityNodeInfo r : newRoots(before)) collectText(r, 0, all);
+        return all.length() > 200 ? all.substring(0, 200) : all.toString();
+    }
+
+    private static void collectText(AccessibilityNodeInfo n, int depth, StringBuilder out) {
+        if (n == null || depth > 25) return;
+        CharSequence t = n.getText() != null ? n.getText() : n.getContentDescription();
+        if (t != null && t.toString().trim().length() > 0) out.append(out.length() > 0 ? ", " : "").append(t.toString().trim());
+        for (int i = 0; i < n.getChildCount(); i++) collectText(n.getChild(i), depth + 1, out);
+    }
+
+    private void press(AccessibilityNodeInfo n) {
+        AccessibilityNodeInfo c = clickableAncestor(n);
+        if (c != null && c.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return;
+        // Basılabilir görünmüyor: yazının tam ortasına dokun
+        android.graphics.Rect b = new android.graphics.Rect();
+        n.getBoundsInScreen(b);
+        if (b.isEmpty()) return;
+        Path p = new Path();
+        p.moveTo(b.centerX(), b.centerY());
+        gesture(p, 60);
+    }
+
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
         if (!Expect.active() || event == null) return;
@@ -284,6 +437,7 @@ public class AutoConfirmService extends AccessibilityService {
         if (root == null) return;
         try {
             String w = Expect.what();
+            if ("reboot".equals(w)) return;   // güç menüsüne yalnızca reboot() basar
             if ("wifioff".equals(w) || "wifion".equals(w)) {
                 if (clickWifiSwitch(root, "wifion".equals(w))) {
                     Log.i(TAG, "Wi-Fi anahtarı: " + w);

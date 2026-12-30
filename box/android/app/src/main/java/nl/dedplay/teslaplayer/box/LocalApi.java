@@ -340,6 +340,11 @@ final class LocalApi {
                 }).start();
                 return ok("İndiriliyor ve kuruluyor: 1.0." + r.code + " (birkaç dakika; sunucu yeniden başlayacak)");
             }
+            case "/reboot": {   // kutunun kendisi (Android) yeniden başlar; sonra her şey açılıştaki gibi kendiliğinden gelir
+                AutoConfirmService s = AutoConfirmService.instance;
+                if (s == null) throw new Exception("Bunun için kutuda \"Otomatik onay\" (erişilebilirlik) açık olmalı");
+                return ok(s.reboot());
+            }
             case "/server/restart": {
                 // Node sürecini kapat: bekçi onu kendiliğinden yeniden kurar
                 new Thread(() -> {

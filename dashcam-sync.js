@@ -530,7 +530,7 @@ module.exports = function startSync(o) {
         still: sum(all.filter(x => x.keep === 'still')), stop: sum(all.filter(x => x.keep === 'stop')), dropped: st.dropped, droppedUnsent: st.droppedUnsent }, checking, skipStill: st.skipStill, still: st.still, stillBytes: st.stillBytes, sentBytes: st.sentBytes, day: st.day,
       count: st.count, lastAt: st.lastAt, lastName: st.lastName, missed: st.missed, down: prog(down), up: [...ups.values()].map(x => ({ name: x.name, done: x.done, total: x.total })), upSpeed: upSpeed(), store };
   }
-  return { status,
+  return { status, tvBusy,
     holdForLive() { lastEvent = 0; if (abort) abort('canlı izleme'); },
     watching(name, remote) { watch = { name, until: Date.now() + 60000, remote: !!remote }; },
     pause(min) { pauseUntil = min > 0 ? Date.now() + min * 60000 : 0; if (min > 0 && abort) abort('ara verildi'); },

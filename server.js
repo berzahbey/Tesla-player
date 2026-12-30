@@ -138,11 +138,17 @@ if (!BOX && LIVE_KEY) console.log(`Canlı TV kapısı açık: ${LIVE_HOST.endsWi
 let boxTunnel = null;   // kutu tarafı: dedplay'e açılan bağlantı
 // Bir kanal/film oynarken (son 30 sn içinde yayın isteği geldiyse) ağır işler (kapak için filmden kare çıkarma) bekler
 let mediaBusyUntil = 0, mediaOpen = 0;   // mediaOpen: şu an açık olan yayın/video istekleri
+let screenOpen = 0, screenAt = 0;
 app.use((req, res, next) => {
   if (/^\/(stream|api\/xtream-stream|api\/session\/|api\/drive|api\/hls)/.test(req.path)) {
     mediaBusyUntil = Date.now() + 30000;
     mediaOpen++;
     res.on('close', () => { mediaOpen--; });
+  }
+  // Kutunun ekranını ya da iPhone'u izleyen (yalnızca "Kutuyu yeniden başlat" uyarısı için)
+  if (/^\/api\/box\/(screen\/(stream|video|frame|audio)|airplay\/(frame|audio|hls|media))/.test(req.path)) {
+    screenOpen++;
+    res.on('close', () => { screenOpen--; screenAt = Date.now(); });
   }
   next();
 });
@@ -705,6 +711,16 @@ if (BOX) {
     const idleSec = lanOpen > 0 ? 0 : Math.floor((Date.now() - lanLastAt) / 1000);
     // anyIdleSec: uzaktan (tünel) izleyenler de sayılır; kendiliğinden güncelleme buna bakar
     res.json({ idleSec, anyIdleSec: Math.min(idleSec, boxTunnel ? boxTunnel.idleSec() : idleSec) });
+  });
+  // "Kutuyu yeniden başlat" onayından önce: şu an izleyen var mı, araç hareketli mi (GPS bilinmiyorsa null)
+  app.get('/api/box/restart-check', async (req, res) => {
+    const g = ((await deviceGet('/gps/status')) || {}).gps;
+    const fix = g && g.fixAgeMs >= 0 && g.fixAgeMs < 60000;
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      watching: mediaOpen > 0 || Date.now() < mediaBusyUntil || screenOpen > 0 || Date.now() - screenAt < 10000 || !!(dashcamSync && dashcamSync.tvBusy()),
+      moving: fix ? g.movingAgeMs >= 0 && g.movingAgeMs < 60000 : null
+    });
   });
   // iPhone ekranı (/airplay): kutu, Ekran Yansıtma listesinde "dedplay" olarak görünür (airplay.js)
   require('./airplay')(app, { ffSpawn, FFMPEG_BIN, PUBLIC_DIR, DATA_DIR, DEVICE_PORT });

@@ -22,7 +22,7 @@
     text-decoration: none; display: inline-block; cursor: pointer; min-height: 56px; }
   button.sec, a.btn.sec { background: #333; }
   button.warn { background: #7a2b2b; }
-  button:disabled { opacity: .5; }
+  button:disabled { opacity: .5; } .tile:disabled { opacity: 1; cursor: default; }
   button:focus, a.btn:focus { outline: 3px solid #fff; background: #ffcc00; color: #000; }
   .perm { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid #2a2a2a; font-size: 18px; }
   .perm:last-child { border-bottom: 0; }
@@ -200,6 +200,9 @@
     <button class="tile" onclick="window.open('/api/box/log?n=600','_blank')">
       <svg viewBox="0 0 24 24"><path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5"/></svg>
       Kayıtlar<span class="s">sunucu günlüğü</span></button>
+    <button class="tile" id="t-reboot">
+      <svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2.5"/><path d="M15 12a3 3 0 1 1-.9-2.1M15 8.6v1.9h-1.9"/></svg>
+      Kutuyu yeniden başlat<span class="s" id="t-rb">1-2 dakika sürer</span></button>
   </div>
 
   <section id="sec-status">
@@ -325,7 +328,7 @@ async function loadStatus() {
     render();
   } catch (e) {
     $('offline').style.display = 'block';
-    $('offline').textContent = 'Kutu uygulamasına ulaşılamadı: ' + e.message + ' — Hotspot/Bluetooth/güncelleme bölümleri çalışmaz; Jellyfin ve depolama ayarları çalışır.';
+    $('offline').textContent = rebootAt ? 'Kutu yeniden başlıyor, 1-2 dakika sürer. Açılınca sayfa kendisi yenilenir.' : 'Kutu uygulamasına ulaşılamadı: ' + e.message + ' — Hotspot/Bluetooth/güncelleme bölümleri çalışmaz; Jellyfin ve depolama ayarları çalışır.';
   }
 }
 
@@ -470,6 +473,42 @@ $('t-restart').addEventListener('click', async () => {
   $('t-rs').textContent = j.error || 'yeniden başlıyor…';
   if (!j.error) waitServer('t-rs', 'hazır', 60000);
 });
+// Kutunun kendisini (Android) kapatıp açma: 4G/hotspot takılınca. Açıldığını kutunun çalışma süresinden anlarız
+let rebootAt = 0;
+$('t-reboot').addEventListener('click', async () => {
+  if (rebootAt) return;
+  let w = null;
+  try { const r = await fetch('/api/box/restart-check', { cache: 'no-store' }); if (r.ok) w = await r.json(); } catch {}
+  const warn = !w ? ['İzleyen olup olmadığı öğrenilemedi.'] : [w.watching && 'Şu an biri bir şey izliyor, görüntü kesilir.', w.moving ? 'Araç hareket halinde.' : w.moving == null && 'GPS çekmiyor, aracın durup durmadığı bilinmiyor.'].filter(Boolean);
+  if (!confirm((warn.length ? '⚠ ' + warn.join(' ') + '\n\n' : '') + 'Kutu kapanıp yeniden açılsın mı?\n\n1-2 dakika sürer. O sırada video, hotspot ve kutunun interneti kesilir. Dashcam kayıtları silinmez, sonra kaldığı yerden sürer.')) return;
+  rebootAt = Date.now();
+  $('t-reboot').disabled = true;
+  tileSet('t-rb', 'başlatılıyor…', '');
+  let j;
+  try { j = await post('/api/device/reboot'); } catch { j = {}; }   // cevap gelmeden kapanmış olabilir: bekle
+  if (j.error) return rebootEnd(j.error);
+  tileSet('t-rb', 'yeniden açılıyor…', '');
+  loadStatus();
+  setTimeout(rebootTick, 3000);
+});
+function rebootEnd(error) {
+  rebootAt = 0;
+  $('t-reboot').disabled = false;
+  tileSet('t-rb', error ? 'olmadı' : 'açıldı', error ? 'bad' : 'ok');
+  loadStatus();
+  if (error) alert(error);
+  else setTimeout(() => location.reload(), 1500);
+}
+async function rebootTick() {
+  try {
+    const s = await fetch('/api/box/stats', { cache: 'no-store', signal: AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined }).then(r => r.json());
+    if (s.uptime > 0 && Date.now() - s.uptime * 1000 > rebootAt - 2000) return rebootEnd();
+    const d = await fetch('/api/device/status', { cache: 'no-store' }).then(r => r.json());
+    if (d.rebootError) return rebootEnd(d.rebootError);
+  } catch {}
+  if (Date.now() - rebootAt > 600000) return rebootEnd('Kutu 10 dakikadır geri gelmedi. İnternete geç bağlanıyor olabilir; biraz sonra sayfayı yenile.');
+  setTimeout(rebootTick, 3000);
+}
 // Sunucu kapanıp açılınca (güncelleme / yeniden başlatma) sayfayı yenile
 function waitServer(msgId, doneText, maxMs) {
   const t0 = Date.now();

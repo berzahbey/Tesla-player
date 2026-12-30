@@ -48,11 +48,15 @@ nodejs-mobile'ı indirir, sunucuyu paketler (`box/prepare.sh`), APK'yı derler v
 
 Player'daki **⚙** düğmesi → `http://<kutu-adresi>:8080/box`. Buradan:
 durum ve izinler, **hotspot** (şimdi aç, kapanınca otomatik aç), **Bluetooth** (aç/kapat, cihaz ara, eşleştir,
-eşleşmeyi kaldır, kutuyu görünür yap), **güncelleme** (denetle, şimdi kur), **sunucuyu yeniden başlat**, Jellyfin.
+eşleşmeyi kaldır, kutuyu görünür yap), **güncelleme** (denetle, şimdi kur), **sunucuyu yeniden başlat**, **kutuyu yeniden başlat**, Jellyfin.
 
 Kutunun ekranı olmadığı için Android'in "İzin ver / Eşle / Yükle" pencerelerine **Otomatik onay**
 (erişilebilirlik hizmeti) basar: yalnızca bu sayfadan bir işlem başlattıktan sonraki kısa süre içinde ve yalnızca
 Android'in ayarlar, Bluetooth ve kurulum pencerelerinde.
+
+**Kutuyu yeniden başlat** Android'in kendisini yeniden başlatır (ör. SIM 3G'de takılınca). Uygulamaların buna izni olmadığı için
+Otomatik onay kutunun güç menüsünü açar ve yalnızca "Yeniden başlat" yazan düğmeye basar; bulamazsa menüyü kapatır, "Kapat"a hiç basmaz.
+İzleyen varsa ya da araç hareketliyse onayda uyarır. Kutu açılınca sunucu, hotspot ve uzaktan erişim kendiliğinden gelir.
 
 ## Box sayfası (`/box`, Player'daki **Box** düğmesi)
 

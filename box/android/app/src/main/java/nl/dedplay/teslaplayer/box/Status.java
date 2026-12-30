@@ -144,6 +144,7 @@ final class Status {
 
         o.put("bluetooth", Bt.status(c));
         o.put("autoConfirm", Expect.what());
+        o.put("rebootError", AutoConfirmService.rebootError);
         return o;
     }
 }
