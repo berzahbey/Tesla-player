@@ -191,6 +191,8 @@ gösterme, Bluetooth izinleri, ekran paylaşma (Kutu ekranı), Tesla adresi (yer
 - **Güncelleme:** kutu yeni sürümü kendisi bulur. Android 12+'da, uygulama kendini bir kez
   güncelledikten sonraki güncellemeler sessizce kurulur; ilk güncelleme (veya sessiz kurulum
   olmazsa) kutu monitöre bağlıyken kurulum ekranından **Güncellemeleri denetle** ile yapılır.
+  Kendiliğinden kurulum, son 10 dakikada Player kullanıldıysa (hotspot ya da box.dedplay.nl) ya da araç hareket ettiyse
+  bekletilir; Box sayfasındaki **Şimdi kur** her zaman çalışır.
 - Kutu Tesla uyuyunca (USB gücü kesilince) kapanır; araca binince yeniden açılması ~30–60 sn sürer.
 
 ## Sorun giderme (kutu monitöre bağlıyken / adb ile)

@@ -702,7 +702,9 @@ if (BOX) {
   // kapatıp kamera aramasın. Açık bağlantı varken 0; sunucu açıldığından beri hiç yoksa açılıştan beri geçen süre.
   app.get('/api/box/lan-idle', (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    res.json({ idleSec: lanOpen > 0 ? 0 : Math.floor((Date.now() - lanLastAt) / 1000) });
+    const idleSec = lanOpen > 0 ? 0 : Math.floor((Date.now() - lanLastAt) / 1000);
+    // anyIdleSec: uzaktan (tünel) izleyenler de sayılır; kendiliğinden güncelleme buna bakar
+    res.json({ idleSec, anyIdleSec: Math.min(idleSec, boxTunnel ? boxTunnel.idleSec() : idleSec) });
   });
   // iPhone ekranı (/airplay): kutu, Ekran Yansıtma listesinde "dedplay" olarak görünür (airplay.js)
   require('./airplay')(app, { ffSpawn, FFMPEG_BIN, PUBLIC_DIR, DATA_DIR, DEVICE_PORT });

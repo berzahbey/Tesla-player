@@ -485,11 +485,30 @@ public class KeeperService extends Service {
         Wifi.nudge(this);
     }
 
+    private static final long QUIET_SEC = 600, UNKNOWN_MAX_MS = 30 * 60_000L;
+    private long idleUnknownSince = 0, lastInstallTry = 0;
+
+    /** Kendiliğinden güncelleme neden şimdi yapılmamalı (null: yapılabilir). Son 10 dk içinde izleme ya da hareket varsa bekle. */
+    private String busyReason() {
+        if (Gps.movedWithin(QUIET_SEC * 1000)) return "araç hareketli";
+        if (Screen.watched()) return "kutunun ekranı izleniyor";
+        long idle = Util.playerIdleSec();
+        if (idle >= 0) {
+            idleUnknownSince = 0;
+            return idle < QUIET_SEC ? "Player kullanılıyor" : null;
+        }
+        // Sunucu cevap vermiyor: bekle; ama uzun süredir bozuksa güncelleme onu düzeltebilir
+        long now = System.currentTimeMillis();
+        if (idleUnknownSince == 0) idleUnknownSince = now;
+        return now - idleUnknownSince < UNKNOWN_MAX_MS ? "kullanım öğrenilemedi" : null;
+    }
+
     private void checkUpdate() {
         long now = System.currentTimeMillis();
         if (now - startedAt < 120_000) return; // önce her şey otursun
-        if (now - Prefs.lastUpdateCheck(this) < UPDATE_EVERY_MS) return;
-        Prefs.setLastUpdateCheck(this, now);
+        boolean waiting = Prefs.updateWaiting(this) > BuildConfig.VERSION_CODE;   // bulundu ama biri izliyordu / araç gidiyordu
+        if (now - Prefs.lastUpdateCheck(this) >= UPDATE_EVERY_MS) Prefs.setLastUpdateCheck(this, now);
+        else if (!waiting || now - lastInstallTry < QUIET_SEC * 1000 || busyReason() != null) return;
         try {
             Updater.Release r = Updater.latest();
             if (r != null && r.code > BuildConfig.VERSION_CODE) {
@@ -497,9 +516,18 @@ public class KeeperService extends Service {
                 Log.i(TAG, "Yeni sürüm var: " + r.code);
                 // Android 12+: uygulama kendini sessizce güncelleyebilir (ilk kurulumu uygulamanın
                 // kendisi yaptıysa). Olmazsa kurulum ekranında "Güncelle" düğmesi görünür.
-                if (Build.VERSION.SDK_INT >= 31) Updater.install(this, r, null, true);
+                // Kurulum sunucuyu yeniden başlatır, yayın kesilir: izlenirken ya da sürerken bekletilir (elle kurulabilir).
+                if (Build.VERSION.SDK_INT >= 31) {
+                    Prefs.setUpdateWaiting(this, r.code);
+                    String busy = busyReason();
+                    if (busy != null) { Log.i(TAG, "Güncelleme bekletiliyor: " + busy); return; }
+                    lastInstallTry = now;   // indirme yarıda kalırsa SIM'i yormadan 10 dk sonra yeniden
+                    // İndirme sürerken biri izlemeye başladıysa kurulmaz, bekletme sürer
+                    if (Updater.install(this, r, null, true, () -> busyReason() == null)) Prefs.setUpdateWaiting(this, 0);
+                }
             } else {
                 Prefs.setPendingUpdate(this, 0);
+                Prefs.setUpdateWaiting(this, 0);
             }
         } catch (Throwable t) {
             Log.w(TAG, "Güncelleme denetimi: " + t.getMessage());

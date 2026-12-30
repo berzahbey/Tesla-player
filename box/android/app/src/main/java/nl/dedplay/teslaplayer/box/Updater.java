@@ -135,7 +135,12 @@ final class Updater {
      * APK'yı indirip kurar. silent=true: kullanıcıya sormadan dener (Android 12+, uygulama kendi
      * kurduysa); onay gerekirse vazgeçer. silent=false: Android'in onay ekranı açılır (monitör bağlıyken).
      */
-    static void install(Context ctx, Release r, Progress p, boolean silent) throws Exception {
+    static void install(Context ctx, Release r, Progress p, boolean silent) throws Exception { install(ctx, r, p, silent, null); }
+
+    interface Gate { boolean open(); }
+
+    /** gate: indirme bitince, kurmadan hemen önce sorulur; kapalıysa kurulmaz ve false döner */
+    static boolean install(Context ctx, Release r, Progress p, boolean silent, Gate gate) throws Exception {
         Context c = ctx.getApplicationContext();
         HttpURLConnection conn = open(r.apkUrl);
         int code = conn.getResponseCode();
@@ -174,12 +179,14 @@ final class Updater {
                 }
                 s.fsync(out);
             }
+            if (gate != null && !gate.open()) return false;
             Intent i = new Intent(c, InstallReceiver.class).setAction(ACTION_STATUS).putExtra("silent", silent);
             int flags = PendingIntent.FLAG_UPDATE_CURRENT;
             if (Build.VERSION.SDK_INT >= 31) flags |= PendingIntent.FLAG_MUTABLE;
             PendingIntent pend = PendingIntent.getBroadcast(c, sid, i, flags);
             s.commit(pend.getIntentSender());
             ok = true;
+            return true;
         } finally {
             if (ok) s.close();
             else s.abandon();

@@ -67,6 +67,9 @@ final class Gps {
         @Override public void onProviderDisabled(String p) {}
     };
 
+    /** Araç son ms içinde hareket etti mi (GPS yoksa false) */
+    static boolean movedWithin(long ms) { return movingAt != 0 && SystemClock.elapsedRealtime() - movingAt < ms; }
+
     /** Uydu sayısı ve sinyal gücü (Box sayfasının sol sütunu). */
     private static final class Sats extends GnssStatus.Callback {
         private static final Sats I = new Sats();

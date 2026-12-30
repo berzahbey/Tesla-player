@@ -111,14 +111,19 @@ final class Util {
     }
 
     /** Hotspot'tan Player'ı kullanan biri kaç sn önce vardı (0 = şu an var; -1 = öğrenilemedi) */
-    static long hotspotIdleSec() {
+    static long hotspotIdleSec() { return idleSec("idleSec"); }
+
+    /** Player'ı hotspot'tan ya da uzaktan (box.dedplay.nl) kullanan biri kaç sn önce vardı (0 = şu an var; -1 = öğrenilemedi) */
+    static long playerIdleSec() { return idleSec("anyIdleSec"); }
+
+    private static long idleSec(String key) {
         HttpURLConnection c = null;
         try {
             c = (HttpURLConnection) new URL("http://127.0.0.1:" + BuildConfig.SERVER_PORT + "/api/box/lan-idle").openConnection();
             c.setConnectTimeout(2000);
             c.setReadTimeout(3000);
             if (c.getResponseCode() != 200) return -1;
-            return new org.json.JSONObject(readAll(c.getInputStream())).getLong("idleSec");
+            return new org.json.JSONObject(readAll(c.getInputStream())).getLong(key);
         } catch (Exception e) {
             return -1;
         } finally {

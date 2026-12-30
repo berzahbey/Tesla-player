@@ -58,6 +58,10 @@ final class Prefs {
         get(c).edit().putInt("pendingUpdate", code).apply();
     }
 
+    /** Bulunan ama izleme/sürüş yüzünden bekletilen kendiliğinden kurulum (0: yok) */
+    static int updateWaiting(Context c) { return get(c).getInt("updateWaiting", 0); }
+    static void setUpdateWaiting(Context c, int code) { get(c).edit().putInt("updateWaiting", code).apply(); }
+
     static long lastUpdateCheck(Context c) {
         return get(c).getLong("lastUpdateCheck", 0);
     }

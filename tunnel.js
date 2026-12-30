@@ -395,7 +395,9 @@ function startBoxClient({ url, key, localPort, name = 'kutu', log = console.log 
   }
 
   // dedplay'den gelen istekleri kutunun kendi sunucusuna (127.0.0.1) ilet
+  let usedAt = 0;   // uzaktan son istek/veri
   function onFrame(m, type, id, p) {
+    usedAt = Date.now();
     if (type === T.OPEN) {
       let o; try { o = JSON.parse(p.toString()); } catch { return m.send(T.ABORT, id); }
       let upRes = null, ended = false;
@@ -430,6 +432,8 @@ function startBoxClient({ url, key, localPort, name = 'kutu', log = console.log 
 
   connect();
   return {
+    /** Uzaktan kullanan kaç sn önce vardı (0: şu an var, hiç yoksa Infinity) */
+    idleSec: () => (current && current.streams.size ? 0 : usedAt ? Math.floor((Date.now() - usedAt) / 1000) : Infinity),
     status: () => ({ ...st, connected: st.state === 'connected' }),
     stop: () => { stopped = true; clearTimeout(timer); pathTimers.forEach(clearTimeout); if (current) current.ws.close(); }
   };
