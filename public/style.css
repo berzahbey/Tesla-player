@@ -1219,3 +1219,7 @@ body.platform-tesla #books .mq-open .mu-main, body.platform-tesla #books .mu-lay
 .ph-nav { top: 50%; margin-top: -60px; width: 72px; height: 120px; border-radius: 16px; font-size: 56px; line-height: 1; }
 .ph-l { left: 16px; } .ph-r { right: 16px; }
 .ph-cap { position: absolute; left: 0; right: 0; bottom: 14px; text-align: center; color: #fff; font-size: 17px; text-shadow: 0 1px 4px #000; pointer-events: none; }
+
+/* Dashcam kaydı durdurulmuşken Player'daki düğme */
+#dashcam-rec-btn[hidden] { display: none !important; }
+#dashcam-rec-btn.rec-off { color: #ff8a8a !important; }

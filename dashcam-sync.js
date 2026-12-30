@@ -11,7 +11,8 @@
 //  - Bütün kayıtlar kutuya iner (Wi-Fi, SIM harcamaz), kutuda 10 GB boş yer kalana kadar. Yer bitince en eski normal kayıt
 //    silinip yenisine yer açılır; sunucuya ulaşmamış acil kayıt silinmez.
 //  - Kutudaki klasörler (ana dizinde Dashcam/): Gidecek (sırada), Acil (sırada), Gönderilmeyen (kutuda saklanır).
-//  - Duran görüntü: araba dururken çekilen normal kayıtlar gönderilmez (dashcam-still.js), Gönderilmeyen'e ayrılır.
+//  - Araç 3 dakikadan uzun süredir duruyorsa normal kayıtlar gönderilmez (kısa duraklamalar gider): önce kutunun GPS'ine bakılır,
+//    GPS o sırada yoksa (kapalı otopark, tünel, kutu kapalı) görüntüye (dashcam-still.js). Duranlar Gönderilmeyen'e ayrılır.
 //  - Durdur: devam edilene kadar normal kayıtlar sunucuya gitmez (kutu yeniden başlasa da) ama kutuya inmeye devam eder.
 //    O arada çekilenler sonra da gönderilmez (Gönderilmeyen); durdurmadan önce sırada bekleyenler devam edince gider.
 //  - Canlı izleme açıkken kameradan indirme bekler (kamera ikisini birlikte kaldırmıyor); kapanınca sürer.
@@ -26,6 +27,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 module.exports = function startSync(o) {
   const { dashcam, dataDir } = o;                 // o.target(): { url, boxKey } | null
   const T = Object.assign({ loop: 5000, list: 5 * 60000, listRetry: 30000, extra: 30 * 60000, event: 60000, retry: 15000, stall: 45000, chunk: 48 * 1024 * 1024, parallel: 3 }, o.timing);
+  const GRACE = 3 * 60000;   // araç durduktan sonra bu kadar süre daha gönderilir
   const MIN_FREE = o.minFree || 10e9, MIN_FREE_EVENT = o.minFreeEvent || 5e8;
   const OLD = path.join(dataDir, 'dashcam-aktarim'), FILE = path.join(dataDir, 'dashcam-sync.json');
   const DIRS = { send: 'Gidecek', event: 'Acil', keep: 'Gönderilmeyen' };
@@ -42,13 +44,17 @@ module.exports = function startSync(o) {
   const partFor = f => path.join(dirFor(f), '.' + f.name + '.part');
 
   const st = { sent: {}, local: {}, count: 0, lastAt: 0, lastName: '', missed: 0, since: '', newest: '', stopped: false, stopAt: '', skips: [], pending: {},
-    skipStill: true, still: 0, stillBytes: 0, sentBytes: 0, day: {}, dropped: 0, droppedUnsent: 0 };
+    skipStill: true, still: 0, stillBytes: 0, sentBytes: 0, day: {}, dropped: 0, droppedUnsent: 0, clock: null, gps: {}, moved: {} };
   try { Object.assign(st, JSON.parse(fs.readFileSync(FILE, 'utf-8'))); } catch {}
   function save() {
     st.pending = Object.fromEntries(queue);
     const k = Object.keys(st.sent);
     if (k.length > 9000) k.sort().slice(0, k.length - 8000).forEach(n => delete st.sent[n]);
-    try { fs.writeFileSync(FILE + '.tmp', JSON.stringify(st)); fs.renameSync(FILE + '.tmp', FILE); } catch (e) { console.log('Dashcam aktarım: durum yazılamadı: ' + e.message); }
+    try {   // önce diske tam yazılsın: elektrik aniden kesilse de (araç uyuyunca kutu kapanır) durdurma ve sıra kaybolmasın
+      const fd = fs.openSync(FILE + '.tmp', 'w');
+      try { fs.writeFileSync(fd, JSON.stringify(st)); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+      fs.renameSync(FILE + '.tmp', FILE);
+    } catch (e) { console.log('Dashcam aktarım: durum yazılamadı: ' + e.message); }
   }
   // Yeniden başlatma: dosyası kaybolmuş bekleyenleri unut
   // Dosyası kaybolanlar: normal kayıt Dosyalar'dan elle silinmiştir (yeniden inmesin), acil kayıt kameradan yeniden alınır.
@@ -99,6 +105,15 @@ module.exports = function startSync(o) {
   const skipped = n => st.skips.some(s => n > s.from && n < s.to);
   // Durdurulmuşken çekilenler kutuya iner ama gönderilmez
   const heldNow = n => skipped(n) || (st.stopped && !!st.stopAt && n > st.stopAt);
+  // Kamera saati (dosya adları) ile kutu saati arasındaki fark: canlı izlerken ya da kamera yokken durdurup başlatınca
+  // sınır kameraya sorulamaz, saatten bulunur. Yeni beliren kayıt az önce başlamıştır; en küçük fark en doğrusudur.
+  const stampMs = n => { const m = /^(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)/.exec(n); return m ? Date.UTC(m[1], m[2] - 1, m[3], m[4], m[5], m[6]) : NaN; };
+  const camStamp = t => new Date(t - st.clock).toISOString().replace(/\D/g, '').slice(0, 14);
+  function learnClock(name) {
+    const d = Date.now() - stampMs(name);
+    if (!Number.isNaN(d) && (st.clock == null || d < st.clock || d - st.clock > 600000)) st.clock = d;
+  }
+  const away = () => blocked() || (wifi && !wifi.onCamera);
   const known = n => st.sent[n] || st.local[n] || queue.has(n);
   function upSpeed() {
     const now = Date.now();
@@ -117,6 +132,44 @@ module.exports = function startSync(o) {
       });
       r.on('timeout', () => r.destroy()); r.on('error', () => resolve(null));
     });
+  }
+  // ---- GPS (Android tarafı): hangi dakikada konum vardı, araç hareket etti mi ----
+  // st.gps[dakika] = [konum görülen 5 sn'lik ölçüm sayısı, hareket 0/1]; 3 gün tutulur (geç inen kayıtlar için)
+  let gps = null, gpsPruned = 0;
+  async function pollGps() {
+    const j = await device('/gps/status');
+    gps = j && j.gps ? j.gps : null;
+    if (!gps) return;
+    const now = Date.now(), slot = t => { const m = Math.floor(t / 60000); return st.gps[m] || (st.gps[m] = [0, 0]); };
+    if (gps.fixAgeMs >= 0 && gps.fixAgeMs < 5000) slot(now)[0]++;
+    if (gps.movingAgeMs >= 0 && gps.movingAgeMs < 15000) slot(now - gps.movingAgeMs)[1] = 1;
+    if (now - gpsPruned > 60000) {
+      gpsPruned = now;
+      const old = Math.floor(now / 60000) - 3 * 1440;
+      for (const m of Object.keys(st.gps)) if (m < old || m > now / 60000 + 5) delete st.gps[m];
+      save();
+    }
+  }
+  // true: gitsin (kayıt sırasında ya da öncesindeki 3 dakikada hareket var), false: 3 dakikadan uzun süredir duruyor, null: GPS bilmiyor.
+  // Saat farkı en çok bir kayıt boyu şaşabilir: bir dakika daha geriye bakılır
+  function gpsMoved(name) {
+    const t = stampMs(name) + st.clock;
+    if (st.clock == null || Number.isNaN(t)) return null;
+    let all = true;
+    for (let m = Math.floor((t - 60000 - GRACE) / 60000); m <= Math.floor((t + 75000) / 60000); m++) {
+      const g = st.gps[m];
+      if (g && g[1]) return true;
+      if (!g || g[0] < 6) all = false;   // o dakikanın en az yarısında konum yoksa emin değiliz
+    }
+    return all ? false : null;
+  }
+  // GPS yokken aynı kural görüntüyle: önceki 3 dakikada hareketli kayıt var mı; öncekilerden incelenmeyen varsa null (bekle)
+  function recentMove(name) {
+    const t = stampMs(name), near = n => { const d = t - stampMs(n); return d > 0 && d <= GRACE + 30000; };
+    if (Object.keys(st.moved).some(near)) return true;
+    const open = [...queue.values()].some(x => x.type === 'record' && !x.keep && near(x.name))
+      || Object.entries(st.local).some(([n, x]) => needsCheck(x) && !x.same && near(n));
+    return open ? null : false;
   }
   let wifiBusy = false;
   async function pollWifi() {
@@ -149,6 +202,7 @@ module.exports = function startSync(o) {
           if (l[0].name > st.stopAt) st.skips = st.skips.concat({ from: st.stopAt, to: l[0].name }).slice(-200);
           st.stopAt = '';
         }
+        if (st.newest && l[0].name > st.newest && lastList && Date.now() - lastList < T.list * 2) learnClock(l[0].name);
         st.newest = l[0].name; save();
       }
       if (type === 'record' && !st.since) { st.since = T.all || !l[0] ? '0' : l[0].name; save(); }
@@ -195,12 +249,12 @@ module.exports = function startSync(o) {
   // Kaydı gönderilmeyenlere ayır
   async function hold(name, why) {
     const l = st.local[name], to = path.join(base(), DIRS.keep, name);
+    l.keep = why;   // taşınmadan önce: o sırada gönderme sırasına alınmasın
     try { await fs.promises.rename(l.file, to); l.file = to; }
     catch (e) {
       if (e.code !== 'EXDEV') console.log('Dashcam aktarım: taşınamadı: ' + e.message);
       else { try { await fs.promises.copyFile(l.file, to); fs.unlinkSync(l.file); l.file = to; } catch (x) { console.log('Dashcam aktarım: taşınamadı: ' + x.message); } }
     }
-    l.keep = why;
   }
   async function download(f) {
     const part = partFor(f), final = path.join(dirFor(f), f.name);
@@ -346,23 +400,40 @@ module.exports = function startSync(o) {
   }
   // ---- Duran görüntü ----
   const needsCheck = x => x.type === 'record' && !x.keep && st.skipStill && !!o.isStill && !x.checked;
+  // Kayıt biter bitmez inmiş olabilir: baktığımız dakikalar dolmadan GPS'e sorma
+  const early = n => !!(gps && gps.permission && st.clock != null && Date.now() < stampMs(n) + st.clock + 140000);
   async function stillLoop() {
     while (!stopped) {
       await sleep(Math.min(T.loop, 2000));
       if (st.stopped) continue;
-      const f = order(Object.entries(st.local).filter(([name, x]) => needsCheck(x) && !ups.has(name)).map(([name, x]) => ({ name, type: x.type, file: x.file, size: x.size })))[0];
+      const f = order(Object.entries(st.local).filter(([name, x]) => needsCheck(x) && !ups.has(name) && !early(name) && !(x.same && recentMove(name) == null)).map(([name, x]) => ({ name, type: x.type, file: x.file, size: x.size })))[0];
       if (!f) continue;
       checking = f.name;
-      let r; try { r = await o.isStill(f.file); } catch (e) { r = { still: false, why: e.message, failed: true }; }
+      const mv = gpsMoved(f.name);
+      let r;
+      if (mv != null) r = { still: !mv, why: 'GPS' };
+      else if (st.local[f.name].same) r = { still: true, why: 'görüntü' };
+      else try { r = await o.isStill(f.file); } catch (e) { r = { still: false, why: e.message, failed: true }; }
       checking = '';
       const l = st.local[f.name];
       if (!l) continue;   // bu arada silindi
+      if (mv == null) {
+        if (!r.still) {
+          st.moved[f.name] = 1;
+          const k = Object.keys(st.moved); if (k.length > 600) k.sort().slice(0, k.length - 500).forEach(n => delete st.moved[n]);
+        } else {
+          l.same = true;
+          const near = recentMove(f.name);
+          if (near == null) { save(); continue; }   // önceki kayıtlar incelenince karar verilir
+          if (near) r = { still: false, why: 'kısa duraklama' };
+        }
+      }
       l.checked = true;
       if (r.still && st.skipStill) {
         await hold(f.name, 'still');
         st.still++; st.stillBytes += f.size; countDay('still', f.size);
       }
-      console.log(`Dashcam aktarım: ${f.name} ${r.still ? 'duran görüntü, gönderilmiyor' : r.failed ? 'incelenemedi, gönderiliyor' : 'hareketli, gönderiliyor'} (${r.why})`);
+      console.log(`Dashcam aktarım: ${f.name} ${r.still ? 'araç 3 dakikadan uzun süredir duruyor, gönderilmiyor' : r.failed ? 'incelenemedi, gönderiliyor' : 'gönderiliyor'} (${r.why})`);
       save();
     }
   }
@@ -391,6 +462,7 @@ module.exports = function startSync(o) {
   }
   // Wi-Fi durumu ayrı izlenir: uzun süren liste/indirme sırasında da güncel kalsın
   (async () => { while (!stopped) { if (dashcam.enabled()) await pollWifi(); await sleep(T.loop); } })();
+  (async () => { while (!stopped) { if (dashcam.enabled()) try { await pollGps(); } catch {} await sleep(Math.min(T.loop, 5000)); } })();
   camLoop();
   if (o.isStill) stillLoop();
   for (let i = 0; i < T.parallel; i++) upLoop(i);   // aynı anda birkaç dosya: tek bağlantının hız sınırına takılmasın
@@ -417,7 +489,7 @@ module.exports = function startSync(o) {
     else text = [...queue.values()].some(x => !x.keep) || local.length ? 'Kayıtlar sunucuya gidiyor' : 'Bütün kayıtlar sunucuda';
     const prog = x => x && { name: x.name, done: x.done, total: x.total, speed: speed(x) };
     return { level, text, live, stopped: st.stopped, pausedUntil: paused ? pauseUntil : 0, camera: { ok: camOk, error: camErr, at: camAt }, server: { ok: srvOk, error: srvErr },
-      onCamera: wifi ? !!wifi.onCamera : null, wifi, onCamCount: queue.size, onBox: local.length, onBoxBytes: local.reduce((a, x) => a + x.size, 0),
+      onCamera: wifi ? !!wifi.onCamera : null, wifi, gps, onCamCount: queue.size, onBox: local.length, onBoxBytes: local.reduce((a, x) => a + x.size, 0),
       discardable: [...queue.values(), ...local].filter(x => !isEvent(x) && !x.keep).length,
       box: { dir: boxDir, free: boxFree, minFree: MIN_FREE, send: sum(local.filter(x => !isEvent(x))), event: sum(local.filter(isEvent)),
         still: sum(all.filter(x => x.keep === 'still')), stop: sum(all.filter(x => x.keep === 'stop')), dropped: st.dropped, droppedUnsent: st.droppedUnsent }, checking, skipStill: st.skipStill, still: st.still, stillBytes: st.stillBytes, sentBytes: st.sentBytes, day: st.day,
@@ -428,6 +500,11 @@ module.exports = function startSync(o) {
     pause(min) { pauseUntil = min > 0 ? Date.now() + min * 60000 : 0; if (min > 0 && abort) abort('ara verildi'); },
     setStopped(on) {
       if (on === st.stopped) return;
+      if (away() && st.clock != null) {
+        if (on && !st.stopAt) { const c = camStamp(Date.now()); st.stopAt = c > st.newest ? c : st.newest; }
+        // O an çekilmekte olan (en çok 1 dakika önce başlamış) kayıt gitsin
+        else if (!on && st.stopAt) { st.skips = st.skips.concat({ from: st.stopAt, to: camStamp(Date.now() - 60000) }).slice(-200); st.stopAt = ''; }
+      }
       st.stopped = on; save(); lastList = 0;
       console.log('Dashcam aktarım: ' + (on ? 'durduruldu' : 'devam ediyor'));
     },

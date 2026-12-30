@@ -86,6 +86,9 @@ if [ "$SDK" -ge 31 ]; then
   run "Bluetooth izni (görünür olma)" pm grant "$PKG" android.permission.BLUETOOTH_ADVERTISE
 fi
 
+run "Konum izni (GPS: araç hareketli mi)" pm grant "$PKG" android.permission.ACCESS_FINE_LOCATION
+[ "$SDK" -ge 29 ] && run "Konum izni (her zaman)" pm grant "$PKG" android.permission.ACCESS_BACKGROUND_LOCATION
+
 echo "== Otomatik onay (erişilebilirlik hizmeti)"
 # Kapanırsa (güncelleme, çökme) uygulama kendisi geri açabilsin
 run "Otomatik onay kendini onarabilsin" pm grant "$PKG" android.permission.WRITE_SECURE_SETTINGS

@@ -120,6 +120,11 @@
       <div class="cdate" id="cdate"></div>
       <div class="cmeta" id="cmeta"></div>
     </div>
+    <div class="card" id="gps-card" style="display:none">
+      <h3>GPS<span class="r" id="gps-r"></span></h3>
+      <div class="info" id="gps-i"></div>
+      <div class="st-row" id="gps-ask-row" style="display:none"><button class="sec" id="gps-ask">📍 GPS izni ver</button></div>
+    </div>
     <div class="card">
       <h3>Sistem<span class="r" id="sys-r"></span></h3>
       <div class="gauges">
@@ -135,6 +140,7 @@
       <h3>Ağ<span class="r" id="net-via"></span></h3>
       <div class="speeds"><div class="dn">İndirme<b id="sp-dn">—</b></div><div class="up">Gönderme<b id="sp-up">—</b></div></div>
       <canvas id="netc"></canvas>
+      <div class="hint" id="net-all"></div>
       <div class="st-row"><button class="sec" id="st-btn">İnternet hız testi</button>
         <div class="st-res" id="st-res"></div></div>
     </div>
@@ -573,7 +579,7 @@ function gauge(el, pct, unit) {
     `<text x="70" y="76" text-anchor="middle"><tspan class="gv">${pct == null ? '—' : Math.round(p)}</tspan><tspan class="gu">${pct == null ? '' : unit}</tspan></text>`;
 }
 gauge($('g-cpu'), null, '%'); gauge($('g-ram'), null, '%');
-const netHist = []; let netPrev = null, lastStats = null;
+const netHist = []; let netPrev = null, netSim = null, lastStats = null;
 function drawNet() {
   const c = $('netc'), dpr = window.devicePixelRatio || 1;
   const w = c.clientWidth, h = c.clientHeight;
@@ -618,7 +624,12 @@ async function loadStats() {
   if (j.net) {
     if (netPrev && j.net.ts > netPrev.ts) {
       const dt = (j.net.ts - netPrev.ts) / 1000;
-      const dn = Math.max(0, (j.net.rx - netPrev.rx) * 8 / dt), upb = Math.max(0, (j.net.tx - netPrev.tx) * 8 / dt);
+      const rate = k => Math.max(0, (j.net[k] - netPrev[k]) * 8 / dt);
+      // İnternet SIM'den gelirken yalnızca SIM trafiği: toplamda kameradan Wi-Fi ile inen kayıtlar da (kutu içinde bir kez daha) sayılıyor
+      const sim = j.via === 'mobil' && j.net.mobileRx > 0 && netPrev.mobileRx > 0;
+      if (sim !== netSim) { netSim = sim; netHist.length = 0; }
+      const dn = rate(sim ? 'mobileRx' : 'rx'), upb = rate(sim ? 'mobileTx' : 'tx');
+      $('net-all').textContent = sim ? 'Yukarıdaki yalnızca SIM. Kamera, Wi‑Fi ve kutu içi dahil toplam: ↓ ' + fmtRate(rate('rx')) + ' · ↑ ' + fmtRate(rate('tx')) : '';
       netHist.push({ dn, up: upb }); if (netHist.length > 60) netHist.shift();
       $('sp-dn').textContent = fmtRate(dn); $('sp-up').textContent = fmtRate(upb);
       drawNet();
@@ -629,7 +640,31 @@ async function loadStats() {
   $('net-via').innerHTML = j.via ? `<span class="dot ${j.internet ? 'ok' : 'bad'}"></span>${esc(via)}` : '';
   renderConn();
 }
+// GPS kartı: sinyal, uydular, araç hareketli mi (dashcam gönderimi buna bakar)
+function renderGps() {
+  const g = dc && dc.gps;
+  $('gps-card').style.display = g ? '' : 'none';
+  if (!g) return;
+  const need = g.supported && (!g.permission || !g.always || !g.enabled), fix = g.fixAgeMs >= 0 && g.fixAgeMs < 10000;
+  const on = g.supported && g.permission && g.enabled, moving = fix && g.movingAgeMs >= 0 && g.movingAgeMs < 15000;
+  const word = !g.supported ? 'bulunamadı' : !g.permission ? 'izin yok' : !g.enabled ? 'konum kapalı' : fix ? 'sinyal var' : 'aranıyor';
+  $('gps-r').innerHTML = `<span class="dot ${fix && on ? 'ok' : on ? '' : 'bad'}"></span>${word}`;
+  const rows = [];
+  if (on) {
+    if (g.signal >= 0) rows.push(['Sinyal', g.signal >= 35 ? 'güçlü' : g.signal >= 25 ? 'orta' : g.signal > 0 ? 'zayıf' : 'yok']);
+    if (g.satsSeen >= 0) rows.push(['Uydu', g.satsUsed + ' kullanılıyor / ' + g.satsSeen + ' görünüyor']);
+    rows.push(['Araç', !fix ? 'bilinmiyor' : moving ? 'hareketli · ' + Math.round(g.speedKmh) + ' km/sa' : 'duruyor']);
+  }
+  $('gps-i').innerHTML = rows.map(([k, v]) => `<span>${esc(k)}</span><b>${esc(v)}</b>`).join('');
+  $('gps-ask-row').style.display = need ? '' : 'none';
+}
+$('gps-ask').addEventListener('click', async () => {
+  const b = $('gps-ask'); b.disabled = true;
+  try { const j = await post('/api/device/gps/ask'); alert(j.error || j.message); } catch (e) { alert(e.message); }
+  b.disabled = false;
+});
 function renderConn() {
+  renderGps();
   const j = lastStats || {}, rows = [];
   if (st) {
     const hs = st.hotspot || {};

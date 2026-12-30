@@ -289,6 +289,10 @@ public class AutoConfirmService extends AccessibilityService {
                 if (acceptNoInternet(root)) { KeeperService.note("\"internet yok\" sorusuna Evet denildi"); Expect.clear(); }
                 return;
             }
+            if ("gpsbg".equals(w)) {   // konum izni ekranı: yalnızca "Her zaman izin ver"
+                if (clickAlways(root)) { Log.i(TAG, "Otomatik onay: konum her zaman"); Expect.clear(); performGlobalAction(GLOBAL_ACTION_BACK); }
+                return;
+            }
             if (clickPositive(root)) {
                 Log.i(TAG, "Otomatik onay: " + Expect.what() + " (" + pkg + ")");
                 Expect.clear();
@@ -340,6 +344,24 @@ public class AutoConfirmService extends AccessibilityService {
             if (r != null) return r;
         }
         return null;
+    }
+
+    private boolean clickAlways(AccessibilityNodeInfo root) {
+        for (String p : Arrays.asList("com.android.permissioncontroller", "com.google.android.permissioncontroller")) {
+            for (AccessibilityNodeInfo n : root.findAccessibilityNodeInfosByViewId(p + ":id/allow_always_radio_button")) {
+                AccessibilityNodeInfo c = clickableAncestor(n);
+                if (c != null) return c.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+            }
+        }
+        for (String text : Arrays.asList("Her zaman izin ver", "Her zaman", "Allow all the time", "Allow always")) {
+            for (AccessibilityNodeInfo n : root.findAccessibilityNodeInfosByText(text)) {
+                CharSequence t = n.getText();
+                if (t == null || !t.toString().trim().equalsIgnoreCase(text)) continue;
+                AccessibilityNodeInfo c = clickableAncestor(n);
+                if (c != null) return c.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+            }
+        }
+        return false;
     }
 
     private boolean clickPositive(AccessibilityNodeInfo root) {

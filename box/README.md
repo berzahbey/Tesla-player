@@ -73,10 +73,12 @@ Android'in ayarlar, Bluetooth ve kurulum pencerelerinde.
 - **Bütün kayıtlar kutuya iner** (kameranın Wi-Fi'ından, SIM harcamaz), kutunun ana dizininde 10 GB boş yer kalana kadar. Yer bitince
   en eski normal kayıt silinir; sunucuya ulaşmamış acil kayıt silinmez. Ana dizinde `Dashcam/` altında üç klasör:
   `Gidecek` ve `Acil` (sırada; sunucuya ulaşınca silinir), `Gönderilmeyen` (kutuda saklanır).
-- **Duran görüntü** gönderilmez: normal kayıt inince birkaç karesi karşılaştırılır (`dashcam-still.js`), sahne aynıysa `Gönderilmeyen`'e
-  ayrılır. Emin olunamazsa gönderilir. Dashcam sayfasından kapatılabilir.
+- **Araç 3 dakikadan uzun durunca** çekilenler gönderilmez (kısa duraklamalar gider, araç kalkınca yeniden başlar): önce kutunun GPS'ine bakılır (`Gps.java`; kayıt süresince hareket var mı). GPS o sırada
+  çekmiyorsa kaydın birkaç karesi karşılaştırılır (`dashcam-still.js`), emin olunamazsa gönderilir. Duranlar `Gönderilmeyen`'e ayrılır.
+  Dashcam sayfasından kapatılabilir; konum izni oradaki **GPS izni ver** düğmesiyle ya da `box-kurulum.sh` ile verilir.
 - **Acil kayıtlar** bu elemeye girmez, dakikada bir aranır ve gönderirken öne geçer; durdurulmuşken de gider.
 - **Kaydı durdur**: devam edilene kadar normal kayıtlar sunucuya gitmez; o arada çekilenler kutuda `Gönderilmeyen`'de kalır.
+- **Kaydı durdur / başlat** Player'ın üst menüsünde (Dashcam'in yanında) ve canlı görüntüde de var; canlı izlemeden bağımsızdır.
 - **Canlı izle** yalnızca düğmeyle açılır; açıkken aktarım bekler, kapanınca sürer.
 - **Kameraya bağlan** / kendiliğinden bağlanma: kutu açılınca kameranın Wi-Fi'ını (75 sn) bekler. Kamera ve hotspot birlikte
   çalışabiliyorsa Wi-Fi hep açık kalır ve kopunca yarım dakikada bir aranır; çalışamıyorsa yalnızca hotspot'u kullanan yokken aranır.

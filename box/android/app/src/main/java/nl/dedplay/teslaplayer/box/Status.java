@@ -104,6 +104,7 @@ final class Status {
         a.put(perm("accessibility", accOn && !accRun ? "Otomatik onay (erişilebilirlik): ayarda açık ama ÇALIŞMIYOR – kapatıp yeniden açın"
                 : "Otomatik onay (erişilebilirlik hizmeti)", accOn && accRun));
         a.put(perm("carAddress", "Tesla adresi (yerel VPN izni)", CarAddressVpn.isUp()));
+        if (Gps.supported(c)) a.put(perm("gps", "Konum izni, her zaman (dashcam: araç hareketli mi)", Gps.hasPermission(c) && Gps.hasBackground(c)));
         a.put(perm("bluetooth", "Bluetooth izni", hasBluetoothPerm(c)));
         return a;
     }

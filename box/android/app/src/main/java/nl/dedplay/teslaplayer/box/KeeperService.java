@@ -165,6 +165,7 @@ public class KeeperService extends Service {
                 tapCamera(false);
                 seekCamera();
                 CarAddressVpn.ensure(KeeperService.this);
+                Gps.ensure(KeeperService.this);
                 // Açılışta Android hizmeti kendisi bağlar: önce 1 dk süre tanı
                 if (System.currentTimeMillis() - bootAt > 60_000) Status.repairAccessibility(KeeperService.this);
                 checkUpdate();

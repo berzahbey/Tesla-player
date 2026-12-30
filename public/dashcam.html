@@ -49,13 +49,14 @@
     <button class="main" id="connect">📶 Kameraya bağlan</button>
     <button id="stop">⏹ Kaydı durdur</button>
     <button id="discard">🗑 Bekleyenleri sil</button>
+    <button id="gpsask" style="display:none">📍 GPS izni ver</button>
     <button id="wset">Wi-Fi ayarlarını aç</button>
     <button id="golive">▶ Canlı izle</button>
     <button id="pause">📱 Telefonla bağlanacağım (15 dk ara)</button>
   </div>
   <div class="hint" id="cmsg"></div>
   <label class="l"><input type="checkbox" id="auto">Kameraya kendiliğinden bağlan</label>
-  <label class="l"><input type="checkbox" id="still">Araba dururken çekilen aynı görüntüyü sunucuya gönderme (acil kayıtlar hep gider)</label>
+  <label class="l"><input type="checkbox" id="still">Araç 3 dakikadan uzun durunca çekilenleri sunucuya gönderme (acil kayıtlar hep gider)</label>
 </section>
 
 <section>
@@ -86,7 +87,7 @@
   <div class="hint" id="kmsg"></div>
 </details>
 </main>
-<div id="live"><canvas id="cv"></canvas><div id="lmsg"></div><div id="lbar"><button id="lx">✕ Kapat</button><span id="lst"></span></div></div>
+<div id="live"><canvas id="cv"></canvas><div id="lmsg"></div><div id="lbar"><button id="lx">✕ Kapat</button><button id="lrec"></button><span id="lst"></span></div></div>
 <div id="toast"></div>
 <script src="jsmpeg.min.js"></script>
 <script>
@@ -160,6 +161,10 @@ function show(s) {
   const today = s.day && s.day.d === (d => d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate())(new Date()) ? s.day : { sent: 0, still: 0 };
   if (s.sentBytes != null) rows.push(['Gönderilen veri', 'bugün ' + gb(today.sent) + ' · toplam ' + gb(s.sentBytes)]);
   if (s.still != null) rows.push(['Duran görüntü', 'bugün ' + gb(today.still) + ' · toplam ' + s.still + ' kayıt, ' + gb(s.stillBytes) + ' SIM\'den gönderilmedi']);
+  const g = s.gps;
+  if (g) rows.push(['GPS', !g.supported ? 'Kutuda bulunamadı, görüntüye bakılıyor' : !g.permission ? '⚠ Konum izni yok, görüntüye bakılıyor' : !g.enabled ? '⚠ Kutuda konum kapalı, görüntüye bakılıyor'
+    : !(g.fixAgeMs >= 0 && g.fixAgeMs < 10000) ? 'Konum aranıyor, görüntüye bakılıyor' : g.movingAgeMs >= 0 && g.movingAgeMs < 15000 ? 'Araç hareketli · ' + Math.round(g.speedKmh) + ' km/sa' : 'Araç duruyor']);
+  $('gpsask').style.display = g && g.supported && (!g.permission || !g.always || !g.enabled) ? '' : 'none';
   if (s.missed) rows.push(['Yetişilemeyen', s.missed + ' kayıt (kamera üstüne yazmış)']);
   if (s.store) rows.push(['Sunucudaki arşiv', gb(s.store.used) + ' / ' + gb(s.store.max) + ' · ' + s.store.count + ' kayıt' + (s.store.oldest ? ' · en eskisi ' + niceName(s.store.oldest) : '')]);
   const kv = $('kv'); kv.textContent = '';
@@ -173,6 +178,7 @@ function show(s) {
   $('discard').style.display = s.discardable ? '' : 'none';
   $('stop').textContent = s.stopped ? '⏺ Kayda devam et' : '⏹ Kaydı durdur';
   $('stop').className = s.stopped ? 'main' : '';
+  $('lrec').textContent = s.stopped ? '⏺ Kaydı başlat' : '⏹ Kaydı durdur';
   $('pause').style.display = s.stopped ? 'none' : '';
   $('pause').textContent = s.pausedUntil ? '▶ Aktarıma devam et' : '📱 Telefonla bağlanacağım (15 dk ara)';
   if ((s.camera.ok || (s.stopped && s.onCamera)) && !ONLY && !setLoaded && !s.pausedUntil) loadSettings();
@@ -199,6 +205,9 @@ $('connect').addEventListener('click', async () => {
     if (j.manual) { trying = 0; $('cmsg').textContent = j.message + '. "Wi-Fi ayarlarını aç" ile kameranın ağını elle seç.'; }
   } catch (e) { if (!/fetch|load|network/i.test(e.message)) { trying = 0; $('cmsg').textContent = '⚠ ' + e.message; } }
 });
+$('gpsask').addEventListener('click', async () => {
+  try { const j = await post('/api/device/gps/ask'); if (j.error) throw new Error(j.error); toast(j.message); } catch (e) { toast('⚠ ' + e.message); }
+});
 $('wset').addEventListener('click', async () => {
   const both = S && S.wifi && S.wifi.camBoth === 'evet';   // hotspot kamerayla birlikte çalışabiliyorsa kapatma
   if (!both && !confirm('Kutunun hotspot\'u 10 dakikaya kadar kapanabilir. Hotspot\'tan bağlıysan sayfa kopar (box.dedplay.nl\'den açtıysan kopmaz). Devam edilsin mi?')) return;
@@ -211,7 +220,7 @@ $('auto').addEventListener('change', async () => {
 });
 $('still').addEventListener('change', async () => {
   const on = $('still').checked;
-  try { const j = await post('/api/dashcam/still', { on }); if (j.error) throw new Error(j.error); $('still').blur(); show(j); toast(on ? 'Duran görüntü gönderilmeyecek' : 'Duran görüntü de gönderilecek'); }
+  try { const j = await post('/api/dashcam/still', { on }); if (j.error) throw new Error(j.error); $('still').blur(); show(j); toast(on ? '3 dakikadan uzun duruşlar gönderilmeyecek' : 'Araç dururken çekilenler de gönderilecek'); }
   catch (e) { $('still').checked = !on; toast('⚠ ' + e.message); }
 });
 $('stop').addEventListener('click', async () => {
@@ -219,6 +228,14 @@ $('stop').addEventListener('click', async () => {
   if (on && !confirm('Sunucuya kayıt durdurulsun mu? Sen "Kayda devam et"e basana kadar kapalı kalır. Kayıtlar kutuya inmeyi sürdürür; bu arada çekilen normal kayıtlar sunucuya gitmez, kutuda Gönderilmeyen klasöründe kalır. Acil kayıtlar gitmeye devam eder.')) return;
   try { const j = await post('/api/dashcam/stop', { on }); if (j.error) throw new Error(j.error); show(j); toast(on ? '⏹ Durduruldu: yalnızca acil kayıtlar gidiyor' : '⏺ Kayıt devam ediyor'); }
   catch (e) { toast('⚠ ' + e.message); }
+});
+// Canlı görüntüdeki düğme: sormadan durdurur / başlatır, canlı görüntü kapanınca da öyle kalır
+$('lrec').addEventListener('click', async () => {
+  if (!S) return;
+  $('lrec').disabled = true;
+  try { const j = await post('/api/dashcam/stop', { on: !S.stopped }); if (j.error) throw new Error(j.error); show(j); toast(j.stopped ? '⏹ Kayıt durduruldu: yalnızca acil kayıtlar gidiyor' : '⏺ Kayıt başladı'); }
+  catch (e) { toast('⚠ ' + e.message); }
+  $('lrec').disabled = false;
 });
 $('discard').addEventListener('click', async () => {
   if (!confirm(S.discardable + ' bekleyen kayıt sunucuya gönderilmeden silinsin mi? Acil kayıtlar ve Gönderilmeyen klasörü silinmez. Kutudakiler geri alınamaz. Kameranın SD kartındaki ve sunucudaki kayıtlara dokunulmaz.')) return;

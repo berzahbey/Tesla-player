@@ -3921,6 +3921,47 @@ function setupDashcamButton() {
   if (currentPlatform === 'mobile' && document.body.classList.contains('box-mode')) boxRowBtn(d, '📷', 'Dashcam');
   const before = document.getElementById('box-iphone-btn') || document.getElementById('box-settings-btn');
   if (before) bar.insertBefore(d, before); else bar.appendChild(d);
+  setupDashcamRecButton(bar, d);
+}
+
+// Yanındaki düğme: sunucuya kaydı durdur / başlat (Box > Dashcam'deki ile aynı; canlı izlemeden bağımsız, acil kayıtlar hep gider)
+function setupDashcamRecButton(bar, after) {
+  const b = document.createElement('button');
+  b.id = 'dashcam-rec-btn';
+  b.className = 'tab-btn';
+  b.style.flex = '0 0 auto';
+  b.hidden = true;   // durum gelene kadar (kutu dışındaki sunucuda hiç) görünmez
+  const phone = currentPlatform === 'mobile' && document.body.classList.contains('box-mode');
+  let stopped = null, busy = false;
+  const paint = on => {
+    stopped = on;
+    b.hidden = false;
+    b.textContent = on ? '⏺ Kaydı başlat' : '⏹ Kaydı durdur';
+    b.title = on ? 'Dashcam kaydı durduruldu: sunucuya yalnızca acil kayıtlar gidiyor' : 'Dashcam kayıtları sunucuya gidiyor';
+    b.classList.toggle('rec-off', on);
+    if (phone) boxRowBtn(b, on ? '⏺' : '⏹', on ? 'Başlat' : 'Durdur');
+  };
+  const load = async () => {
+    if (busy || document.hidden) return;
+    try { const r = await fetch('/api/dashcam/sync', { cache: 'no-store' }); if (!r.ok) return; const j = await r.json(); if (!busy) paint(!!j.stopped); } catch {}
+  };
+  b.addEventListener('click', async () => {
+    if (busy || stopped == null) return;
+    busy = true; b.disabled = true;
+    try {
+      const r = await fetch('/api/dashcam/stop', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on: !stopped }) });
+      const j = await r.json();
+      if (!r.ok || j.error) throw new Error(j.error || 'HTTP ' + r.status);
+      paint(!!j.stopped);
+      showToast(j.stopped ? '⏹ Dashcam kaydı durduruldu: yalnızca acil kayıtlar gidiyor' : '⏺ Dashcam kaydı başladı');
+    } catch (e) { showToast('Dashcam kaydı değiştirilemedi: ' + e.message); }
+    busy = false; b.disabled = false;
+  });
+  bar.insertBefore(b, after.nextSibling);
+  load();
+  setInterval(load, 10000);
+  document.addEventListener('visibilitychange', load);
+  window.addEventListener('pageshow', load);
 }
 
 // Kutu modu (AI box / telefon): kutu ayarlarına düğme,
