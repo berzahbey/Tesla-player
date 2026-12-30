@@ -84,6 +84,12 @@ Android'in ayarlar, Bluetooth ve kurulum pencerelerinde.
   çalışabiliyorsa Wi-Fi hep açık kalır ve kopunca yarım dakikada bir aranır; çalışamıyorsa yalnızca hotspot'u kullanan yokken aranır.
   Bir kez elle bağlanıp Android'in "internet yok" sorusunda bağlı kalmayı ve "bir daha sorma"yı seçmek gerekir.
 
+## Ana ekran widget'ı (`BoxWidget`)
+
+Kutunun ana ekranında boş yere uzun bas → **Widget'lar** → **Tesla Player Box**. Dashcam, internet (bugün sunucuya giden
+kayıt) ve araç durumu; **Kaydı durdur / başlat** (Player'daki düğmeyle aynı, acil kayıtlar hep gider); Player, Dosyalar ve
+Dashcam kayıtları kısayolları. Durumu kutunun içinden 15 sn'de bir okur; widget yoksa ya da ekran kapalıysa hiç okumaz.
+
 ## Dosyalar (`/dosya`)
 
 Dahili hafıza, SD kart ve eklenen kaynaklar (SMB ağ paylaşımı, dedplay/ZimaOS, başka Tesla Player, Jellyfin)

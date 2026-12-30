@@ -33,6 +33,7 @@ final class LocalApi {
         if (started) return;
         started = true;
         final Context c = ctx.getApplicationContext();
+        BoxWidget.start(c);   // ana ekranda widget varsa durumunu yenilemeye başla
         final ExecutorService pool = Executors.newCachedThreadPool();
         Thread t = new Thread(() -> {
             while (true) {
