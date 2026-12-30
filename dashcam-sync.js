@@ -119,6 +119,26 @@ module.exports = function startSync(o) {
   }
   const away = () => blocked() || (wifi && !wifi.onCamera);
   const known = n => st.sent[n] || st.local[n] || queue.has(n);
+  // Acil kayıt: aynı adla normal kayıt olarak alınmış ya da gönderilmiş olması yetmez (kamera kaydı sonradan acil klasörüne taşıyabilir).
+  // st.sent: 2 = acil olarak gönderildi, 1 = normal kayıt ya da eski sürüm (sunucuya bir kez sorulur, oradaysa yeniden gitmez)
+  const knownEvent = n => st.sent[n] === 2 || isEvent(st.local[n]) || isEvent(queue.get(n));
+  // Kameradaki son acil kayıtlar (Dashcam sayfasında durumlarıyla görünür)
+  let evSeen = null;
+  const evState = n => st.sent[n] === 2 ? 'sent' : ups.has(n) ? 'sending' : st.local[n] ? 'box' : 'camera';
+  function toEvent(f, size, dir) {
+    const l = st.local[f.name];
+    if (l) {
+      if (ups.has(f.name) || checking === f.name) return;   // şu an okunuyor: sonraki bakışta
+      const to = path.join(base(), DIRS.event, f.name);
+      try { fs.renameSync(l.file, to); } catch (e) { console.log('Dashcam aktarım: acil kayıt ayrılamadı: ' + f.name + ': ' + e.message); return; }
+      st.local[f.name] = { type: 'event', size: l.size, file: to };
+    } else {
+      if (down && down.name === f.name) return;
+      delete st.sent[f.name];
+      queue.set(f.name, { name: f.name, type: 'event', dir, size });
+    }
+    console.log('Dashcam aktarım: acil kayıt bulundu: ' + f.name + (l ? ' (kutudaydı, sunucuya gidecek)' : ''));
+  }
   function upSpeed() {
     const now = Date.now();
     while (sentLog.length && now - sentLog[0].t > 60000) sentLog.shift();
@@ -216,9 +236,10 @@ module.exports = function startSync(o) {
       const type = types[i], folder = dashcam.FOLDERS.find(f => f.type === type);
       // En yeniden geriye, bilinen (ya da kurulumdan eski) bir sayfaya gelene kadar
       let l;
-      try { l = await dashcam.listFiles(type, 0, { stop: page => (!st.since && !T.all) || page.every(f => known(f.name) || f.name < st.since) }); }
+      try { l = await dashcam.listFiles(type, 0, { stop: page => (!st.since && !T.all) || page.every(f => (type === 'event' ? knownEvent(f.name) : known(f.name)) || f.name < st.since) }); }
       catch (e) { if (type === 'record' || eventsOnly || !dashcam.connected()) throw e; console.log('Dashcam aktarım: ' + folder.name + ' okunamadı: ' + e.message); continue; }   // yan klasör okunamazsa döngü kayıtları yine gitsin
       // Kurulumdan önceki kayıtlar gitmez (dolu bir SD kart onlarca GB mobil veri harcardı): o an yazılmakta olandan başla
+      if (type === 'event') evSeen = l.filter(f => NAME.test(f.name)).slice(0, 5).map(f => f.name);
       if (type === 'record' && l[0]) {
         if (st.stopAt && !st.stopped) {   // devam edildi: durdurma ile şu an yazılan kayıt arası atlanır
           if (l[0].name > st.stopAt) st.skips = st.skips.concat({ from: st.stopAt, to: l[0].name }).slice(-200);
@@ -238,7 +259,8 @@ module.exports = function startSync(o) {
         // En yenisi hâlâ yazılıyor olabilir: iki listede aynı boydaysa (ya da ardından yenisi geldiyse) al
         const stable = k > 0 || (p && p.size === size);
         if (k < 2) cur[f.name] = { size, at: p && p.size === size ? p.at : Date.now() };
-        if (stable && f.name >= st.since && !known(f.name)) queue.set(f.name, Object.assign({ name: f.name, type, dir: folder.dir, size }, type !== 'event' && heldNow(f.name) ? { keep: 'stop' } : {}));
+        if (type === 'event') { if (stable && f.name >= st.since && !knownEvent(f.name)) toEvent(f, size, folder.dir); return; }
+        if (stable && f.name >= st.since && !known(f.name)) queue.set(f.name, Object.assign({ name: f.name, type, dir: folder.dir, size }, heldNow(f.name) ? { keep: 'stop' } : {}));
       });
     }
     lastEvent = Date.now();
@@ -314,8 +336,9 @@ module.exports = function startSync(o) {
       fs.renameSync(part, final);
       st.local[f.name] = Object.assign({ type: f.type, size: got, file: final }, f.keep ? { keep: f.keep } : {});
       queue.delete(f.name); save();
+      if (isEvent(f)) console.log('Dashcam aktarım: acil kayıt kutuya indi: ' + f.name);
     } catch (e) {
-      if (e.gone) { queue.delete(f.name); st.missed++; try { fs.unlinkSync(part); } catch {} save(); return; }
+      if (e.gone) { console.log('Dashcam aktarım: ' + (isEvent(f) ? 'ACİL ' : '') + 'kayıt kamerada bulunamadı: ' + f.name); queue.delete(f.name); st.missed++; try { fs.unlinkSync(part); } catch {} save(); return; }
       throw why ? Object.assign(new Error(why), { aborted: true }) : e;
     } finally { clearTimeout(timer); abort = null; down = null; }
   }
@@ -341,8 +364,9 @@ module.exports = function startSync(o) {
     if (l) { try { fs.unlinkSync(l.file); } catch (e) { if (e.code !== 'ENOENT') console.log('Dashcam aktarım: kutudan silinemedi: ' + e.message); } }
     const q = queue.get(name);
     if (q) { try { fs.unlinkSync(partFor(q)); } catch {} }
+    st.sent[name] = isEvent(l) || isEvent(q) ? 2 : 1;
+    if (st.sent[name] === 2) console.log('Dashcam aktarım: acil kayıt sunucuda: ' + name);
     delete st.local[name]; queue.delete(name);
-    st.sent[name] = 1;
   }
   let chunkNow = Math.min(T.chunk, 8 * 1024 * 1024);
   async function upload(name, no) {
@@ -523,7 +547,7 @@ module.exports = function startSync(o) {
     else if (st.holiday) text = offSim() ? "Tatil modu: Wi-Fi var, bekleyen kayıtlar da gidiyor" : "Tatil modu: SIM'den yalnızca acil kayıtlar gidiyor";
     else text = [...queue.values()].some(x => !x.keep) || local.length ? 'Kayıtlar sunucuya gidiyor' : 'Bütün kayıtlar sunucuda';
     const prog = x => x && { name: x.name, done: x.done, total: x.total, speed: speed(x) };
-    return { level, text, live, stopped: st.stopped, holiday: st.holiday, holidayWait: waitWifi(), pausedUntil: paused ? pauseUntil : 0, camera: { ok: camOk, error: camErr, at: camAt }, server: { ok: srvOk, error: srvErr },
+    return { level, text, live, stopped: st.stopped, holiday: st.holiday, holidayWait: waitWifi(), events: evSeen && evSeen.map(n => ({ name: n, state: n < st.since ? 'old' : evState(n) })), pausedUntil: paused ? pauseUntil : 0, camera: { ok: camOk, error: camErr, at: camAt }, server: { ok: srvOk, error: srvErr },
       onCamera: wifi ? !!wifi.onCamera : null, wifi, gps, onCamCount: queue.size, onBox: local.length, onBoxBytes: local.reduce((a, x) => a + x.size, 0),
       discardable: [...queue.values(), ...local].filter(x => !isEvent(x) && !x.keep).length,
       box: { dir: boxDir, free: boxFree, minFree: MIN_FREE, send: sum(local.filter(x => !isEvent(x))), event: sum(local.filter(isEvent)),

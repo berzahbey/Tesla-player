@@ -167,6 +167,7 @@ function show(s) {
   if (g) rows.push(['GPS', !g.supported ? 'Kutuda bulunamadı, görüntüye bakılıyor' : !g.permission ? '⚠ Konum izni yok, görüntüye bakılıyor' : !g.enabled ? '⚠ Kutuda konum kapalı, görüntüye bakılıyor'
     : !(g.fixAgeMs >= 0 && g.fixAgeMs < 10000) ? 'Konum aranıyor, görüntüye bakılıyor' : g.movingAgeMs >= 0 && g.movingAgeMs < 15000 ? 'Araç hareketli · ' + Math.round(g.speedKmh) + ' km/sa' : 'Araç duruyor']);
   $('gpsask').style.display = g && g.supported && (!g.permission || !g.always || !g.enabled) ? '' : 'none';
+  if (s.events) rows.push(['Son acil kayıtlar', s.events.length ? s.events.slice(0, 3).map(x => niceName(x.name) + ' ' + ({ sent: 'sunucuda ✓', sending: 'gönderiliyor', box: 'kutuda, sırada', camera: 'kamerada, sırada', old: 'kurulumdan önce' }[x.state] || '')).join(' · ') : 'kamerada acil kayıt yok']);
   if (s.missed) rows.push(['Yetişilemeyen', s.missed + ' kayıt (kamera üstüne yazmış)']);
   if (s.store) rows.push(['Sunucudaki arşiv', gb(s.store.used) + ' / ' + gb(s.store.max) + ' · ' + s.store.count + ' kayıt' + (s.store.oldest ? ' · en eskisi ' + niceName(s.store.oldest) : '')]);
   const kv = $('kv'); kv.textContent = '';

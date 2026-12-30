@@ -80,7 +80,8 @@ Otomatik onay kutunun güç menüsünü açar ve yalnızca "Yeniden başlat" yaz
 - **Araç 3 dakikadan uzun durunca** çekilenler gönderilmez (kısa duraklamalar gider, araç kalkınca yeniden başlar): önce kutunun GPS'ine bakılır (`Gps.java`; kayıt süresince hareket var mı). GPS o sırada
   çekmiyorsa kaydın birkaç karesi karşılaştırılır (`dashcam-still.js`), emin olunamazsa gönderilir. Duranlar `Gönderilmeyen`'e ayrılır.
   Dashcam sayfasından kapatılabilir; konum izni oradaki **GPS izni ver** düğmesiyle ya da `box-kurulum.sh` ile verilir.
-- **Acil kayıtlar** bu elemeye girmez, dakikada bir aranır ve gönderirken öne geçer; durdurulmuşken de gider.
+- **Acil kayıtlar** sunucuda `<gün>/Acil kayıtlar/` klasörüne gider (klasör o günün ilk acil kaydıyla açılır); son üçünün durumu Dashcam sayfasında
+  (Son acil kayıtlar) ve günlükte (`/api/box/log?q=acil`) görünür. Bu elemeye girmez, dakikada bir aranır ve gönderirken öne geçer; durdurulmuşken de gider.
 - **Kaydı durdur**: devam edilene kadar normal kayıtlar sunucuya gitmez; o arada çekilenler kutuda `Gönderilmeyen`'de kalır.
 - **Tatil modu** (Player'ın üst menüsünde, Box sayfasında ve ana ekran widget'ında düğme, Dashcam sayfasında onay kutusu; SIM kotası azken): SIM'den yalnızca acil kayıtlar gider,
   diğerleri kutuda bekler. Kutu kotasız bir Wi-Fi'a ya da kabloya bağlanınca bekleyenler de gider (telefon hotspot'u kotalı
