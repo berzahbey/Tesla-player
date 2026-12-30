@@ -155,6 +155,8 @@ function show(s) {
   rows.push(['Kutuya inecek', s.onCamCount + ' kayıt kamerada']);
   if (b) {
     rows.push(['Sunucuya gidecek', cnt(b.send) + (b.send.count && s.holidayWait ? ' (tatil modu: Wi-Fi bekliyor)' : b.send.count ? ' (ulaşınca kutudan silinir)' : '')]);
+    const why = s.eventFirst ? 'önce acil kayıt gidiyor' : s.doing === 'inceleniyor' ? 'bekliyor: kayıtlar inceleniyor (araç duruyor muydu)' + (s.waitPrev ? ', ' + s.waitPrev + ' kayıt duruyor görünüyor, karar için öncekilerin inmesi bekleniyor' : '') : s.slow ? 'yavaş: kutudan izleniyor ya da hotspot\'ta internet kullanılıyor' : '';
+    if (b.send.count && why && !s.holidayWait && !s.stopped) rows.push(['Gönderim', why]);
     if (b.event.count) rows.push(['Acil, sırada', cnt(b.event)]);
     rows.push(['Gönderilmeyen', 'kutuda ' + (b.still.count + b.stop.count) + ' kayıt, ' + gb(b.still.bytes + b.stop.bytes) + ' (duran görüntü ' + b.still.count + ', durdurulmuşken çekilen ' + b.stop.count + ')']);
     if (b.free != null) rows.push(['Kutuda boş yer', gb(b.free) + ' (' + gb(b.minFree) + ' kalınca en eski kayıt silinir)']);

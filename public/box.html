@@ -548,11 +548,13 @@ $('save').addEventListener('click', async () => {
 
 // ---- Dashcam: düğmede ve Bağlantı kartında durum (ayrıntı: /dashcam) ----
 let dc = null;
+// Dashcam'in şu an yaptığı iş ("gidiyor" yalnızca dosya yoldayken)
+const dcDoing = () => ({ gidiyor: 'kayıt sunucuya gidiyor', sirada: 'kayıt sırada', inceleniyor: 'kayıtlar inceleniyor', iniyor: 'kayıt kutuya iniyor' })[dc.doing] || 'gönderilecek kayıt yok';
 const dcWord = () => !dc ? '' : dc.live ? 'canlı izleniyor' : dc.pausedUntil ? 'ara verildi' : dc.onCamera === false || (dc.camera.ok === false && !dc.onCamera) ? 'bağlı değil' : dc.camera.ok === false ? 'bağlı, okunamıyor' : dc.camera.ok || (dc.stopped && dc.onCamera) ? 'bağlı' : 'kontrol ediliyor';
 async function loadDashcam() {
   try { const r = await fetch('/api/dashcam/sync', { cache: 'no-store' }); if (!r.ok) throw 0; dc = await r.json(); } catch { dc = null; }
   const bad = dc && dc.level === 'bad';
-  tileSet('t-dc', !dc ? 'bilinmiyor' : bad ? dc.text : dcWord() + (dc.level === 'ok' ? (dc.holidayWait ? ' · yalnızca acil kayıtlar gidiyor' : ' · kayıt sunucuya gidiyor') : dc.stopped ? ' · kayıt durduruldu' : ''), !dc ? '' : bad ? 'bad' : dc.level === 'ok' ? 'ok' : '');
+  tileSet('t-dc', !dc ? 'bilinmiyor' : bad ? dc.text : dcWord() + (dc.level === 'ok' ? (dc.holidayWait ? ' · yalnızca acil kayıtlar gidiyor' : ' · ' + dcDoing()) : dc.stopped ? ' · kayıt durduruldu' : ''), !dc ? '' : bad ? 'bad' : dc.level === 'ok' ? 'ok' : '');
   $('t-hol').style.display = dc && dc.holiday != null ? '' : 'none';
   if (dc && dc.holiday != null) tileSet('t-ho', !dc.holiday ? 'kapalı' : dc.holidayWait ? "açık · SIM'den yalnızca acil" : 'açık · Wi‑Fi\'dan gönderiyor', dc.holiday ? 'ok' : '');
   renderConn();
@@ -735,7 +737,7 @@ function renderConn() {
   if (dc) {
     const camUp = dc.onCamera !== false && (dc.camera.ok || (dc.stopped && dc.onCamera)), rec = dc.level === 'ok';
     rows.push(['Dashcam', `<span class="dot ${camUp ? 'ok' : dc.camera.ok === false || dc.onCamera === false ? 'bad' : ''}"></span>${esc(dcWord())}`]);
-    rows.push(['Dashcam kaydı', `<span class="dot ${rec ? 'ok' : dc.level === 'bad' ? 'bad' : ''}"></span>${esc(rec ? (dc.holidayWait ? 'tatil modu: yalnızca acil' : 'sunucuya gidiyor') : dc.level === 'bad' ? 'durdu' : dc.stopped ? 'durduruldu' : 'bekliyor')}`]);
+    rows.push(['Dashcam kaydı', `<span class="dot ${rec ? 'ok' : dc.level === 'bad' ? 'bad' : ''}"></span>${esc(rec ? (dc.holidayWait ? 'tatil modu: yalnızca acil' : dcDoing()) : dc.level === 'bad' ? 'durdu' : dc.stopped ? 'durduruldu' : 'bekliyor')}`]);
   }
   rows.push(['Bu sayfa', esc(location.host)]);
   $('conn').innerHTML = rows.map(([k, v]) => `<span>${esc(k)}</span><b>${v}</b>`).join('');

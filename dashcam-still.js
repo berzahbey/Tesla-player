@@ -51,7 +51,7 @@ function judge(raw) {
   let same = 0, last = false, worst = 0;
   for (let k = 1; k < count; k++) {
     const m = moved(first, frame(k));
-    if (m == null) return { still: false, why: 'görüntüde yeterli ayrıntı yok' };
+    if (m == null) return { still: false, worst, why: 'görüntüde yeterli ayrıntı yok' };   // worst: o ana kadar görülen
     last = m <= SCENE_MOVED;
     if (last) same++;
     worst = Math.max(worst, m);

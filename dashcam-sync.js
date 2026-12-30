@@ -159,23 +159,30 @@ module.exports = function startSync(o) {
   }
   // ---- Araçta izleme önce gelir: kutudan video/kanal akarken ya da SIM'den bir şey izlenirken (Tesla'nın canlı kanalı kutunun
   // sunucusundan geçmez, SIM'in indirme hızından anlaşılır) normal kayıtların aktarımı yavaşlar. Acil kayıtlar etkilenmez.
-  const TV = Object.assign({ hold: 30000, simBps: 0.3e6, camRate: 3e6, chunk: 2 * 1024 * 1024 }, o.tv);
-  // Hotspot'taki cihazın indirmesi (ör. Tesla güncellemesi) zayıf SIM'de yavaş görünür: eşik düşük. Kendi gönderimimizin
+  const TV = Object.assign({ hold: 30000, simBps: 1.2e6, simLow: 0.3e6, lowFor: 15000, camRate: 3e6, chunk: 2 * 1024 * 1024 }, o.tv);
+  // Hotspot'taki cihazın indirmesi (ör. Tesla güncellemesi) zayıf SIM'de yavaş görünür: 15 saniye süren
+  // düşük hız da yeter; tek tük arka plan trafiği yavaşlatmaz. Kendi gönderimimizin
   // geri dönen onay paketleri indirme sayılmasın diye gönderilenin %5'i düşülür.
-  let tvUntil = 0, simLast = null;
+  let tvUntil = 0, mediaUntil = 0, simLast = null, lowSince = 0;
   // ---- Tatil modu: SIM kotası az (yurt dışı); normal kayıtlar kutuda bekler, yalnızca kotasız Wi-Fi ya da kabloda gider.
   // Bağlantı türü bilinmiyorsa SIM sayılır.
   let net = null;
   const offSim = () => !!net && Date.now() - net.at < 20000 && net.internet && (net.via === 'wifi' || net.via === 'kablo') && net.metered === false;
   const waitWifi = () => st.holiday && !offSim();
   const tvBusy = () => Date.now() < tvUntil;
+  const mediaBusy = () => Date.now() < mediaUntil;   // kutunun kendisi video veriyor: işlemciyi yoran inceleme de bekler
   async function pollTv() {
-    if (o.mediaOpen && o.mediaOpen()) tvUntil = Date.now() + TV.hold;
+    if (o.mediaOpen && o.mediaOpen()) tvUntil = mediaUntil = Date.now() + TV.hold;
     const j = await device('/sysinfo');
     net = j && { at: Date.now(), via: j.via, internet: j.internet === true, metered: j.metered };
-    if (!j || !(j.mobileRx >= 0) || !j.ts) { simLast = null; return; }
+    if (!j || !(j.mobileRx >= 0) || !j.ts) { simLast = null; lowSince = 0; return; }
     const tx = j.mobileTx >= 0 ? j.mobileTx : 0;
-    if (simLast && j.ts > simLast.ts && (j.mobileRx - simLast.rx - Math.max(0, tx - simLast.tx) * 0.05) * 8000 / (j.ts - simLast.ts) > TV.simBps) tvUntil = Date.now() + TV.hold;
+    if (simLast && j.ts > simLast.ts) {
+      const bps = (j.mobileRx - simLast.rx - Math.max(0, tx - simLast.tx) * 0.05) * 8000 / (j.ts - simLast.ts);
+      if (bps <= TV.simLow) lowSince = 0;
+      else if (!lowSince) lowSince = simLast.ts;
+      if (bps > TV.simBps || (lowSince && j.ts - lowSince >= TV.lowFor)) tvUntil = Date.now() + TV.hold;
+    }
     simLast = { rx: j.mobileRx, tx, ts: j.ts };
   }
   // ---- GPS (Android tarafı): hangi dakikada konum vardı, araç hareket etti mi ----
@@ -202,8 +209,10 @@ module.exports = function startSync(o) {
     if (g.gapTo - g.gapFrom > 120000) console.log('Dashcam aktarım: kutu kapalıyken araç yerinden oynamamış (' + Math.round((g.gapTo - g.gapFrom) / 60000) + ' dk)' + (n ? ', ' + n + ' kayda yeniden bakılacak' : ''));
   }
   const inGap = name => { const t = stampMs(name) + st.clock; for (let m = Math.floor(t / 60000); m <= Math.floor((t + 75000) / 60000); m++) if (st.gps[m] && st.gps[m][2]) return true; return false; };
-  // Kutu açılmadan çekilmiş kayıt: ilk GPS konumu gelene kadar (en çok 10 dk) karar verme
-  const gapWait = name => !!(gps && gps.supported && gps.permission && gps.enabled && gps.gapTo === 0) && Date.now() - bootAt < 600000
+  // Kutu açılmadan çekilmiş kayıt: ilk GPS konumu gelene kadar (en çok 10 dk) karar verme. Konum geldiği hâlde karşılaştırma
+  // yoksa (saklanmış eski konum yok: ilk kurulum) bekleme.
+  let fixes = 0;
+  const gapWait = name => !!(gps && gps.supported && gps.permission && gps.enabled && gps.gapTo === 0 && fixes < 4) && Date.now() - bootAt < 600000
     && st.clock != null && stampMs(name) + st.clock < bootAt && gpsMoved(name) == null;
   async function pollGps() {
     const j = await device('/gps/status');
@@ -211,7 +220,7 @@ module.exports = function startSync(o) {
     if (!gps) return;
     fillGap(gps);
     const now = Date.now(), slot = t => { const m = Math.floor(t / 60000); return st.gps[m] || (st.gps[m] = [0, 0]); };
-    if (gps.fixAgeMs >= 0 && gps.fixAgeMs < 5000) slot(now)[0]++;
+    if (gps.fixAgeMs >= 0 && gps.fixAgeMs < 5000) { slot(now)[0]++; fixes++; }
     if (gps.movingAgeMs >= 0 && gps.movingAgeMs < 15000) slot(now - gps.movingAgeMs)[1] = 1;
     if (now - gpsPruned > 60000) {
       gpsPruned = now;
@@ -436,7 +445,8 @@ module.exports = function startSync(o) {
     } catch (e) { if (!e.yielded) chunkNow = Math.max(1024 * 1024, chunkNow >> 1); throw e; }
     finally { await fh.close(); ups.delete(name); }
     if (!st.local[name]) return;   // bu arada "Bekleyenleri sil"e basıldı
-    markSent(name);
+    markSent(name); upErr = '';
+    if (l.type !== 'event') console.log('Dashcam aktarım: kayıt sunucuda, kutudan silindi: ' + name + ' (' + Math.round(size / 1e6) + ' MB)');
     st.count++; st.lastAt = Date.now(); st.lastName = name;
     save();
   }
@@ -491,14 +501,14 @@ module.exports = function startSync(o) {
     while (!stopped) {
       await sleep(Math.min(T.loop, 2000));
       if (st.stopped) continue;
-      const f = order(Object.entries(st.local).filter(([name, x]) => needsCheck(x) && !ups.has(name) && !early(name) && !gapWait(name) && !(tvBusy() && !x.same && (gpsMoved(name) == null || (inGap(name) && gpsMoved(name) === false))) && !(x.same && recentMove(name) == null)).map(([name, x]) => ({ name, type: x.type, file: x.file, size: x.size })))[0];
+      const f = order(Object.entries(st.local).filter(([name, x]) => needsCheck(x) && !ups.has(name) && !early(name) && !gapWait(name) && !(mediaBusy() && !x.same && (gpsMoved(name) == null || (inGap(name) && gpsMoved(name) === false))) && !(x.same && recentMove(name) == null)).map(([name, x]) => ({ name, type: x.type, file: x.file, size: x.size })))[0];
       if (!f) continue;
       checking = f.name;
       const mv = gpsMoved(f.name);
       let r;
       if (mv === false && inGap(f.name)) {
         try { r = await o.isStill(f.file); } catch (e) { r = { failed: true, why: e.message }; }
-        const same = r.still || (r.worst != null && r.worst < DROVE);   // yanından geçen insan/araba sayılmaz, sürüşte görüntünün tamamı değişir
+        const same = r.still || (r.worst != null && r.worst < DROVE);   // yanından geçen insan/araba sayılmaz, sürüşte görüntünün tamamı değişir; karanlıkta (ayrıntı yok) konuma güvenilir
         r = { still: same, failed: r.failed, why: same ? 'kutu kapalıyken konum aynı' : r.why };
       } else if (mv != null) r = { still: !mv, why: 'GPS' };
       else if (st.local[f.name].same) r = { still: true, why: 'görüntü' };
@@ -513,7 +523,7 @@ module.exports = function startSync(o) {
         } else {
           l.same = true;
           const near = recentMove(f.name);
-          if (near == null) { save(); continue; }   // önceki kayıtlar incelenince karar verilir
+          if (near == null) { save(); console.log('Dashcam aktarım: ' + f.name + ' duran görüntü, karar için önceki kayıtlar bekleniyor'); continue; }   // önceki kayıtlar incelenince karar verilir
           if (near) r = { still: false, why: 'kısa duraklama' };
         }
       }
@@ -526,6 +536,7 @@ module.exports = function startSync(o) {
       save();
     }
   }
+  let upErr = '';
   async function upLoop(no) {
     let lastInfo = 0;
     while (!stopped) {
@@ -543,6 +554,7 @@ module.exports = function startSync(o) {
         if (e.yielded || e.message === 'silindi' || e.message === 'durduruldu') continue;
         const l = cur && st.local[cur.name];
         if (isEvent(l)) backoff(l);
+        if (e.message !== upErr) { upErr = e.message; console.log('Dashcam aktarım: gönderilemedi, yeniden denenecek: ' + (cur ? cur.name + ': ' : '') + e.message); }
         srvOk = false;
         srvErr = /fetch failed|aborted|timeout/i.test(e.message) ? 'Sunucuya ulaşılamıyor (kutuda internet yok ya da sunucu kapalı)' : e.message;
         await sleep(T.retry);
@@ -565,6 +577,9 @@ module.exports = function startSync(o) {
   function status() {
     const all = Object.values(st.local), local = all.filter(x => !x.keep);
     let level = 'ok', text;
+    // Şu an gerçekten ne oluyor: "gidiyor" yalnızca dosya yoldayken
+    const toCheck = Object.values(st.local).filter(needsCheck).length;
+    const doing = ups.size ? 'gidiyor' : local.length > toCheck ? 'sirada' : toCheck ? 'inceleniyor' : [...queue.values()].some(x => !x.keep) ? 'iniyor' : '';
     const live = dashcam.isLive(), paused = Date.now() < pauseUntil;
     if (!dashcam.enabled()) { level = 'bad'; text = 'Kamera anahtarı girilmemiş'; }
     else if (!o.target()) { level = 'bad'; text = 'Kayıt yapılmıyor: Uzaktan erişim (dedplay) ayarlı değil'; }
@@ -577,9 +592,10 @@ module.exports = function startSync(o) {
     else if (notRecording) { level = 'bad'; text = 'Kamera yeni kayıt yazmıyor'; }
     else if (bufferFull) { level = 'warn'; text = 'Kutuda yer doldu: yeni kayıt alınamıyor'; }
     else if (st.holiday) text = offSim() ? "Tatil modu: Wi-Fi var, bekleyen kayıtlar da gidiyor" : "Tatil modu: SIM'den yalnızca acil kayıtlar gidiyor";
-    else text = [...queue.values()].some(x => !x.keep) || local.length ? 'Kayıtlar sunucuya gidiyor' : 'Bütün kayıtlar sunucuda';
+    else text = doing === 'gidiyor' ? 'Kayıtlar sunucuya gidiyor' : doing === 'inceleniyor' ? 'Kayıtlar inceleniyor, sürüşse sunucuya gidecek' : doing === 'sirada' ? 'Kayıtlar gönderilmek üzere sırada'
+      : doing === 'iniyor' ? 'Kayıtlar kameradan kutuya iniyor' : 'Gönderilecek kayıtların hepsi sunucuda';
     const prog = x => x && { name: x.name, done: x.done, total: x.total, speed: speed(x) };
-    return { level, text, live, stopped: st.stopped, holiday: st.holiday, holidayWait: waitWifi(), events: evSeen && evSeen.map(n => ({ name: n, state: n < st.since ? 'old' : evState(n) })), pausedUntil: paused ? pauseUntil : 0, camera: { ok: camOk, error: camErr, at: camAt }, server: { ok: srvOk, error: srvErr },
+    return { level, text, live, stopped: st.stopped, holiday: st.holiday, holidayWait: waitWifi(), slow: tvBusy() || watchBusy(), eventFirst: eventWaiting(), toCheck, waitPrev: Object.values(st.local).filter(x => needsCheck(x) && x.same).length, doing, events: evSeen && evSeen.map(n => ({ name: n, state: n < st.since ? 'old' : evState(n) })), pausedUntil: paused ? pauseUntil : 0, camera: { ok: camOk, error: camErr, at: camAt }, server: { ok: srvOk, error: srvErr },
       onCamera: wifi ? !!wifi.onCamera : null, wifi, gps, onCamCount: queue.size, onBox: local.length, onBoxBytes: local.reduce((a, x) => a + x.size, 0),
       discardable: [...queue.values(), ...local].filter(x => !isEvent(x) && !x.keep).length,
       box: { dir: boxDir, free: boxFree, minFree: MIN_FREE, send: sum(local.filter(x => !isEvent(x))), event: sum(local.filter(isEvent)),
