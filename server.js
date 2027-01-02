@@ -348,10 +348,8 @@ app.get('/arac', (req, res) => {
 let dashcamSync = null;
 const dashcam = require('./dashcam')(app, { ffSpawn, FFMPEG_BIN, PUBLIC_DIR, redact, BOX, onLive: () => dashcamSync && dashcamSync.holdForLive() });
 // Sunucu sayfası (/sunucu): durum, ayarlar, uygulama kısayolları. Kutuda yok (orada Box sayfası var): server-page.js
-// Sanal makineler (/sanal/): sanal.js
-const sanal = BOX ? null : require('./sanal')(app, process.env.SANAL_URL);
 const serverPage = BOX ? null : require('./server-page')(app, {
-  PUBLIC_DIR, DATA_DIR, MEDIA_ROOT, writeFileDurable, sanalOn: !BOX && sanal.on,
+  PUBLIC_DIR, DATA_DIR, MEDIA_ROOT, writeFileDurable,
   boxStatus: boxHub ? () => ({ connected: !!boxHub.status().connected }) : null,
   settings: () => [
     ['Sürüm', process.env.APP_VERSION || 'dev'],
@@ -360,7 +358,6 @@ const serverPage = BOX ? null : require('./server-page')(app, {
     ['Jellyfin aynı adresten', JF_PROXY ? 'açık' : 'kapalı'],
     ['Donanımla dönüştürme', vaapiOk ? 'açık' : 'yok, işlemciyle'],
     ['En yüksek dönüştürme', TRANSCODE_MAX_HEIGHT + 'p'],
-    ['Sanal makineler', sanal.on ? 'açık' : 'kapalı'],
     ['PlayStation', PS_UPSTREAM ? 'açık' : 'kapalı'],
     ['Kutu tüneli', boxHub ? (boxHub.status().connected ? 'açık, kutu bağlı' : 'açık, kutu bağlı değil') : 'kapalı'],
     ['Kutunun canlı TV kapısı', LIVE_KEY ? 'açık' : 'kapalı'],
@@ -3376,7 +3373,6 @@ server.on('upgrade', (req, socket, head) => {
   }
   if (boxHub && isBoxHost(req)) return socket.destroy();   // tünelden websocket geçmiyor (gerek de yok)
   if (!BOX && isLiveHost(req)) return socket.destroy();
-  if (sanal && sanal.upgrade(req, socket, head)) return;
   const ps = PS_UPSTREAM && /^\/hubs\//i.test(req.url);   // PlayStation kolu ve yayın bağlantısı
   if (!ps && (!JF_PROXY || req.url.startsWith('/api/'))) return socket.destroy();
   const u = ps ? null : jfTarget(req.url);

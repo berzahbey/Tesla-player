@@ -87,7 +87,7 @@ function mediaDisks(list, mediaRoot) {
 
 const DISK_PREFIX = 'Disk · ';   // Dosyalar'daki yol: "Disk · <ad>/klasör/film.mkv"
 
-module.exports = (app, { PUBLIC_DIR, DATA_DIR, MEDIA_ROOT, writeFileDurable, sanalOn, boxStatus, settings }) => {
+module.exports = (app, { PUBLIC_DIR, DATA_DIR, MEDIA_ROOT, writeFileDurable, boxStatus, settings }) => {
   const FILE = path.join(DATA_DIR, 'server-apps.json');
 
   const secure = (req, res, next) => {
@@ -291,7 +291,7 @@ module.exports = (app, { PUBLIC_DIR, DATA_DIR, MEDIA_ROOT, writeFileDurable, san
   };
   const find = (apps, id) => { const i = apps.findIndex(a => a.id === id); if (i < 0) throw new Error('Uygulama bulunamadı'); return i; };
   app.get('/api/server/apps', (req, res) => {
-    try { res.json({ apps: readApps(), icons: ICONS, sanal: !!sanalOn }); } catch (e) { res.status(500).json({ error: 'Uygulama listesi okunamadı: ' + e.message }); }
+    try { res.json({ apps: readApps(), icons: ICONS }); } catch (e) { res.status(500).json({ error: 'Uygulama listesi okunamadı: ' + e.message }); }
   });
   app.post('/api/server/apps', change((apps, b) => {
     const name = String(b.name || '').trim().slice(0, 40);
