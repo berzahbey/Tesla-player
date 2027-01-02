@@ -37,7 +37,9 @@ function parseMounts(text) {
     if (!b) continue;
     const f = a.split(' '), t = b.split(' ');
     const mount = un(f[4]), type = t[0], dev = un(t[1] || '');
-    if (!REAL_FS.test(type) || /^\/(etc|proc|sys|dev)(\/|$)/.test(mount)) continue;
+    // /dev/sda1 gibi yerel aygıtlar dosya sistemi türü tanınmasa da sayılır
+    const local = REAL_FS.test(type) || (/^\/dev\/(?!fuse|loop)/.test(dev) && !/^(squashfs|erofs|iso9660)$/.test(type));
+    if (!local || /^\/(etc|proc|sys|dev)(\/|$)/.test(mount)) continue;
     const key = dev || f[2];
     if (!disks.has(key)) disks.set(key, { dev, type, mounts: [] });
     disks.get(key).mounts.push({ path: mount, from: un(f[3]) });
@@ -52,6 +54,18 @@ function diskName(mounts, dataDir) {
   if (own) return path.basename(own.path);
   const names = mounts.map(m => (path.resolve(m.path) === path.resolve(dataDir) ? 'Uygulama verisi' : m.path === '/diskler' ? 'Sistem' : path.basename(m.path) || '/'));
   return [...new Set(names)].join(', ');
+}
+
+// Depolama'da görünmeyen disk neden görünmüyor: /diskler altındaki her ad ve durumu. Klasörlerin içine bakılmaz
+// (takılan bir ağ kaynağı bekletmesin), yalnızca adlar ve bağlama tablosu okunur.
+function diskNotes(text, names) {
+  const un = s => s.replace(/\\(\d{3})/g, (x, o) => String.fromCharCode(parseInt(o, 8)));
+  const at = new Map();
+  for (const l of String(text || '').split('\n')) { const [a, b] = l.split(' - '); if (b) at.set(un(a.split(' ')[4]), b.split(' ')[0]); }
+  const shown = new Set(parseMounts(text).flatMap(d => d.mounts.map(m => m.path)));
+  const all = new Set(names);
+  for (const p of at.keys()) if (/^\/diskler\/[^/]+$/.test(p)) all.add(path.basename(p));
+  return { bound: at.has('/diskler'), skipped: [...all].filter(n => !shown.has('/diskler/' + n)).map(n => ({ name: n, type: at.get('/diskler/' + n) || '' })) };
 }
 
 module.exports = (app, { PUBLIC_DIR, DATA_DIR, MEDIA_ROOT, writeFileDurable, boxStatus, settings }) => {
@@ -136,12 +150,15 @@ module.exports = (app, { PUBLIC_DIR, DATA_DIR, MEDIA_ROOT, writeFileDurable, box
     return { rx, tx, host, ts: Date.now() };
   }
   // Disk okuması arka planda ve tek seferde bir tane: takılan bir ağ diski yayını bekletmesin
+  let notes = { bound: false, skipped: [] };
   let disks = [], disksAt = 0, disksBusy = false;
   async function readDisks() {
     if (disksBusy || Date.now() - disksAt < 30000) return;
     disksBusy = true;
     try {
-      let list = parseMounts(readText('/proc/self/mountinfo'));
+      const info = readText('/proc/self/mountinfo');
+      let list = parseMounts(info);
+      notes = diskNotes(info, await fs.promises.readdir('/diskler').catch(() => []));
       if (!list.length) list = [{ dev: '', type: '', mounts: [{ path: fs.existsSync(MEDIA_ROOT) ? MEDIA_ROOT : DATA_DIR, from: '' }] }];
       const out = [];
       for (const d of list) {
@@ -162,7 +179,7 @@ module.exports = (app, { PUBLIC_DIR, DATA_DIR, MEDIA_ROOT, writeFileDurable, box
     res.json({
       cpu: cpu(), cores: c.length, cpuModel: c[0] ? c[0].model.trim() : '', temp: temp(),
       memTotal: os.totalmem(), memAvail: os.freemem(), uptime: Math.round(os.uptime()), appUptime: Math.round(process.uptime()),
-      kernel: os.release(), disks, net: net(), version: process.env.APP_VERSION || 'dev', box: boxStatus ? boxStatus() : null
+      kernel: os.release(), disks, diskNotes: notes, net: net(), version: process.env.APP_VERSION || 'dev', box: boxStatus ? boxStatus() : null
     });
   });
   app.get('/api/server/settings', (req, res) => res.json({ settings: settings() }));
@@ -220,3 +237,4 @@ module.exports = (app, { PUBLIC_DIR, DATA_DIR, MEDIA_ROOT, writeFileDurable, box
 module.exports.cleanUrl = cleanUrl;
 module.exports.parseMounts = parseMounts;
 module.exports.diskName = diskName;
+module.exports.diskNotes = diskNotes;
