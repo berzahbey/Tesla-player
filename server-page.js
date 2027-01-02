@@ -1,0 +1,176 @@
+// "Sunucu" sayfası (/sunucu, /api/server/*): ev sunucusunun durumu, ayarları ve uygulama kısayolları.
+// Yalnızca sunucuda açılır (kutunun kendi Box sayfası var). Docker'a ya da sunucuya komut veren hiçbir yol yok:
+// uygulama düğmeleri yalnızca elle girilen adresi açar.
+// Giriş: Tesla Player ile aynı (Cloudflare Access). Cloudflare üzerinden gelip girişi kanıtlamayan istek reddedilir;
+// böylece ileride Access'i unutulmuş bir adres eklense bile bu sayfa oradan açılmaz.
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const ICONS = ['globe', 'play', 'folder', 'photo', 'music', 'book', 'home', 'download', 'cloud', 'shield', 'chart', 'chat', 'code', 'server'];
+const MAX_APPS = 60;
+const REAL_FS = /^(ext[234]|btrfs|xfs|zfs|f2fs|vfat|exfat|ntfs3?|fuseblk|nfs4?|cifs|smb3|fuse\.(?!lxcfs).+|mergerfs|bcachefs)$/;
+
+const readText = f => { try { return fs.readFileSync(f, 'utf-8'); } catch { return null; } };
+
+// Elle yazılan adres: yalnızca http/https, içinde kullanıcı adı/şifre olmadan
+function cleanUrl(s) {
+  let v = String(s || '').trim();
+  if (!v) throw new Error('Adres boş');
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(v)) v = (/^(localhost|\d{1,3}(\.\d{1,3}){3})([:/]|$)/.test(v) ? 'http://' : 'https://') + v;
+  let u;
+  try { u = new URL(v); } catch { throw new Error('Adres geçersiz'); }
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') throw new Error('Adres http:// ya da https:// ile başlamalı');
+  if (u.username || u.password) throw new Error('Adrese kullanıcı adı ya da şifre yazma');
+  if (u.href.length > 500) throw new Error('Adres çok uzun');
+  return u.href;
+}
+
+// /proc/self/mountinfo: konteynere bağlanan klasörler, bulundukları diske göre gruplanır
+function parseMounts(text) {
+  const un = s => s.replace(/\\(\d{3})/g, (x, o) => String.fromCharCode(parseInt(o, 8)));
+  const disks = new Map();
+  for (const line of String(text || '').split('\n')) {
+    const [a, b] = line.split(' - ');
+    if (!b) continue;
+    const f = a.split(' '), t = b.split(' ');
+    const mount = un(f[4]), type = t[0], dev = un(t[1] || '');
+    if (!REAL_FS.test(type) || /^\/(etc|proc|sys|dev)(\/|$)/.test(mount)) continue;
+    const key = dev || f[2];
+    if (!disks.has(key)) disks.set(key, { dev, type, mounts: [] });
+    disks.get(key).mounts.push({ path: mount, from: un(f[3]) });
+  }
+  return [...disks.values()];
+}
+
+module.exports = (app, { PUBLIC_DIR, DATA_DIR, MEDIA_ROOT, writeFileDurable, boxStatus, settings }) => {
+  const FILE = path.join(DATA_DIR, 'server-apps.json');
+
+  const secure = (req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    const h = req.headers;
+    const viaCloudflare = h['cf-ray'] || h['cf-connecting-ip'] || h['cdn-loop'];
+    if (viaCloudflare && !h['cf-access-jwt-assertion']) {
+      const t = 'Bu sayfa yalnızca Cloudflare girişi yapılan adresten açılır.';
+      return req.baseUrl === '/api/server' ? res.status(403).json({ error: t }) : res.status(403).type('text').send(t);
+    }
+    // Değişiklikler yalnızca bu sayfadan: başka bir site bu başlığı ekleyemez
+    if (req.method !== 'GET' && req.method !== 'HEAD' && h['x-tp-sunucu'] !== '1') return res.status(403).json({ error: 'Yasak' });
+    next();
+  };
+
+  app.get(['/sunucu', '/sunucu.html'], secure, (req, res) => {
+    res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+    res.sendFile(path.join(PUBLIC_DIR, 'sunucu.html'), { cacheControl: false });
+  });
+  app.use('/api/server', secure);
+
+  // ---- Durum ----
+  let cpuPrev = null, cpuLast = null, cpuAt = 0;
+  function cpu() {
+    if (Date.now() - cpuAt < 1000) return cpuLast;   // birkaç cihaz aynı anda bakınca ölçüm aralığı kısalmasın
+    cpuAt = Date.now();
+    let idle = 0, total = 0;
+    for (const c of os.cpus()) { for (const k in c.times) total += c.times[k]; idle += c.times.idle; }
+    if (cpuPrev && total > cpuPrev.total) cpuLast = Math.max(0, Math.min(100, Math.round(100 * (1 - (idle - cpuPrev.idle) / (total - cpuPrev.total)))));
+    cpuPrev = { idle, total };
+    return cpuLast;
+  }
+  function temp() {
+    let best = null;
+    for (let i = 0; i < 20; i++) {
+      const t = parseInt(readText(`/sys/class/thermal/thermal_zone${i}/temp`), 10);
+      if (!(t > 0)) { if (i > 3) break; continue; }
+      const c = t / 1000, type = readText(`/sys/class/thermal/thermal_zone${i}/type`) || '';
+      if (c < 15 || c > 120) continue;
+      if (/x86_pkg|cpu|soc/i.test(type)) return Math.round(c);
+      best = Math.max(best || 0, c);
+    }
+    return best == null ? null : Math.round(best);
+  }
+  function net() {
+    const t = readText('/proc/net/dev');
+    if (!t) return null;
+    let rx = 0, tx = 0, host = false;
+    for (const l of t.split('\n').slice(2)) {
+      const m = l.trim().match(/^([^:]+):\s*(.*)$/);
+      if (!m || m[1] === 'lo') continue;
+      // Sanal köprüler aynı trafiği ikinci kez sayar; görünüyorlarsa konteyner "host" ağındadır
+      if (/^(docker|br-|veth|virbr|tun|tap)/.test(m[1])) { host = true; continue; }
+      const v = m[2].split(/\s+/).map(Number);
+      rx += v[0] || 0; tx += v[8] || 0;
+    }
+    return { rx, tx, host, ts: Date.now() };
+  }
+  // Disk okuması arka planda ve tek seferde bir tane: takılan bir ağ diski yayını bekletmesin
+  let disks = [], disksAt = 0, disksBusy = false;
+  async function readDisks() {
+    if (disksBusy || Date.now() - disksAt < 30000) return;
+    disksBusy = true;
+    try {
+      let list = parseMounts(readText('/proc/self/mountinfo'));
+      if (!list.length) list = [{ dev: '', type: '', mounts: [{ path: fs.existsSync(MEDIA_ROOT) ? MEDIA_ROOT : DATA_DIR, from: '' }] }];
+      const out = [];
+      for (const d of list) {
+        try {
+          const s = await fs.promises.statfs(d.mounts[0].path);
+          if (!s.blocks) continue;
+          const names = d.mounts.map(m => (path.resolve(m.path) === path.resolve(DATA_DIR) ? 'Uygulama verisi' : path.basename(m.path) || '/'));
+          out.push({ ...d, name: [...new Set(names)].join(', '), total: s.blocks * s.bsize, free: s.bavail * s.bsize });
+        } catch {}
+      }
+      disks = out; disksAt = Date.now();
+    } finally { disksBusy = false; }
+  }
+  app.get('/api/server/stats', async (req, res) => {
+    const p = readDisks().catch(() => {});
+    if (!disksAt) await Promise.race([p, new Promise(r => setTimeout(r, 1500))]);
+    const c = os.cpus();
+    res.json({
+      cpu: cpu(), cores: c.length, cpuModel: c[0] ? c[0].model.trim() : '', temp: temp(),
+      memTotal: os.totalmem(), memAvail: os.freemem(), uptime: Math.round(os.uptime()), appUptime: Math.round(process.uptime()),
+      kernel: os.release(), disks, net: net(), version: process.env.APP_VERSION || 'dev', box: boxStatus ? boxStatus() : null
+    });
+  });
+  app.get('/api/server/settings', (req, res) => res.json({ settings: settings() }));
+
+  // ---- Uygulama kısayolları ----
+  function readApps() {
+    let t;
+    try { t = fs.readFileSync(FILE, 'utf-8'); } catch (e) { if (e.code === 'ENOENT') return []; throw e; }
+    const a = JSON.parse(t);   // bozuksa hata ver: üstüne boş liste yazılmasın
+    if (!Array.isArray(a)) throw new Error('Uygulama listesi okunamadı');
+    return a;
+  }
+  const change = fn => (req, res) => {
+    let apps;
+    try { apps = readApps(); } catch (e) { return res.status(500).json({ error: 'Uygulama listesi okunamadı: ' + e.message }); }
+    try { apps = fn(apps, req.body || {}); } catch (e) { return res.status(400).json({ error: e.message }); }
+    try { writeFileDurable(FILE, JSON.stringify(apps, null, 2)); } catch (e) { return res.status(500).json({ error: 'Kaydedilemedi: ' + e.message }); }
+    res.json({ apps });
+  };
+  const find = (apps, id) => { const i = apps.findIndex(a => a.id === id); if (i < 0) throw new Error('Uygulama bulunamadı'); return i; };
+  app.get('/api/server/apps', (req, res) => {
+    try { res.json({ apps: readApps(), icons: ICONS }); } catch (e) { res.status(500).json({ error: 'Uygulama listesi okunamadı: ' + e.message }); }
+  });
+  app.post('/api/server/apps', change((apps, b) => {
+    const name = String(b.name || '').trim().slice(0, 40);
+    if (!name) throw new Error('Ad boş');
+    const item = { name, url: cleanUrl(b.url), icon: ICONS.includes(b.icon) ? b.icon : 'globe' };
+    if (b.id) { const i = find(apps, b.id); apps[i] = { id: apps[i].id, ...item }; return apps; }
+    if (apps.length >= MAX_APPS) throw new Error('En fazla ' + MAX_APPS + ' uygulama eklenebilir');
+    return [...apps, { id: require('crypto').randomBytes(6).toString('hex'), ...item }];
+  }));
+  app.post('/api/server/apps/delete', change((apps, b) => { apps.splice(find(apps, b.id), 1); return apps; }));
+  app.post('/api/server/apps/move', change((apps, b) => {
+    const i = find(apps, b.id), j = i + (b.dir < 0 ? -1 : 1);
+    if (j >= 0 && j < apps.length) [apps[i], apps[j]] = [apps[j], apps[i]];
+    return apps;
+  }));
+  app.use('/api/server', (req, res) => res.status(404).json({ error: 'Yok' }));
+};
+module.exports.cleanUrl = cleanUrl;
+module.exports.parseMounts = parseMounts;

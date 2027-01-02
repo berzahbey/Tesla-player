@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tesla Player – Sunucu</title>
+<link rel="icon" type="image/png" href="/favicon-32.png">
+<style>
+  body { margin: 0; font-family: -apple-system, system-ui, sans-serif; background: #111; color: #eee; font-size: 20px; }
+  main { max-width: 1500px; margin: 0 auto; padding: 20px 24px 80px; }
+  .top { display: flex; align-items: center; gap: 16px; margin-bottom: 18px; }
+  h1 { font-size: 30px; margin: 0; flex: 1; }
+  .sub { color: #999; font-size: 16px; margin-top: 4px; }
+  section { background: #1c1c1c; border-radius: 14px; padding: 20px 22px; margin-bottom: 18px; }
+  h2 { font-size: 22px; margin: 0 0 12px; display: flex; align-items: center; gap: 10px; }
+  h2 .pill { font-size: 15px; font-weight: 600; padding: 4px 10px; border-radius: 20px; background: #333; color: #ccc; }
+  .pill.on { background: #1d5c2b; color: #bff5c9; } .pill.off { background: #5c1d1d; color: #ffc2c2; }
+  label.l { display: block; color: #bbb; margin: 12px 0 6px; font-size: 17px; }
+  input[type=text], input[type=password] { width: 100%; box-sizing: border-box; font-size: 20px; padding: 14px; border-radius: 10px; border: 1px solid #333; background: #0b0b0b; color: #fff; }
+  .hint { color: #8a8a8a; font-size: 15px; margin-top: 8px; line-height: 1.45; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; align-items: center; }
+  button, a.btn { font-size: 19px; padding: 15px 22px; border-radius: 12px; border: 0; background: #2d6cdf; color: #fff;
+    text-decoration: none; display: inline-block; cursor: pointer; min-height: 56px; }
+  button.sec, a.btn.sec { background: #333; }
+  button.warn { background: #7a2b2b; }
+  button:disabled { opacity: .5; } .tile:disabled { opacity: 1; cursor: default; }
+  button:focus, a.btn:focus { outline: 3px solid #fff; background: #ffcc00; color: #000; }
+  .perm { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid #2a2a2a; font-size: 18px; }
+  .perm:last-child { border-bottom: 0; }
+  .perm .st { width: 30px; text-align: center; font-size: 22px; }
+  .ok { color: #7bd88f; } .bad { color: #ff8a8a; }
+  .dev { display: flex; align-items: center; gap: 12px; padding: 10px 12px; margin-top: 8px; background: #242424; border-radius: 10px; }
+  .dev .n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dev .k { color: #888; font-size: 15px; }
+  .dev button { padding: 10px 16px; min-height: 46px; font-size: 17px; }
+  .msg { margin-top: 12px; min-height: 24px; color: #8fd18f; font-size: 17px; }
+  .msg.err { color: #ff8a8a; }
+  .kv { display: grid; grid-template-columns: max-content 1fr; gap: 6px 18px; font-size: 17px; color: #ccc; }
+  .kv b { color: #fff; font-weight: 600; }
+  /* Box: solda bilgi kartları, sağda düğmeler / açılan ayar */
+  .dash { display: grid; grid-template-columns: 320px 1fr; gap: 22px; align-items: start; }
+  @media (max-width: 960px) { .dash { grid-template-columns: 1fr; } }
+  #side { display: flex; flex-direction: column; gap: 16px; }
+  .card { background: #1c1c1c; border-radius: 18px; padding: 20px 22px; }
+  .card h3 { margin: 0 0 14px; font-size: 20px; font-weight: 600; display: flex; align-items: center; gap: 10px; }
+  #side .card { padding: 14px 16px; border-radius: 14px; }
+  #side .card h3 { font-size: 17px; margin-bottom: 10px; }
+  .card h3 .r { margin-left: auto; font-size: 15px; font-weight: 500; color: #999; }
+  .clock { font-size: 34px; font-weight: 700; letter-spacing: -1px; line-height: 1; }
+  .cdate { color: #bbb; margin-top: 6px; font-size: 16px; }
+  .cmeta { color: #888; margin-top: 8px; font-size: 13px; }
+  .gauges { display: flex; justify-content: space-around; gap: 10px; }
+  .gauge { text-align: center; width: 120px; }
+  .gauge svg { width: 104px; height: 84px; }
+  .gauge .gv { font-size: 30px; font-weight: 700; fill: #fff; }
+  .gauge .gu { font-size: 15px; fill: #bbb; }
+  .gauge .gl { font-size: 16px; margin-top: -8px; }
+  .gauge .gs { font-size: 13px; color: #aaa; margin-top: 2px; }
+  .disk { margin-top: 12px; } .disk:first-of-type { margin-top: 0; }
+  .disk .dn { display: flex; justify-content: space-between; font-size: 14px; margin-bottom: 5px; }
+  .disk .dn span { color: #999; font-size: 13px; }
+  .bar2 { height: 10px; background: #333; border-radius: 5px; overflow: hidden; }
+  .bar2 i { display: block; height: 100%; background: linear-gradient(90deg, #2d6cdf, #4da3ff); }
+  .bar2 i.hi { background: linear-gradient(90deg, #d98b2b, #e05252); }
+  .speeds { display: flex; gap: 22px; margin-bottom: 10px; }
+  .speeds div { font-size: 15px; color: #999; }
+  .speeds b { display: block; font-size: 21px; color: #fff; font-weight: 700; }
+  .speeds .dn b { color: #7bd88f; } .speeds .up b { color: #4da3ff; }
+  #netc { width: 100%; height: 80px; display: block; }
+  .st-row { display: flex; align-items: center; gap: 12px; margin-top: 14px; flex-wrap: wrap; }
+  .st-row button { min-height: 48px; padding: 0 18px; font-size: 17px; }
+  .st-res { display: flex; gap: 18px; font-size: 15px; color: #999; }
+  .st-res b { color: #fff; font-size: 20px; }
+  .info { display: grid; grid-template-columns: max-content 1fr; gap: 6px 12px; font-size: 14px; }
+  .info span { color: #999; } .info b { font-weight: 600; word-break: break-all; }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: #666; margin-right: 6px; vertical-align: 1px; }
+  .dot.ok { background: #3fbf5a; } .dot.bad { background: #e05252; }
+  .tp-home { display: inline-flex; align-items: center; gap: 10px; padding: 6px 16px 6px 6px; min-height: 56px; border-radius: 14px;
+    background: #2b2b2b; color: #fff; text-decoration: none; font-size: 18px; font-weight: 600; box-sizing: border-box; }
+  .tp-home img { width: 44px; height: 44px; border-radius: 10px; }
+  #right h4 { margin: 0 0 14px; font-size: 22px; }
+  /* Ana görünüm: simgeli düğmeler; birine basınca yalnızca o bölüm açılır */
+  .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 14px; }
+  .tile { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+    min-height: 150px; padding: 18px 12px; border-radius: 16px; background: #1c1c1c; color: #eee; border: 0; cursor: pointer;
+    text-decoration: none; font-size: 19px; font-weight: 600; text-align: center; }
+  .tile:active { transform: scale(.97); }
+  .tile:hover { background: #242424; }
+  .tile:focus { outline: 3px solid #ffcc00; background: #242424; color: #eee; }
+  .tile svg { width: 48px; height: 48px; stroke: #4da3ff; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .tile.main { background: #1f3b6e; } .tile.main svg { stroke: #fff; }
+  .tile.tp img { width: 56px; height: 56px; border-radius: 14px; box-shadow: 0 0 0 1px #444; }
+  .tile .s { font-size: 14px; font-weight: 500; color: #9a9a9a; min-height: 18px; }
+  .tile .s.ok { color: #7bd88f; } .tile .s.bad { color: #ff8a8a; }
+  .tile .badge { position: absolute; top: 12px; right: 12px; width: 12px; height: 12px; border-radius: 50%; background: #555; }
+  .tile .badge.ok { background: #3fbf5a; } .tile .badge.bad { background: #e05252; } .tile .badge.new { background: #ffcc00; }
+  body.home #right > section { display: none; }
+  body:not(.home) #tiles, body:not(.home) #apps-h { display: none; }
+  body:not(.home) #right > section:not(.active) { display: none; }
+  .top a.btn { display: inline-flex; align-items: center; padding: 0 20px; box-sizing: border-box; }
+  /* Tek bölüm açıkken başlık zaten üstte: bölüm başlığının yazısını gizle, durum etiketi kalsın */
+  body:not(.home) #right > section > h2 { font-size: 0; gap: 0; margin-bottom: 14px; }
+  body:not(.home) #right > section > h2:not(:has(.pill)) { display: none; }
+  #back { display: none; }
+  body:not(.home) #back { display: inline-flex; }
+  @media (max-width: 520px) { .tiles { grid-template-columns: repeat(2, 1fr); } .tile { min-height: 128px; font-size: 17px; } }
+  .dash { grid-template-columns: 320px minmax(0, 1fr); }
+  @media (max-width: 960px) { .dash { grid-template-columns: minmax(0, 1fr); } body:not(.home) #side { display: none; } }
+  .app-row { display: flex; align-items: center; gap: 10px; padding: 10px 12px; margin-top: 8px; background: #242424; border-radius: 10px; }
+  .app-row .n { flex: 1; min-width: 0; } .app-row .n b, .app-row .n span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .app-row .n span { color: #999; font-size: 14px; }
+  .app-row button { padding: 0 14px; min-height: 48px; font-size: 16px; }
+  @media (max-width: 520px) { .app-row { flex-wrap: wrap; } .app-row .n { flex: 0 0 100%; } .app-row button { flex: 1; } }
+  .icons { display: flex; flex-wrap: wrap; gap: 8px; }
+  .icons button { width: 56px; padding: 0; background: #242424; }
+  .icons button.on { background: #1f3b6e; box-shadow: 0 0 0 2px #4da3ff; }
+  .icons svg, .app-row svg { width: 30px; height: 30px; flex: none; vertical-align: middle; stroke: #4da3ff; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .tile { min-width: 0; } .tile .nm, .tile .s { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+  .tile .nm { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+  .tile.app .s { white-space: nowrap; }
+  .tile.add { background: none; box-shadow: inset 0 0 0 2px #333; }
+  .disk .dn { flex-wrap: wrap; gap: 2px 10px; overflow-wrap: anywhere; }
+  .kv b { overflow-wrap: anywhere; }
+  [hidden] { display: none !important; }
+  #offline { display: none; background: #4a3a10; color: #ffe08a; padding: 14px 18px; border-radius: 12px; margin-bottom: 18px; font-size: 17px; }
+</style>
+</head>
+<body class="home">
+<main>
+  <div class="top">
+    <h1 id="title">Sunucu</h1>
+    <a class="btn sec" id="back" href="#">← Sunucu</a>
+  </div>
+  <div id="offline"></div>
+  <div class="dash">
+  <aside id="side">
+    <div class="card">
+      <div class="clock" id="clk">--:--</div>
+      <div class="cdate" id="cdate"></div>
+      <div class="cmeta" id="cmeta"></div>
+    </div>
+    <div class="card">
+      <h3>Sistem</h3>
+      <div class="gauges">
+        <div class="gauge"><svg viewBox="0 0 140 112" id="g-cpu"></svg><div class="gl">İşlemci</div><div class="gs" id="g-cpu-s">—</div></div>
+        <div class="gauge"><svg viewBox="0 0 140 112" id="g-ram"></svg><div class="gl">RAM</div><div class="gs" id="g-ram-s">—</div></div>
+      </div>
+    </div>
+    <div class="card">
+      <h3>Depolama</h3>
+      <div id="disks"><div class="hint">…</div></div>
+    </div>
+    <div class="card">
+      <h3>Ağ<span class="r" id="net-via"></span></h3>
+      <div class="speeds"><div class="dn">İndirme<b id="sp-dn">—</b></div><div class="up">Gönderme<b id="sp-up">—</b></div></div>
+      <canvas id="netc"></canvas>
+    </div>
+  </aside>
+  <div id="right">
+  <h4 id="apps-h">Ayarlar ve uygulamalar</h4>
+  <div class="tiles" id="tiles">
+    <a class="tile tp" href="/" title="Tesla Player'a dön">
+      <img src="/icon-192.png" alt="">Tesla Player<span class="s">TV, film, müzik, radyo</span></a>
+    <a class="tile main" href="/dosya">
+      <svg viewBox="0 0 24 24"><path d="M3 6h6l2 2h10v11H3z"/><path d="M12 11v5M9.5 13.5l2.5-2.5 2.5 2.5"/></svg>
+      Dosyalar<span class="s" style="color:#cfe0ff">filmler, müzik, SMB</span></a>
+    <a class="tile" id="t-box" hidden><span class="badge" id="t-bx-b"></span>
+      <svg viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/></svg>
+      Box<span class="s" id="t-bx">…</span></a>
+    <button class="tile" data-sec="sec-settings">
+      <svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>
+      Ayarlar<span class="s">Tesla Player sunucusu</span></button>
+    <button class="tile" data-sec="sec-storage">
+      <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>
+      Depolama<span class="s" id="t-st">…</span></button>
+    <button class="tile add" id="t-edit" data-sec="sec-apps">
+      <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+      Uygulamalar<span class="s">ekle, düzenle, sil</span></button>
+  </div>
+
+  <section id="sec-settings">
+    <h2>Ayarlar</h2>
+    <div class="kv" id="set-kv"></div>
+    <div class="hint">Bunlar konteynerin ayarlarıdır; ZimaOS'ta Tesla Player uygulamasının ayarlarından değiştirilir. Şifreler burada gösterilmez.</div>
+  </section>
+  <section id="sec-storage">
+    <h2>Depolama</h2>
+    <div id="st-list"></div>
+    <div class="hint">Yalnızca Tesla Player'a klasörü bağlanmış diskler görünür. Başka bir disk için ZimaOS'ta Tesla Player'ın
+      Volumes bölümüne o diskten bir klasör ekle (salt okunur yeter).</div>
+  </section>
+  <section id="sec-apps">
+    <h2>Uygulamalar</h2>
+    <div id="app-list"></div>
+    <label class="l" for="a-name" id="a-head">Yeni uygulama</label>
+    <input type="text" id="a-name" maxlength="40" placeholder="Ad (ör. Jellyfin)" autocomplete="off">
+    <label class="l" for="a-url">Adres</label>
+    <input type="text" id="a-url" maxlength="500" inputmode="url" placeholder="https://jellyfin.ornek.nl" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <label class="l">Simge</label>
+    <div class="icons" id="a-icons"></div>
+    <div class="row"><button id="a-save">Ekle</button><button id="a-cancel" class="sec" hidden>Vazgeç</button></div>
+    <div class="msg" id="a-msg"></div>
+    <div class="hint">Kutucuk yalnızca bu adresi açar; her uygulama kendi girişini sorar.</div>
+  </section>
+  </div>
+  </div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const fmtB = n => n == null ? '—' : n >= 1e12 ? (n / 1e12).toFixed(2) + ' TB' : n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : (n / 1e6).toFixed(0) + ' MB';
+const fmtRate = bps => bps >= 1e6 ? (bps / 1e6).toFixed(1) + ' Mbit/s' : (bps / 1e3).toFixed(0) + ' kbit/s';
+function msg(id, t, err) { const el = $(id); el.textContent = t || ''; el.className = 'msg' + (err ? ' err' : ''); }
+async function post(url, body) {
+  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok && !j.error) j.error = 'Hata ' + r.status;
+  return j;
+}
+async function api(p, body) {
+  const r = await fetch('/api/server/' + p, body ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-TP-Sunucu': '1' }, body: JSON.stringify(body) } : { cache: 'no-store' });
+  const j = await r.json().catch(() => ({ error: 'Giriş süresi dolmuş olabilir, sayfayı yenile' }));
+  if (!r.ok && !j.error) j.error = 'Hata ' + r.status;
+  return j;
+}
+const ICON = {
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/>',
+  play: '<circle cx="12" cy="12" r="9"/><path d="M10 8.5v7l6-3.5z"/>',
+  folder: '<path d="M3 6h6l2 2h10v11H3z"/>',
+  photo: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M4 18l5-4 3 2 4-5 5 6"/>',
+  music: '<circle cx="7" cy="18" r="3"/><circle cx="17" cy="16" r="3"/><path d="M10 18V6l10-2v12"/>',
+  book: '<path d="M12 6c-2-1.5-5-2-8-2v14c3 0 6 .5 8 2 2-1.5 5-2 8-2V4c-3 0-6 .5-8 2zM12 6v14"/>',
+  home: '<path d="M3 11l9-8 9 8M5 9.500V20h14V9.500M10 20v-6h4v6"/>',
+  download: '<path d="M12 4v11M7.5 10.500L12 15l4.5-4.500M4 20h16"/>',
+  cloud: '<path d="M7 19a4.5 4.5 0 0 1-.5-9 6 6 0 0 1 11.5 1.500A3.8 3.8 0 0 1 17.5 19z"/>',
+  shield: '<path d="M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6z"/>',
+  chart: '<path d="M4 20V4M4 20h16M8 16v-4M12 16V8M16 16v-6"/>',
+  chat: '<path d="M4 5h16v11H10l-5 4v-4H4z"/>',
+  code: '<path d="M8 7l-5 5 5 5M16 7l5 5-5 5M14 4l-4 16"/>',
+  server: '<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/>'
+};
+const svg = k => `<svg viewBox="0 0 24 24">${ICON[k] || ICON.globe}</svg>`;
+function gauge(el, pct, unit) {
+  const r = 52, cx = 70, cy = 66, a0 = 135, sweep = 270;
+  const pt = a => [cx + r * Math.cos(a * Math.PI / 180), cy + r * Math.sin(a * Math.PI / 180)];
+  const arc = (from, to) => { const [x1, y1] = pt(from), [x2, y2] = pt(to); return `M${x1.toFixed(1)} ${y1.toFixed(1)} A${r} ${r} 0 ${to - from > 180 ? 1 : 0} 1 ${x2.toFixed(1)} ${y2.toFixed(1)}`; };
+  const p = pct == null ? 0 : Math.max(0, Math.min(100, pct));
+  const col = p < 60 ? '#5fd38a' : p < 85 ? '#e6c75a' : '#e05252';
+  el.innerHTML = `<path d="${arc(a0, a0 + sweep)}" stroke="#333" stroke-width="11" fill="none" stroke-linecap="round"/>` +
+    (p > 0 ? `<path d="${arc(a0, a0 + sweep * Math.max(p, 1) / 100)}" stroke="${col}" stroke-width="11" fill="none" stroke-linecap="round"/>` : '') +
+    `<text x="70" y="76" text-anchor="middle"><tspan class="gv">${pct == null ? '—' : Math.round(p)}</tspan><tspan class="gu">${pct == null ? '' : unit}</tspan></text>`;
+}
+const netHist = []; let netPrev = null;
+function drawNet() {
+  const c = $('netc'), dpr = window.devicePixelRatio || 1;
+  const w = c.clientWidth, h = c.clientHeight;
+  if (c.width !== w * dpr) { c.width = w * dpr; c.height = h * dpr; }
+  const g = c.getContext('2d');
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, w, h);
+  const max = Math.max(1e6, ...netHist.map(x => Math.max(x.dn, x.up))) * 1.15;
+  g.strokeStyle = '#2a2a2a'; g.lineWidth = 1; g.fillStyle = '#666'; g.font = '11px system-ui';
+  for (let i = 1; i <= 3; i++) { const y = h - h * i / 4; g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); g.fillText(fmtRate(max * i / 4), 2, y - 3); }
+  const N = 60, step = w / (N - 1);
+  const line = (k, col, fill) => {
+    if (netHist.length < 2) return;
+    g.beginPath();
+    netHist.forEach((x, i) => { const px = w - (netHist.length - 1 - i) * step, py = h - (x[k] / max) * h; i ? g.lineTo(px, py) : g.moveTo(px, py); });
+    g.strokeStyle = col; g.lineWidth = 2; g.stroke();
+    g.lineTo(w, h); g.lineTo(w - (netHist.length - 1) * step, h); g.closePath(); g.fillStyle = fill; g.fill();
+  };
+  line('dn', '#5fd38a', 'rgba(95,211,138,.12)');
+  line('up', '#4da3ff', 'rgba(77,163,255,.10)');
+}
+function clock() {
+  const d = new Date();
+  $('clk').textContent = d.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
+  $('cdate').textContent = d.toLocaleDateString('tr-TR', { day: 'numeric', month: 'long', year: 'numeric', weekday: 'long' });
+}
+const diskHtml = (d, more) => {
+  const pct = d.total ? Math.round(100 * (1 - d.free / d.total)) : 0;
+  return `<div class="disk"><div class="dn">${esc(d.name)}<span>${fmtB(d.total - d.free)} / ${fmtB(d.total)} · ${fmtB(d.free)} boş</span></div>
+    <div class="bar2"><i class="${pct > 90 ? 'hi' : ''}" style="width:${pct}%"></i></div>${more || ''}</div>`;
+};
+async function loadStats() {
+  if (document.hidden) return;
+  let j;
+  try { j = await api('stats'); if (j.error) throw new Error(j.error); } catch (e) {
+    $('offline').style.display = 'block'; $('offline').textContent = 'Sunucu bilgisi alınamadı: ' + e.message; return;
+  }
+  $('offline').style.display = 'none';
+  gauge($('g-cpu'), j.cpu, '%');
+  $('g-cpu-s').textContent = [j.cores + ' çekirdek', j.temp != null ? j.temp + ' °C' : ''].filter(Boolean).join(' · ');
+  const used = j.memTotal - j.memAvail;
+  gauge($('g-ram'), 100 * used / j.memTotal, '%');
+  $('g-ram-s').textContent = fmtB(used) + ' / ' + fmtB(j.memTotal);
+  const up = j.uptime;
+  $('cmeta').textContent = (j.cpuModel ? j.cpuModel + ' · ' : '') + 'açık: ' + (up >= 86400 ? Math.floor(up / 86400) + ' gün ' : '') + Math.floor(up % 86400 / 3600) + ' sa ' + Math.floor(up % 3600 / 60) + ' dk';
+  const none = '<div class="hint">Disk bilgisi okunamadı</div>';
+  $('disks').innerHTML = j.disks.map(d => diskHtml(d)).join('') || none;
+  $('st-list').innerHTML = j.disks.map(d => diskHtml(d, `<div class="hint">${d.mounts.map(m => esc(m.from && m.from !== '/' ? m.from + ' → ' + m.path : m.path)).join('<br>')}${d.type ? '<br>' + esc(d.dev + ' · ' + d.type) : ''}</div>`)).join('') || none;
+  $('t-st').textContent = j.disks.length ? fmtB(j.disks.reduce((a, d) => a + d.free, 0)) + ' boş' : '—';
+  if (j.net) {
+    $('net-via').textContent = j.net.host ? 'tüm sunucu' : 'yalnızca Tesla Player';
+    if (netPrev && j.net.ts > netPrev.ts) {
+      const rate = k => Math.max(0, (j.net[k] - netPrev[k]) * 8000 / (j.net.ts - netPrev.ts));
+      netHist.push({ dn: rate('rx'), up: rate('tx') }); if (netHist.length > 60) netHist.shift();
+      const x = netHist[netHist.length - 1];
+      $('sp-dn').textContent = fmtRate(x.dn); $('sp-up').textContent = fmtRate(x.up);
+      drawNet();
+    }
+    netPrev = j.net;
+  }
+  // Kutunun adresi: player.<alan> → box.<alan> (yerel adresten açılınca bilinmez)
+  const h = location.hostname.split('.');
+  if (j.box && h.length > 2 && !/^[\d.]+$/.test(location.hostname)) {
+    $('t-box').href = 'https://box.' + h.slice(1).join('.') + '/box';
+    $('t-box').hidden = false;
+    $('t-bx').textContent = j.box.connected ? 'bağlı' : 'bağlı değil';
+    $('t-bx').className = 's' + (j.box.connected ? ' ok' : '');
+    $('t-bx-b').className = 'badge' + (j.box.connected ? ' ok' : '');
+  }
+}
+async function loadSettings() {
+  const j = await api('settings').catch(e => ({ error: e.message }));
+  $('set-kv').innerHTML = j.error ? '<span>Hata</span><b>' + esc(j.error) + '</b>' : j.settings.map(([k, v]) => `<span>${esc(k)}</span><b>${esc(v)}</b>`).join('');
+}
+
+// ---- Uygulamalar ----
+let apps = [], editId = '', icon = 'globe';
+const hostOf = u => { try { return new URL(u).host; } catch { return ''; } };
+function renderApps() {
+  document.querySelectorAll('.tile.app').forEach(x => x.remove());
+  for (const a of apps) {
+    const t = document.createElement('a');
+    t.className = 'tile app'; t.href = a.url; t.rel = 'noreferrer'; t.title = a.name;
+    t.innerHTML = svg(a.icon) + `<span class="nm">${esc(a.name)}</span><span class="s">${esc(hostOf(a.url))}</span>`;
+    $('tiles').insertBefore(t, $('t-edit'));
+  }
+  $('app-list').innerHTML = apps.length ? '' : '<div class="hint">Henüz uygulama yok. Aşağıdan ekle.</div>';
+  apps.forEach((a, i) => {
+    const el = document.createElement('div');
+    el.className = 'app-row';
+    el.innerHTML = `<div class="n"><b>${esc(a.name)}</b><span>${esc(a.url)}</span></div>`;
+    const btn = (label, title, cls, fn) => { const b = document.createElement('button'); b.textContent = label; b.title = title; b.className = cls; b.onclick = () => fn(b); el.appendChild(b); return b; };
+    btn('↑', 'Yukarı', 'sec', () => act('apps/move', { id: a.id, dir: -1 })).disabled = !i;
+    btn('↓', 'Aşağı', 'sec', () => act('apps/move', { id: a.id, dir: 1 })).disabled = i === apps.length - 1;
+    btn('Düzenle', 'Düzenle', 'sec', () => edit(a));
+    btn('Sil', 'Sil', 'warn', b => {
+      if (b.dataset.sure) { if (editId === a.id) edit(null); return act('apps/delete', { id: a.id }); }
+      b.dataset.sure = 1; b.textContent = 'Emin misin?'; setTimeout(() => { delete b.dataset.sure; b.textContent = 'Sil'; }, 4000);
+    });
+    $('app-list').appendChild(el);
+  });
+}
+function renderIcons() {
+  $('a-icons').innerHTML = '';
+  for (const k in ICON) { const b = document.createElement('button'); b.type = 'button'; b.title = k; b.className = k === icon ? 'on' : ''; b.innerHTML = svg(k); b.onclick = () => { icon = k; renderIcons(); }; $('a-icons').appendChild(b); }
+}
+function edit(a) {
+  editId = a ? a.id : ''; icon = a ? a.icon : 'globe';
+  $('a-name').value = a ? a.name : ''; $('a-url').value = a ? a.url : '';
+  $('a-head').textContent = a ? 'Düzenle: ' + a.name : 'Yeni uygulama';
+  $('a-save').textContent = a ? 'Kaydet' : 'Ekle'; $('a-cancel').hidden = !a;
+  msg('a-msg', ''); renderIcons();
+  if (a) $('a-head').scrollIntoView({ behavior: 'smooth' });
+}
+async function act(p, body) {
+  const j = await api(p, body).catch(e => ({ error: e.message }));
+  if (j.error) { msg('a-msg', j.error, true); return false; }
+  apps = j.apps; renderApps(); msg('a-msg', ''); return true;
+}
+$('a-save').onclick = async () => {
+  $('a-save').disabled = true;
+  const was = editId;
+  if (await act('apps', { id: editId || undefined, name: $('a-name').value, url: $('a-url').value, icon })) { edit(null); msg('a-msg', was ? 'Kaydedildi' : 'Eklendi'); }
+  $('a-save').disabled = false;
+};
+$('a-cancel').onclick = () => edit(null);
+
+// ---- Bölümler ----
+function route() {
+  const id = location.hash.slice(1), sec = id && document.querySelector('#right > section#' + CSS.escape(id));
+  document.body.classList.toggle('home', !sec);
+  document.querySelectorAll('#right > section').forEach(s => s.classList.toggle('active', s === sec));
+  $('title').textContent = sec ? sec.querySelector('h2').textContent : 'Sunucu';
+  if (id === 'sec-settings') loadSettings();
+  if (sec) scrollTo(0, 0);
+}
+document.querySelectorAll('[data-sec]').forEach(b => b.addEventListener('click', () => { location.hash = b.dataset.sec; }));
+window.addEventListener('hashchange', route);
+route(); edit(null); clock(); setInterval(clock, 5000);
+loadStats(); setTimeout(loadStats, 1200); setInterval(loadStats, 3000);
+document.addEventListener('visibilitychange', loadStats);
+api('apps').then(j => { if (j.error) { $('offline').style.display = 'block'; $('offline').textContent = j.error; } else { apps = j.apps; renderApps(); } }).catch(() => {});
+</script>
+</body>
+</html>

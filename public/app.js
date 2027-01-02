@@ -4051,6 +4051,7 @@ async function init() {
   const [cfg] = await Promise.all([fetch('/api/config').then(r => r.json()), fetchState()]);
   setupJellyfin(cfg);
   if (cfg.box) setupBoxMode(cfg);
+  else { const r = document.getElementById('set-server-row'); if (r) r.style.display = ""; }
   if (cfg.dashcam) setupDashcamButton();
   xtreamEnabled = cfg.xtreamEnabled;
   serverCanDrive = !!cfg.drive;
@@ -5307,6 +5308,7 @@ document.addEventListener('click', e => {
       <div class="mu-dlg-hint">Şarkı ya da radyo çalarken sekmeyi kaplayan dev ⏮ ▶ ⏭ düğmeleri. Bu tarayıcı için geçerlidir.</div>
       <div class="set-row set-preview"><span>Tesla görünümü (önizleme)</span><button id="set-preview" class="set-tog"></button></div>
       <div class="mu-dlg-hint set-preview">Mac'te Tesla ekranının nasıl göründüğünü görmek için. Sürüş modu ve direksiyon burada çalışmaz.</div>
+      <div class="set-row" id="set-server-row" style="display:none"><span>Sunucu sayfası</span><button id="set-server" class="set-tog">Aç</button></div>
       <div class="set-row"><span>Sürüm</span><span id="set-version" class="set-val">…</span></div>
       <div class="mu-dlg-actions"><button id="set-close" class="mu-primary">Kapat</button></div>
     </div>`;
@@ -5328,6 +5330,7 @@ document.addEventListener('click', e => {
     setTimeout(() => location.reload(), 300);   // görünüm baştan kurulsun
   });
   btn.addEventListener('click', () => { paint(); paintPv(); dlg.classList.remove('hidden'); });
+  dlg.querySelector('#set-server').addEventListener('click', () => { location.href = '/sunucu'; });
   dlg.querySelector('#set-close').addEventListener('click', () => dlg.classList.add('hidden'));
   dlg.addEventListener('click', e => { if (e.target === dlg) dlg.classList.add('hidden'); });
   fetch('/api/version').then(r => r.json()).then(d => {

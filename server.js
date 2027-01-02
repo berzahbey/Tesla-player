@@ -346,6 +346,24 @@ app.get('/arac', (req, res) => {
 // Dashcam canlı görüntü (/dashcam sayfası, /api/dashcam/*): dashcam.js
 let dashcamSync = null;
 const dashcam = require('./dashcam')(app, { ffSpawn, FFMPEG_BIN, PUBLIC_DIR, redact, BOX, onLive: () => dashcamSync && dashcamSync.holdForLive() });
+// Sunucu sayfası (/sunucu): durum, ayarlar, uygulama kısayolları. Kutuda yok (orada Box sayfası var): server-page.js
+if (!BOX) require('./server-page')(app, {
+  PUBLIC_DIR, DATA_DIR, MEDIA_ROOT, writeFileDurable,
+  boxStatus: boxHub ? () => ({ connected: !!boxHub.status().connected }) : null,
+  settings: () => [
+    ['Sürüm', process.env.APP_VERSION || 'dev'],
+    ['Medya klasörü', MEDIA_ROOT],
+    ['Jellyfin adresi', process.env.JELLYFIN_URL || 'ayarlı değil'],
+    ['Jellyfin aynı adresten', JF_PROXY ? 'açık' : 'kapalı'],
+    ['Donanımla dönüştürme', vaapiOk ? 'açık' : 'yok, işlemciyle'],
+    ['En yüksek dönüştürme', TRANSCODE_MAX_HEIGHT + 'p'],
+    ['PlayStation', PS_UPSTREAM ? 'açık' : 'kapalı'],
+    ['Kutu tüneli', boxHub ? (boxHub.status().connected ? 'açık, kutu bağlı' : 'açık, kutu bağlı değil') : 'kapalı'],
+    ['Kutunun canlı TV kapısı', LIVE_KEY ? 'açık' : 'kapalı'],
+    ['Dashcam deposu', process.env.DASHCAM_DIR || 'ayarlı değil'],
+    ['Film afişi anahtarı (TMDB)', process.env.TMDB_API_KEY ? 'ayarlı' : 'yok']
+  ]
+});
 app.use(express.static(PUBLIC_DIR, { index: false }));
 // Oynatıcı kütüphaneleri container içinden (CDN'e gerek yok)
 app.get('/vendor/hls.min.js', (req, res) => res.sendFile(require.resolve('hls.js/dist/hls.min.js')));
