@@ -3919,6 +3919,7 @@ function setupDashcamButton() {
   d.textContent = '📷 Dashcam';
   d.addEventListener('click', () => { location.href = '/dashcam?canli=1'; });
   if (currentPlatform === 'mobile' && document.body.classList.contains('box-mode')) boxRowBtn(d, '📷', 'Dashcam');
+  if (currentPlatform === 'mobile' && document.getElementById('server-btn')) { d.dataset.ic = '📷'; d.dataset.short = 'Dashcam'; d.style.flex = ''; }
   const before = document.getElementById('box-iphone-btn') || document.getElementById('box-settings-btn');
   if (before) bar.insertBefore(d, before); else bar.appendChild(d);
   setupDashcamRecButton(bar, d);
@@ -3995,6 +3996,22 @@ function setupDashcamRecButton(bar, after) {
   window.addEventListener('pageshow', load);
 }
 
+// Ev sunucusu: sekme çubuğunda Sunucu sayfasının düğmesi (kutuda yok, orada Box düğmesi var)
+function setupServerButton() {
+  const bar = document.querySelector('.tab-bar');
+  if (!bar || currentPlatform === 'tv' || document.getElementById('server-btn')) return;
+  const b = document.createElement('button');
+  b.id = 'server-btn';
+  b.className = 'tab-btn';
+  b.dataset.ic = '🖥';
+  b.dataset.short = 'Sunucu';
+  b.title = 'Sunucu: durum, ayarlar ve uygulamalar';
+  b.textContent = 'Sunucu';
+  b.addEventListener('click', () => { location.href = '/sunucu'; });
+  bar.insertBefore(b, document.getElementById('app-settings-btn'));
+  document.body.classList.add('server-mode');   // dar ekranda hepsi sığsın (style.css)
+}
+
 // Kutu modu (AI box / telefon): kutu ayarlarına düğme,
 // Jellyfin adresi girilmemişse sekme kutu ayarlarına yönlendirir
 let serverHasFfmpeg = true;
@@ -4051,7 +4068,7 @@ async function init() {
   const [cfg] = await Promise.all([fetch('/api/config').then(r => r.json()), fetchState()]);
   setupJellyfin(cfg);
   if (cfg.box) setupBoxMode(cfg);
-  else { const r = document.getElementById('set-server-row'); if (r) r.style.display = ""; }
+  else setupServerButton();
   if (cfg.dashcam) setupDashcamButton();
   xtreamEnabled = cfg.xtreamEnabled;
   serverCanDrive = !!cfg.drive;
@@ -5308,7 +5325,6 @@ document.addEventListener('click', e => {
       <div class="mu-dlg-hint">Şarkı ya da radyo çalarken sekmeyi kaplayan dev ⏮ ▶ ⏭ düğmeleri. Bu tarayıcı için geçerlidir.</div>
       <div class="set-row set-preview"><span>Tesla görünümü (önizleme)</span><button id="set-preview" class="set-tog"></button></div>
       <div class="mu-dlg-hint set-preview">Mac'te Tesla ekranının nasıl göründüğünü görmek için. Sürüş modu ve direksiyon burada çalışmaz.</div>
-      <div class="set-row" id="set-server-row" style="display:none"><span>Sunucu sayfası</span><button id="set-server" class="set-tog">Aç</button></div>
       <div class="set-row"><span>Sürüm</span><span id="set-version" class="set-val">…</span></div>
       <div class="mu-dlg-actions"><button id="set-close" class="mu-primary">Kapat</button></div>
     </div>`;
@@ -5330,7 +5346,6 @@ document.addEventListener('click', e => {
     setTimeout(() => location.reload(), 300);   // görünüm baştan kurulsun
   });
   btn.addEventListener('click', () => { paint(); paintPv(); dlg.classList.remove('hidden'); });
-  dlg.querySelector('#set-server').addEventListener('click', () => { location.href = '/sunucu'; });
   dlg.querySelector('#set-close').addEventListener('click', () => dlg.classList.add('hidden'));
   dlg.addEventListener('click', e => { if (e.target === dlg) dlg.classList.add('hidden'); });
   fetch('/api/version').then(r => r.json()).then(d => {

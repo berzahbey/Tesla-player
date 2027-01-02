@@ -1233,3 +1233,15 @@ body.platform-tv.box-mode .tab-bar #dashcam-btn, body.platform-tv.box-mode .tab-
 #dashcam-holiday-btn.on { color: #ffcc66 !important; }
 #dashcam-rec-btn[hidden] { display: none !important; }
 #dashcam-rec-btn.rec-off { color: #ff8a8a !important; }
+
+/* Ev sunucusu: sekme çubuğuna Sunucu düğmesi eklenince dar ekranda da bütün düğmeler sığsın */
+body.platform-mobile.server-mode:not(.fs-on) .tab-bar .tab-btn[data-ic] { min-width: 0; }
+body.platform-mobile.server-mode .tab-bar #app-settings-btn { min-width: 32px; padding: 0 4px; }
+@media (max-width: 400px) { body.platform-mobile.server-mode .tab-bar .tab-btn[data-ic]::after { font-size: 9.5px; letter-spacing: 0; } }
+@media (max-width: 350px) { body.platform-mobile.server-mode .tab-bar .tab-btn[data-ic]::after { font-size: 8px; letter-spacing: -.02em; } }
+@media (max-width: 1000px) {
+  body.platform-tesla.server-mode:not(.platform-tv) .tab-bar .tab-btn { padding: 20px 4px; font-size: 17px; }
+  body.platform-tesla.server-mode:not(.platform-tv) .tab-bar #app-settings-btn { min-width: 60px; font-size: 28px; }
+  body.platform-tesla.server-mode:not(.platform-tv) .tab-bar #dashcam-btn { width: min-content; white-space: normal; }
+}
+@media (min-width: 1001px) and (max-width: 1250px) { body.platform-tesla.server-mode:not(.platform-tv) .tab-bar .tab-btn:not(#app-settings-btn) { padding: 20px 3px; font-size: 18px; } }
