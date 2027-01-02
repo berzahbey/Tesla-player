@@ -168,6 +168,9 @@
     <a class="tile" id="t-box" hidden><span class="badge" id="t-bx-b"></span>
       <svg viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/></svg>
       Box<span class="s" id="t-bx">…</span></a>
+    <a class="tile" id="t-vm" href="/sanal/" hidden>
+      <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
+      Sanal Makineler<span class="s">Windows ve diğerleri</span></a>
     <button class="tile" data-sec="sec-settings">
       <svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>
       Ayarlar<span class="s">Tesla Player sunucusu</span></button>
@@ -424,7 +427,7 @@ window.addEventListener('hashchange', route);
 route(); edit(null); clock(); setInterval(clock, 5000);
 loadStats(); setTimeout(loadStats, 1200); setInterval(loadStats, 3000);
 document.addEventListener('visibilitychange', loadStats);
-api('apps').then(j => { if (j.error) { $('offline').style.display = 'block'; $('offline').textContent = j.error; } else { apps = j.apps; renderApps(); } }).catch(() => {});
+api('apps').then(j => { if (j.error) { $('offline').style.display = 'block'; $('offline').textContent = j.error; } else { $('t-vm').hidden = !j.sanal; apps = j.apps; renderApps(); } }).catch(() => {});
 </script>
 </body>
 </html>

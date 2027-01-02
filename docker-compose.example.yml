@@ -25,6 +25,8 @@ services:
       - JELLYFIN_INTERNAL_URL=http://192.168.1.2:8097
       # PlayStation sekmesi: PSRP'nin ev ağındaki adresi
       - PLAYSTATION_URL=http://192.168.1.2:10110
+      # Sanal makineler (Guacamole): sunucudaki adresi, ör. http://172.17.0.1:PORT. Tesla Player'da /sanal/ altında açılır
+      - SANAL_URL=
       # Dashcam arşivi: dolunca ilk çekilen silinir (acil kayıtlar hariç); diskte en az MIN_FREE kadar boş kalır
       - DASHCAM_DIR=/media/Dashcam
       - DASHCAM_MAX_GB=500
