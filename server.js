@@ -68,6 +68,7 @@ if (boxHub) {
     const g = Buffer.from(String(req.headers['x-tp-key'] || '')), k = Buffer.from(BOX_TUNNEL_KEY);
     if (g.length !== k.length || !require('crypto').timingSafeEqual(g, k)) { req.resume(); return res.status(403).json({ error: 'Kutu şifresi yanlış' }); }
     if (req.query.dashcam === '1') return dashcamStore.handle(req, res);
+    if (serverPage && serverPage.isDisk(req.query.path)) { req.resume(); return res.status(403).json({ error: 'Bu disk yalnızca okunur' }); }
     if (!srcCtx.chunkUpload) { req.resume(); return res.status(503).json({ error: 'Hazır değil' }); }
     srcCtx.chunkUpload(req, res);
   });
@@ -347,7 +348,7 @@ app.get('/arac', (req, res) => {
 let dashcamSync = null;
 const dashcam = require('./dashcam')(app, { ffSpawn, FFMPEG_BIN, PUBLIC_DIR, redact, BOX, onLive: () => dashcamSync && dashcamSync.holdForLive() });
 // Sunucu sayfası (/sunucu): durum, ayarlar, uygulama kısayolları. Kutuda yok (orada Box sayfası var): server-page.js
-if (!BOX) require('./server-page')(app, {
+const serverPage = BOX ? null : require('./server-page')(app, {
   PUBLIC_DIR, DATA_DIR, MEDIA_ROOT, writeFileDurable,
   boxStatus: boxHub ? () => ({ connected: !!boxHub.status().connected }) : null,
   settings: () => [
@@ -423,6 +424,8 @@ function safeResolve(relPath) {
     if (target !== r.dir && !target.startsWith(r.dir + '/')) throw new Error('Geçersiz yol');
     return target;
   }
+  const disk = serverPage && serverPage.resolveDisk(relPath);   // USB ve ek diskler (yalnızca okunur): server-page.js
+  if (disk) return disk;
   const root = path.normalize(MEDIA_ROOT);
   // Dosyalar sayfası tek kökü "Medya" adıyla gösteriyor ("Medya/Filmler/x.mkv"): bu ad klasör değil, atla
   let rel = String(relPath || '');

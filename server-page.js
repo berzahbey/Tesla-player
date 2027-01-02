@@ -9,6 +9,7 @@ const path = require('path');
 
 const ICONS = ['globe', 'play', 'folder', 'photo', 'music', 'book', 'home', 'download', 'cloud', 'shield', 'chart', 'chat', 'code', 'server'];
 const MAX_APPS = 60;
+const DISKS_ROOT = path.resolve(process.env.DISKS_ROOT || '/diskler');   // sunucunun /media klasörü buraya bağlanır
 // Yalnızca sunucunun kendi diskleri (USB dahil). Ağ ve bulut kaynakları (SMB, NFS, Google Drive, iCloud) okunmaz:
 // cevap vermeyen biri okumayı süresiz bekletebilir.
 const REAL_FS = /^(ext[234]|btrfs|xfs|zfs|f2fs|vfat|exfat|ntfs3?|fuseblk|hfsplus|fuse\.(mergerfs|ntfs-3g|exfat)|mergerfs|bcachefs)$/;
@@ -50,9 +51,9 @@ function parseMounts(text) {
 // Sunucunun /media klasörü konteynere /diskler olarak bağlanınca ZimaOS'un bütün diskleri kendi adıyla görünür
 // (/diskler/<disk adı>). Bağlı değilse disk, içinden bağlanan klasörlerin adını alır.
 function diskName(mounts, dataDir) {
-  const own = mounts.find(m => /^\/diskler\/[^/]+$/.test(m.path));
+  const own = mounts.find(m => path.dirname(m.path) === DISKS_ROOT);
   if (own) return path.basename(own.path);
-  const names = mounts.map(m => (path.resolve(m.path) === path.resolve(dataDir) ? 'Uygulama verisi' : m.path === '/diskler' ? 'Sistem' : path.basename(m.path) || '/'));
+  const names = mounts.map(m => (path.resolve(m.path) === path.resolve(dataDir) ? 'Uygulama verisi' : m.path === DISKS_ROOT ? 'Sistem' : path.basename(m.path) || '/'));
   return [...new Set(names)].join(', ');
 }
 
@@ -64,9 +65,11 @@ function diskNotes(text, names) {
   for (const l of String(text || '').split('\n')) { const [a, b] = l.split(' - '); if (b) at.set(un(a.split(' ')[4]), b.split(' ')[0]); }
   const shown = new Set(parseMounts(text).flatMap(d => d.mounts.map(m => m.path)));
   const all = new Set(names);
-  for (const p of at.keys()) if (/^\/diskler\/[^/]+$/.test(p)) all.add(path.basename(p));
-  return { bound: at.has('/diskler'), skipped: [...all].filter(n => !shown.has('/diskler/' + n)).map(n => ({ name: n, type: at.get('/diskler/' + n) || '' })) };
+  for (const p of at.keys()) if (path.dirname(p) === DISKS_ROOT) all.add(path.basename(p));
+  return { bound: at.has(DISKS_ROOT), skipped: [...all].filter(n => !shown.has(DISKS_ROOT + '/' + n)).map(n => ({ name: n, type: at.get(DISKS_ROOT + '/' + n) || '' })) };
 }
+
+const DISK_PREFIX = 'Disk · ';   // Dosyalar'daki yol: "Disk · <ad>/klasör/film.mkv"
 
 module.exports = (app, { PUBLIC_DIR, DATA_DIR, MEDIA_ROOT, writeFileDurable, boxStatus, settings }) => {
   const FILE = path.join(DATA_DIR, 'server-apps.json');
@@ -95,6 +98,11 @@ module.exports = (app, { PUBLIC_DIR, DATA_DIR, MEDIA_ROOT, writeFileDurable, box
 
   // Kutuyla ortak sayfalar sunucuda: geri düğmesi Box yerine Sunucu'ya döner (sayfa dosyası, yani kutudaki hali değişmez)
   const SHARED = [
+    [/disabled = !n \|\| s\.some\(x => isRemote\(x\.path\)\)/g, 'disabled = !n || s.some(x => isRemote(x.path) || !canWrite(x))'],
+    [/'<div class="cats">' \+ CATS/g, `(lastInfo.diskNote ? '<div class="note" style="margin:14px 0;text-align:left">' + esc(lastInfo.diskNote) + '</div>' : '') + '<div class="cats">' + CATS`],
+    [/if \(local\) ops\.push\(\['move', 'Taşı'/g, "if (local && canWrite(it)) ops.push(['move', 'Taşı'"],
+    [/\|\| x\.type === 'root' \|\|/g, "|| (x.type === 'root' && x.writable !== false) ||"],
+    [/Bu kaynak yalnızca okunur: dosyaları/g, 'Burası yalnızca okunur: dosyaları'],
     [/href="\/box"/g, 'href="/sunucu"'],
     [/<\/svg>Box<\/a>/g, '</svg>Sunucu</a>'],
     [/ile kutuya ya da bir SMB/g, 'ile sunucuya ya da bir SMB'],
@@ -109,6 +117,45 @@ module.exports = (app, { PUBLIC_DIR, DATA_DIR, MEDIA_ROOT, writeFileDurable, box
     res.setHeader('Cache-Control', 'no-store');
     res.type('html').send(t);
   });
+  // ---- Dosyalar: USB ve ek diskler Medya'nın yanında, yalnızca okunur ----
+  const diskRoot = p => browse.get(String(p || '').split('/').filter(Boolean)[0]);
+  // Yol bir diskteyse gerçek yolu, değilse null. Diskin dışına çıkan yol ve kısayol (symlink) reddedilir
+  function resolveDisk(p) {
+    const root = diskRoot(p);
+    if (!root) return null;
+    const target = path.normalize(path.join(root, String(p).split('/').filter(Boolean).slice(1).join('/')));
+    const inside = x => x === root || x.startsWith(root + '/');
+    if (!inside(target) || !inside(fs.realpathSync(target))) throw new Error('Geçersiz yol');
+    return target;
+  }
+  const isDisk = p => !!diskRoot(p);
+  app.use('/api/files', (req, res, next) => {
+    if (req.method === 'GET' || req.method === 'HEAD') return next();
+    const b = req.body || {}, copy = /^\/copy\/?$/i.test(req.path);
+    if ([(req.query || {}).path, b.path, b.dest, copy ? '' : b.src].some(isDisk)) { req.resume(); return res.status(403).json({ error: 'Bu disk yalnızca okunur' }); }
+    next();
+  });
+  app.get('/api/fm/list', async (req, res, next) => {
+    const p = String(req.query.path || ''), json = res.json.bind(res);
+    if (!p.split('/').filter(Boolean).length) {
+      await Promise.race([readDisks().catch(() => {}), new Promise(ok => setTimeout(ok, 1500))]);
+      res.json = j => {
+        if (j && j.roots) {
+          const at = j.items.findIndex(x => x.type !== 'root');
+          const add = [...browse].map(([key, dir]) => {
+            const d = disks.find(x => x.mounts.some(m => m.path === dir)) || {};
+            return { name: path.basename(dir), type: 'root', path: key, writable: false, free: d.free, total: d.total };
+          });
+          j.items.splice(at < 0 ? j.items.length : at, 0, ...add);
+          if (!notes.bound) j.diskNote = 'USB ve ek diskler için ZimaOS\'ta Tesla Player\'ın Volumes bölümüne satır ekle: Host /media, Container /diskler, salt okunur.';
+          else if (!add.length) j.diskNote = '/diskler bağlı ama açılabilecek başka disk bulunamadı. Nedeni Sunucu → Depolama\'da yazar.';
+        }
+        return json(j);
+      };
+    } else if (isDisk(p)) res.json = j => json(j && j.items ? { ...j, writable: false } : j);
+    next();
+  });
+
   // Başka yerde kalmış eski Box bağlantıları da Sunucu sayfasına gelsin
   app.get('/box', (req, res) => res.redirect(302, '/sunucu'));
 
@@ -151,6 +198,22 @@ module.exports = (app, { PUBLIC_DIR, DATA_DIR, MEDIA_ROOT, writeFileDurable, box
   }
   // Disk okuması arka planda ve tek seferde bir tane: takılan bir ağ diski yayını bekletmesin
   let notes = { bound: false, skipped: [] };
+  // Cevap vermeyen disk en çok 3 sn bekletir; bitene kadar aynı disk yeniden sorulmaz (yayınların iş parçacıkları dolmasın)
+  const pending = new Set();
+  function bounded(key, fn) {
+    if (pending.has(key)) return Promise.reject(new Error('disk cevap vermiyor'));
+    pending.add(key);
+    const p = fn();
+    p.catch(() => {}).then(() => pending.delete(key));
+    let t;
+    return Promise.race([p, new Promise((_, no) => { t = setTimeout(() => no(new Error('disk cevap vermiyor')), 3000); })]).finally(() => clearTimeout(t));
+  }
+  // Dosyalar'da açılabilen diskler: USB ve ek diskler. Sistem diski açılmaz: AppData'da uygulamaların ayarları ve şifreleri var
+  let browse = new Map();
+  async function openable(d, own) {
+    if (/^ZimaOS-HD$/i.test(path.basename(own.path)) || d.mounts.some(m => path.resolve(m.path) === path.resolve(DATA_DIR))) return false;
+    try { await bounded('app ' + own.path, () => fs.promises.access(path.join(own.path, 'AppData'))); return false; } catch (e) { return e.code === 'ENOENT'; }
+  }
   let disks = [], disksAt = 0, disksBusy = false;
   async function readDisks() {
     if (disksBusy || Date.now() - disksAt < 30000) return;
@@ -158,17 +221,20 @@ module.exports = (app, { PUBLIC_DIR, DATA_DIR, MEDIA_ROOT, writeFileDurable, box
     try {
       const info = readText('/proc/self/mountinfo');
       let list = parseMounts(info);
-      notes = diskNotes(info, await fs.promises.readdir('/diskler').catch(() => []));
+      notes = diskNotes(info, await fs.promises.readdir(DISKS_ROOT).catch(() => []));
       if (!list.length) list = [{ dev: '', type: '', mounts: [{ path: fs.existsSync(MEDIA_ROOT) ? MEDIA_ROOT : DATA_DIR, from: '' }] }];
-      const out = [];
+      const out = [], open = new Map();
       for (const d of list) {
         try {
-          const s = await fs.promises.statfs(d.mounts[0].path);
+          const s = await bounded('stat ' + d.mounts[0].path, () => fs.promises.statfs(d.mounts[0].path));
           if (!s.blocks) continue;
+          const own = d.mounts.find(m => path.dirname(m.path) === DISKS_ROOT);
+          if (own && await openable(d, own)) open.set(DISK_PREFIX + path.basename(own.path), own.path);
           out.push({ ...d, name: diskName(d.mounts, DATA_DIR), total: s.blocks * s.bsize, free: s.bavail * s.bsize });
         } catch {}
       }
       out.sort((a, b) => a.name.localeCompare(b.name, 'tr', { numeric: true }));
+      browse = open;
       disks = out; disksAt = Date.now();
     } finally { disksBusy = false; }
   }
@@ -233,6 +299,8 @@ module.exports = (app, { PUBLIC_DIR, DATA_DIR, MEDIA_ROOT, writeFileDurable, box
     return apps;
   }));
   app.use('/api/server', (req, res) => res.status(404).json({ error: 'Yok' }));
+  readDisks().catch(() => {});
+  return { resolveDisk, isDisk };
 };
 module.exports.cleanUrl = cleanUrl;
 module.exports.parseMounts = parseMounts;
