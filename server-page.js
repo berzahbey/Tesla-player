@@ -68,6 +68,25 @@ module.exports = (app, { PUBLIC_DIR, DATA_DIR, MEDIA_ROOT, writeFileDurable, box
   });
   app.use('/api/server', secure);
 
+  // Kutuyla ortak sayfalar sunucuda: geri düğmesi Box yerine Sunucu'ya döner (sayfa dosyası, yani kutudaki hali değişmez)
+  const SHARED = [
+    [/href="\/box"/g, 'href="/sunucu"'],
+    [/<\/svg>Box<\/a>/g, '</svg>Sunucu</a>'],
+    [/ile kutuya ya da bir SMB/g, 'ile sunucuya ya da bir SMB'],
+    [/Şifreler kutuda saklanır/g, 'Şifreler sunucuda saklanır'],
+    [/Kaynak, kutunun bağlı olduğu ağdan \(evde Wi‑Fi, yolda telefon hotspot'u\) erişilebilir olmalı/g, 'Kaynak, sunucunun bağlı olduğu ağdan erişilebilir olmalı'],
+    [/Kutunun depolaması okunamıyor: kutuda "Dosya erişimi" izni verilmeli/g, 'Sunucunun medya klasörü okunamıyor'],
+    [/boş bırak: kutu kendisi bulur/g, 'boş bırak: sunucu kendisi bulur']
+  ];
+  app.get(['/dosya', '/dosya.html'], (req, res) => {
+    let t = fs.readFileSync(path.join(PUBLIC_DIR, 'dosya.html'), 'utf-8');
+    for (const [from, to] of SHARED) t = t.replace(from, to);
+    res.setHeader('Cache-Control', 'no-store');
+    res.type('html').send(t);
+  });
+  // Başka yerde kalmış eski Box bağlantıları da Sunucu sayfasına gelsin
+  app.get('/box', (req, res) => res.redirect(302, '/sunucu'));
+
   // ---- Durum ----
   let cpuPrev = null, cpuLast = null, cpuAt = 0;
   function cpu() {
