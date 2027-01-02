@@ -164,6 +164,21 @@ module.exports = (app, { PUBLIC_DIR, DATA_DIR, MEDIA_ROOT, writeFileDurable, box
     if (apps.length >= MAX_APPS) throw new Error('En fazla ' + MAX_APPS + ' uygulama eklenebilir');
     return [...apps, { id: require('crypto').randomBytes(6).toString('hex'), ...item }];
   }));
+  // Toplu ekleme: [{ name, url, icon }]; listede zaten olan adres atlanır, biri hatalıysa hiçbiri eklenmez
+  app.post('/api/server/apps/import', change((apps, b) => {
+    const items = Array.isArray(b.items) ? b.items : [];
+    if (!items.length) throw new Error('Liste boş');
+    for (const it of items.slice(0, MAX_APPS + 1)) {
+      const name = String((it && it.name) || '').trim().slice(0, 40);
+      if (!name) throw new Error('Ad boş');
+      let url;
+      try { url = cleanUrl(it.url); } catch (e) { throw new Error(name + ': ' + e.message); }
+      if (apps.some(a => a.url === url)) continue;
+      if (apps.length >= MAX_APPS) throw new Error('En fazla ' + MAX_APPS + ' uygulama eklenebilir');
+      apps.push({ id: require('crypto').randomBytes(6).toString('hex'), name, url, icon: ICONS.includes(it.icon) ? it.icon : 'globe' });
+    }
+    return apps;
+  }));
   app.post('/api/server/apps/delete', change((apps, b) => { apps.splice(find(apps, b.id), 1); return apps; }));
   app.post('/api/server/apps/move', change((apps, b) => {
     const i = find(apps, b.id), j = i + (b.dir < 0 ? -1 : 1);

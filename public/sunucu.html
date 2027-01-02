@@ -111,6 +111,7 @@
   .app-row .n span { color: #999; font-size: 14px; }
   .app-row button { padding: 0 14px; min-height: 48px; font-size: 16px; }
   @media (max-width: 520px) { .app-row { flex-wrap: wrap; } .app-row .n { flex: 0 0 100%; } .app-row button { flex: 1; } }
+  textarea { width: 100%; box-sizing: border-box; font: inherit; font-size: 17px; line-height: 1.5; padding: 12px 14px; border-radius: 10px; border: 1px solid #333; background: #0b0b0b; color: #fff; resize: vertical; }
   .icons { display: flex; flex-wrap: wrap; gap: 8px; }
   .icons button { width: 56px; padding: 0; background: #242424; }
   .icons button.on { background: #1f3b6e; box-shadow: 0 0 0 2px #4da3ff; }
@@ -200,6 +201,10 @@
     <div class="icons" id="a-icons"></div>
     <div class="row"><button id="a-save">Ekle</button><button id="a-cancel" class="sec" hidden>Vazgeç</button></div>
     <div class="msg" id="a-msg"></div>
+    <label class="l" for="a-bulk">Toplu ekle (her satıra bir uygulama)</label>
+    <textarea id="a-bulk" rows="4" placeholder="Jellyfin: https://jellyfin.ornek.nl" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+    <div class="row"><button id="a-bulk-add" class="sec">Listeyi ekle</button></div>
+    <div class="msg" id="b-msg"></div>
     <div class="hint">Kutucuk yalnızca bu adresi açar; her uygulama kendi girişini sorar.</div>
   </section>
   </div>
@@ -377,6 +382,26 @@ $('a-save').onclick = async () => {
   $('a-save').disabled = false;
 };
 $('a-cancel').onclick = () => edit(null);
+
+// "Ad: adres" satırları; simge addan tahmin edilir, sonra Düzenle'den değiştirilebilir
+const GUESS = [[/jellyfin|plex|emby/i, 'play'], [/tube|indir|torrent|download/i, 'download'], [/share|payla[sş]|dosya|file/i, 'folder'], [/audiobook|kitap|kur[’']?an|book/i, 'book'],
+  [/foto|photo|immich/i, 'photo'], [/m[uü]zik|music|st[uü]dyo|studio/i, 'music'], [/hollandaca|[cç]evir|dil/i, 'chat'], [/cloud|drive/i, 'cloud'], [/home|ev /i, 'home'], [/zima|portainer|sunucu/i, 'server']];
+$('a-bulk-add').onclick = async () => {
+  const items = [], bad = [];
+  for (const line of $('a-bulk').value.split('\n').map(l => l.trim()).filter(Boolean)) {
+    const m = line.match(/^(.*?)[\s:=]+(\S+\.\S+)$/);
+    if (!m || !m[1]) { bad.push(line); continue; }
+    items.push({ name: m[1], url: m[2], icon: (GUESS.find(g => g[0].test(m[1])) || [])[1] || 'globe' });
+  }
+  if (bad.length) return msg('b-msg', 'Anlaşılmayan satır: ' + bad[0], true);
+  $('a-bulk-add').disabled = true;
+  const n = apps.length;
+  const j = await api('apps/import', { items }).catch(e => ({ error: e.message }));
+  $('a-bulk-add').disabled = false;
+  if (j.error) return msg('b-msg', j.error, true);
+  apps = j.apps; renderApps(); $('a-bulk').value = '';
+  msg('b-msg', (apps.length - n) + ' uygulama eklendi');
+};
 
 // ---- Bölümler ----
 function route() {
