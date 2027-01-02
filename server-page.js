@@ -43,6 +43,15 @@ function parseMounts(text) {
   return [...disks.values()];
 }
 
+// Sunucunun /media klasörü konteynere /diskler olarak bağlanınca ZimaOS'un bütün diskleri kendi adıyla görünür
+// (/diskler/<disk adı>). Bağlı değilse disk, içinden bağlanan klasörlerin adını alır.
+function diskName(mounts, dataDir) {
+  const own = mounts.find(m => /^\/diskler\/[^/]+$/.test(m.path));
+  if (own) return path.basename(own.path);
+  const names = mounts.map(m => (path.resolve(m.path) === path.resolve(dataDir) ? 'Uygulama verisi' : m.path === '/diskler' ? 'Sistem' : path.basename(m.path) || '/'));
+  return [...new Set(names)].join(', ');
+}
+
 module.exports = (app, { PUBLIC_DIR, DATA_DIR, MEDIA_ROOT, writeFileDurable, boxStatus, settings }) => {
   const FILE = path.join(DATA_DIR, 'server-apps.json');
 
@@ -137,10 +146,10 @@ module.exports = (app, { PUBLIC_DIR, DATA_DIR, MEDIA_ROOT, writeFileDurable, box
         try {
           const s = await fs.promises.statfs(d.mounts[0].path);
           if (!s.blocks) continue;
-          const names = d.mounts.map(m => (path.resolve(m.path) === path.resolve(DATA_DIR) ? 'Uygulama verisi' : path.basename(m.path) || '/'));
-          out.push({ ...d, name: [...new Set(names)].join(', '), total: s.blocks * s.bsize, free: s.bavail * s.bsize });
+          out.push({ ...d, name: diskName(d.mounts, DATA_DIR), total: s.blocks * s.bsize, free: s.bavail * s.bsize });
         } catch {}
       }
+      out.sort((a, b) => a.name.localeCompare(b.name, 'tr', { numeric: true }));
       disks = out; disksAt = Date.now();
     } finally { disksBusy = false; }
   }
@@ -208,3 +217,4 @@ module.exports = (app, { PUBLIC_DIR, DATA_DIR, MEDIA_ROOT, writeFileDurable, box
 };
 module.exports.cleanUrl = cleanUrl;
 module.exports.parseMounts = parseMounts;
+module.exports.diskName = diskName;

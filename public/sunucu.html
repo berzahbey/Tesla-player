@@ -187,8 +187,9 @@
   <section id="sec-storage">
     <h2>Depolama</h2>
     <div id="st-list"></div>
-    <div class="hint">Yalnızca Tesla Player'a klasörü bağlanmış diskler görünür. Başka bir disk için ZimaOS'ta Tesla Player'ın
-      Volumes bölümüne o diskten bir klasör ekle (salt okunur yeter).</div>
+    <div class="hint" id="st-hint">Bütün diskleri görmek için ZimaOS'ta Tesla Player'ın ayarlarında <b>Volumes</b> bölümüne bir satır ekle:
+      Host <b>/media</b>, Container <b>/diskler</b>, salt okunur. Bu sayfa disklerin yalnızca adını ve boş yerini gösterir; içlerindeki
+      dosyalar açılmaz. Sonradan takılan disk, Tesla Player yeniden başlayınca görünür.</div>
   </section>
   <section id="sec-apps">
     <h2>Uygulamalar</h2>
@@ -304,6 +305,7 @@ async function loadStats() {
   const none = '<div class="hint">Disk bilgisi okunamadı</div>';
   $('disks').innerHTML = j.disks.map(d => diskHtml(d)).join('') || none;
   $('st-list').innerHTML = j.disks.map(d => diskHtml(d, `<div class="hint">${d.mounts.map(m => esc(m.from && m.from !== '/' ? m.from + ' → ' + m.path : m.path)).join('<br>')}${d.type ? '<br>' + esc(d.dev + ' · ' + d.type) : ''}</div>`)).join('') || none;
+  $('st-hint').hidden = j.disks.some(d => d.mounts.some(m => m.path.startsWith('/diskler/')));
   $('t-st').textContent = j.disks.length ? fmtB(j.disks.reduce((a, d) => a + d.free, 0)) + ' boş' : '—';
   if (j.net) {
     $('net-via').textContent = j.net.host ? 'tüm sunucu' : 'yalnızca Tesla Player';
