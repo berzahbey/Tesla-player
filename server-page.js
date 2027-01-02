@@ -9,7 +9,9 @@ const path = require('path');
 
 const ICONS = ['globe', 'play', 'folder', 'photo', 'music', 'book', 'home', 'download', 'cloud', 'shield', 'chart', 'chat', 'code', 'server'];
 const MAX_APPS = 60;
-const REAL_FS = /^(ext[234]|btrfs|xfs|zfs|f2fs|vfat|exfat|ntfs3?|fuseblk|nfs4?|cifs|smb3|fuse\.(?!lxcfs).+|mergerfs|bcachefs)$/;
+// Yalnızca sunucunun kendi diskleri (USB dahil). Ağ ve bulut kaynakları (SMB, NFS, Google Drive, iCloud) okunmaz:
+// cevap vermeyen biri okumayı süresiz bekletebilir.
+const REAL_FS = /^(ext[234]|btrfs|xfs|zfs|f2fs|vfat|exfat|ntfs3?|fuseblk|hfsplus|fuse\.(mergerfs|ntfs-3g|exfat)|mergerfs|bcachefs)$/;
 
 const readText = f => { try { return fs.readFileSync(f, 'utf-8'); } catch { return null; } };
 
