@@ -9,12 +9,21 @@ on:
     paths-ignore:
       - 'android/**'
       - 'box/**'
-      - '.github/workflows/android-*.yml'
+      - '.github/**'
+      # Yalnızca kutuda kullanılan dosyalar
+      - 'airplay.js'
+      - 'dashcam-sync.js'
+      - 'dashcam-still.js'
+      - 'public/box.html'
+      - 'public/ekran.html'
+      - 'public/airplay.html'
       - '**.md'
   workflow_dispatch:
 
 jobs:
   docker:
+    # Yalnızca kutuyu ilgilendiren değişiklik: son commit'in mesajında [kutu] (bkz. android-box.yml)
+    if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[kutu]')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

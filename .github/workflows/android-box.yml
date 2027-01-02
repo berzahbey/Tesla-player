@@ -1,6 +1,9 @@
 # Tesla Player Box (Android AI box / telefon) APK'sını derler ve "Releases" bölümünde yayınlar.
 # Kutu güncellemeyi buradan (en yeni "box-vNN" sürümü) alır.
-# Sunucu (server.js / public) değişince de yeniden derlenir: sunucu APK'nın içinde.
+# Kutu ve sunucu ayrı yayınlanır: yalnızca sunucuyu ilgilendiren değişiklik kutuya sürüm çıkarmaz.
+#  - yalnızca sunucuya ait dosyalar aşağıda "!" ile dışarıda bırakılır
+#  - ortak dosyada (server.js, app.js...) yalnızca sunucuyu ilgilendiren değişiklik: gönderilen son commit'in
+#    mesajına [sunucu] yazılır, kutu derlenmez ([kutu] yazılırsa da sunucu imajı derlenmez: docker.yml)
 name: Android Box uygulaması
 
 on:
@@ -15,15 +18,14 @@ on:
       - 'radio.js'
       - 'tunnel.js'
       - 'dashcam.js'
-      - 'dashcam-store.js'
       - 'dashcam-sync.js'
       - 'dashcam-still.js'
       - 'faststart.js'
       - 'airplay.js'
       - 'public/**'
+      - '!public/sunucu.html'
       - 'package.json'
       - 'package-lock.json'
-      - '.github/workflows/android-box.yml'
   workflow_dispatch:
 
 permissions:
@@ -31,6 +33,7 @@ permissions:
 
 jobs:
   build:
+    if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[sunucu]')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
