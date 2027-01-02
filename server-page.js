@@ -50,7 +50,8 @@ function parseMounts(text) {
 
 // Sunucunun /media klasörü konteynere /diskler olarak bağlanınca ZimaOS'un bütün diskleri kendi adıyla görünür
 // (/diskler/<disk adı>). Bağlı değilse disk, içinden bağlanan klasörlerin adını alır.
-function diskName(mounts, dataDir) {
+function diskName(mounts, dataDir, inMedia) {
+  if (inMedia) return inMedia;
   const own = mounts.find(m => path.dirname(m.path) === DISKS_ROOT);
   if (own) return path.basename(own.path);
   const names = mounts.map(m => (path.resolve(m.path) === path.resolve(dataDir) ? 'Uygulama verisi' : m.path === DISKS_ROOT ? 'Sistem' : path.basename(m.path) || '/'));
@@ -67,6 +68,21 @@ function diskNotes(text, names) {
   const all = new Set(names);
   for (const p of at.keys()) if (path.dirname(p) === DISKS_ROOT) all.add(path.basename(p));
   return { bound: at.has(DISKS_ROOT), skipped: [...all].filter(n => !shown.has(DISKS_ROOT + '/' + n)).map(n => ({ name: n, type: at.get(DISKS_ROOT + '/' + n) || '' })) };
+}
+
+// Medya klasörünün içine bağlanmış başka diskler (ör. USB → /media/SanDisk): Dosyalar'da kendi konumu olur.
+// Aynı diskten ayrıca bağlanan klasörler (ör. /media/Dashcam) Medya'da gizlenir, diskin içinde zaten var.
+function mediaDisks(list, mediaRoot) {
+  const root = path.resolve(mediaRoot), out = { own: new Map(), hide: new Set() };
+  for (const d of list) {
+    if (d.mounts.some(m => m.path === root)) continue;
+    const inside = d.mounts.filter(m => path.dirname(m.path) === root && m.path !== root);
+    const whole = inside.find(m => m.from === '/' && path.basename(m.path) !== 'Medya');
+    if (!whole) continue;
+    out.own.set(path.basename(whole.path), d);
+    for (const m of inside) out.hide.add(path.basename(m.path));
+  }
+  return out;
 }
 
 const DISK_PREFIX = 'Disk · ';   // Dosyalar'daki yol: "Disk · <ad>/klasör/film.mkv"
@@ -142,17 +158,24 @@ module.exports = (app, { PUBLIC_DIR, DATA_DIR, MEDIA_ROOT, writeFileDurable, box
       res.json = j => {
         if (j && j.roots) {
           const at = j.items.findIndex(x => x.type !== 'root');
-          const add = [...browse].map(([key, dir]) => {
+          // Yol oynatıcıdakiyle aynı kalır ("SanDisk/film.mkv"): izleme geçmişi ve listeler etkilenmez
+          const own = [...inMedia.own].map(([name, m]) => {
+            const d = disks.find(x => x.dev === m.dev) || {};
+            return { name, type: 'root', path: name, writable: true, free: d.free, total: d.total };
+          });
+          const add = own.concat([...browse].map(([key, dir]) => {
             const d = disks.find(x => x.mounts.some(m => m.path === dir)) || {};
             return { name: path.basename(dir), type: 'root', path: key, writable: false, free: d.free, total: d.total };
-          });
+          }));
           j.items.splice(at < 0 ? j.items.length : at, 0, ...add);
+          if (own.length) return json(j);
           if (!notes.bound) j.diskNote = 'USB ve ek diskler için ZimaOS\'ta Tesla Player\'ın Volumes bölümüne satır ekle: Host /media, Container /diskler, salt okunur.';
           else if (!add.length) j.diskNote = '/diskler bağlı ama açılabilecek başka disk bulunamadı. Nedeni Sunucu → Depolama\'da yazar.';
         }
         return json(j);
       };
-    } else if (isDisk(p)) res.json = j => json(j && j.items ? { ...j, writable: false } : j);
+    } else if (/^\/*Medya\/*$/.test(p)) res.json = j => json(j && j.items ? { ...j, items: j.items.filter(x => !inMedia.hide.has(x.name)) } : j);
+    else if (isDisk(p)) res.json = j => json(j && j.items ? { ...j, writable: false } : j);
     next();
   });
 
@@ -209,7 +232,7 @@ module.exports = (app, { PUBLIC_DIR, DATA_DIR, MEDIA_ROOT, writeFileDurable, box
     return Promise.race([p, new Promise((_, no) => { t = setTimeout(() => no(new Error('disk cevap vermiyor')), 3000); })]).finally(() => clearTimeout(t));
   }
   // Dosyalar'da açılabilen diskler: USB ve ek diskler. Sistem diski açılmaz: AppData'da uygulamaların ayarları ve şifreleri var
-  let browse = new Map();
+  let browse = new Map(), inMedia = { own: new Map(), hide: new Set() };
   async function openable(d, own) {
     if (/^ZimaOS-HD$/i.test(path.basename(own.path)) || d.mounts.some(m => path.resolve(m.path) === path.resolve(DATA_DIR))) return false;
     try { await bounded('app ' + own.path, () => fs.promises.access(path.join(own.path, 'AppData'))); return false; } catch (e) { return e.code === 'ENOENT'; }
@@ -223,14 +246,15 @@ module.exports = (app, { PUBLIC_DIR, DATA_DIR, MEDIA_ROOT, writeFileDurable, box
       let list = parseMounts(info);
       notes = diskNotes(info, await fs.promises.readdir(DISKS_ROOT).catch(() => []));
       if (!list.length) list = [{ dev: '', type: '', mounts: [{ path: fs.existsSync(MEDIA_ROOT) ? MEDIA_ROOT : DATA_DIR, from: '' }] }];
-      const out = [], open = new Map();
+      inMedia = mediaDisks(list, MEDIA_ROOT);
+      const out = [], open = new Map(), media = new Set(inMedia.own.values());
       for (const d of list) {
         try {
           const s = await bounded('stat ' + d.mounts[0].path, () => fs.promises.statfs(d.mounts[0].path));
           if (!s.blocks) continue;
           const own = d.mounts.find(m => path.dirname(m.path) === DISKS_ROOT);
-          if (own && await openable(d, own)) open.set(DISK_PREFIX + path.basename(own.path), own.path);
-          out.push({ ...d, name: diskName(d.mounts, DATA_DIR), total: s.blocks * s.bsize, free: s.bavail * s.bsize });
+          if (own && !media.has(d) && await openable(d, own)) open.set(DISK_PREFIX + path.basename(own.path), own.path);
+          out.push({ ...d, name: diskName(d.mounts, DATA_DIR, ([...inMedia.own].find(x => x[1] === d) || [])[0]), total: s.blocks * s.bsize, free: s.bavail * s.bsize });
         } catch {}
       }
       out.sort((a, b) => a.name.localeCompare(b.name, 'tr', { numeric: true }));
@@ -306,3 +330,4 @@ module.exports.cleanUrl = cleanUrl;
 module.exports.parseMounts = parseMounts;
 module.exports.diskName = diskName;
 module.exports.diskNotes = diskNotes;
+module.exports.mediaDisks = mediaDisks;

@@ -307,8 +307,9 @@ async function loadStats() {
   $('disks').innerHTML = j.disks.map(d => diskHtml(d)).join('') || none;
   $('st-list').innerHTML = j.disks.map(d => diskHtml(d, `<div class="hint">${d.mounts.map(m => esc(m.from && m.from !== '/' ? m.from + ' → ' + m.path : m.path)).join('<br>')}${d.type ? '<br>' + esc(d.dev + ' · ' + d.type) : ''}</div>`)).join('') || none;
   const dn = j.diskNotes || { skipped: [] };
-  $('st-hint').hidden = dn.bound;
-  $('st-notes').innerHTML = (dn.bound ? '/diskler bağlı.' : '/diskler bağlı değil.') + dn.skipped.map(x => '<br>' + esc(x.name) + ': ' +
+  const seen = dn.bound || (j.disks || []).length > 1;   // ek disk zaten görünüyorsa satır gerekmez
+  $('st-hint').hidden = seen;
+  $('st-notes').innerHTML = (dn.bound ? '/diskler bağlı.' : seen ? '' : '/diskler bağlı değil.') + dn.skipped.map(x => '<br>' + esc(x.name) + ': ' +
     (x.type ? 'ağ ya da bulut kaynağı, okunmadı (' + esc(x.type) + ')' : 'disk değil ya da Tesla Player açıldıktan sonra takılmış')).join('');
   $('t-st').textContent = j.disks.length ? fmtB(j.disks.reduce((a, d) => a + d.free, 0)) + ' boş' : '—';
   if (j.net) {
